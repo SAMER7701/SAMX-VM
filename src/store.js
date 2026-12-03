@@ -1,16 +1,18 @@
 /**
  * SAMX-VM Core Data & State Store
- * Version: 1.7.7
+ * Version: 1.7.8
  * Architecture: IndexedDB-First + Memory Cache + R2 Cloud Sync
  */
 
-export const APP_VERSION = '1.7.7';
+export const APP_VERSION = '1.7.8';
 
 import { ALSHIAK_LOGO_BASE64 } from './logo.js';
 import { analyzeTourWithAI } from './smartAuditor.js';
 import {
   openDatabase,
   saveActiveTourIDB,
+  saveActiveTourIDBWithStatus,
+  getLastIDBError,
   loadActiveTourIDB,
   clearActiveTourIDB,
   saveArchivedTourIDB,
@@ -996,8 +998,48 @@ export function getSectionSubOptions(sec, statusKey) {
   return [];
 }
 
-// مؤقت تأخير حفظ IndexedDB لتجميع التعديلات المتتالية (Debounce)
+// مؤقت تأخير حفظ IndexedDB لتجميع التعديلات المتتالية (Debounce) وتتبع حالة الحفظ الفعلية
 let idbSaveTimer = null;
+let idbSaveRevision = 0;
+let lastSaveErrorToastAt = 0;
+
+export function updateSaveStatusIndicator(state = 'idle', detailText = '') {
+  if (typeof document === 'undefined') return;
+  const ind = document.getElementById('save-status-indicator');
+  if (!ind) return;
+
+  if (state === 'saving') {
+    ind.className = 'text-[11px] text-amber-300 font-bold whitespace-nowrap';
+    ind.innerText = detailText || 'جارٍ الحفظ محلياً...';
+  } else if (state === 'saved') {
+    const timeStr = new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' });
+    ind.className = 'text-[11px] text-emerald-300 font-medium whitespace-nowrap';
+    ind.innerText = detailText || `محفوظ محلياً (IndexedDB) ${timeStr}`;
+  } else if (state === 'quota') {
+    ind.className = 'text-[11px] text-rose-400 font-bold whitespace-nowrap';
+    ind.innerText = detailText || 'فشل الحفظ المحلي: امتلاء مساحة التخزين ⚠️';
+  } else if (state === 'error') {
+    ind.className = 'text-[11px] text-rose-400 font-bold whitespace-nowrap';
+    ind.innerText = detailText || 'تعذر الحفظ المحلي — احفظ نسخة JSON ⚠️';
+  } else {
+    ind.className = 'text-[11px] text-slate-300 font-medium whitespace-nowrap';
+    ind.innerText = detailText || 'جاهز للتوثيق';
+  }
+}
+
+function notifyPersistenceFailure(isQuotaExceeded, errMsg = '') {
+  const now = Date.now();
+  if (now - lastSaveErrorToastAt < 8000) return;
+  lastSaveErrorToastAt = now;
+  const msg = isQuotaExceeded
+    ? '⚠️ امتلأت مساحة التخزين المحلية (IndexedDB)! بياناتك ما زالت مفتوحة في الجلسة — صدّر نسخة JSON فوراً أو احذف جولات قديمة.'
+    : `⚠️ تعذر الحفظ في IndexedDB${errMsg ? `: ${errMsg}` : ''}. احتفظ بنسخة JSON احتياطية قبل إغلاق الصفحة.`;
+  if (typeof window !== 'undefined' && typeof window.showToast === 'function') {
+    window.showToast(msg, 'error');
+  } else {
+    console.warn('[SAMX Storage]', msg);
+  }
+}
 
 export function applyLoadedAuditData(parsed) {
   if (parsed && typeof parsed === 'object') {
@@ -1041,16 +1083,35 @@ export function applyLoadedAuditData(parsed) {
   }
 }
 
-// تفريغ وحفظ فوري للجولة النشطة في IndexedDB (يمنع فقدان آخر تعديل عند الإغلاق السريع)
+async function persistActiveTourWithIndicators(rev) {
+  try {
+    const res = await saveActiveTourIDBWithStatus(currentAudit);
+    if (rev !== idbSaveRevision) return res.ok;
+    if (res.ok) {
+      updateSaveStatusIndicator('saved');
+      return true;
+    }
+    updateSaveStatusIndicator(res.isQuotaExceeded ? 'quota' : 'error');
+    notifyPersistenceFailure(res.isQuotaExceeded, res.error || '');
+    return false;
+  } catch (err) {
+    if (rev === idbSaveRevision) {
+      updateSaveStatusIndicator('error');
+      notifyPersistenceFailure(false, err?.message || '');
+    }
+    return false;
+  }
+}
+
+// تفريغ وحفظ فوري للجولة النشطة في IndexedDB (ينتظر اكتمال tx.oncomplete)
 export function flushAuditSaveToIDB() {
   if (idbSaveTimer) {
     clearTimeout(idbSaveTimer);
     idbSaveTimer = null;
   }
-  return saveActiveTourIDB(currentAudit).catch(err => {
-    console.warn('[SAMX Storage] IDB active tour flush error:', err);
-    return false;
-  });
+  const rev = ++idbSaveRevision;
+  updateSaveStatusIndicator('saving');
+  return persistActiveTourWithIndicators(rev);
 }
 
 if (typeof window !== 'undefined' && !window.__samxSaveLifecycleBound) {
@@ -1063,29 +1124,22 @@ if (typeof window !== 'undefined' && !window.__samxSaveLifecycleBound) {
   });
 }
 
-// حفظ التقرير والجولة النشطة في IndexedDB الآمن مع منع مشاكل QuotaExceededError نهائياً
+// حفظ التقرير والجولة النشطة في IndexedDB مع تأكيد الحفظ فقط بعد tx.oncomplete
 export function saveAuditToStorage() {
   try {
-    // 1. الحفظ الفعلي للصور والبيانات الكاملة في IndexedDB (مساحة غير محدودة)
+    const rev = ++idbSaveRevision;
+    updateSaveStatusIndicator('saving');
+
+    // 1. الحفظ الفعلي للصور والبيانات الكاملة في IndexedDB (تخزين أكبر من localStorage ضمن حدود حصة المتصفح)
     if (typeof window !== 'undefined') {
       if (idbSaveTimer) clearTimeout(idbSaveTimer);
       idbSaveTimer = setTimeout(() => {
         idbSaveTimer = null;
-        saveActiveTourIDB(currentAudit).catch(err => {
-          console.warn('[SAMX Storage] IDB active tour save error:', err);
-        });
+        persistActiveTourWithIndicators(rev);
       }, 60);
     }
 
-    // 2. تحديث مؤشر الحفظ في شريط التطبيق العلوي
-    if (typeof document !== 'undefined') {
-      const ind = document.getElementById('save-status-indicator');
-      if (ind) {
-        ind.innerText = 'محفوظ محلياً (IndexedDB) ' + new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' });
-      }
-    }
-
-    // 3. تخزين ملخص تعريفي خفيف جداً فقط في localStorage (بدون الصور نهائياً < 2KB)
+    // 2. تخزين ملخص تعريفي خفيف جداً فقط في localStorage (بدون الصور نهائياً < 2KB)
     if (typeof localStorage !== 'undefined') {
       try {
         const lightweightStub = {
@@ -1109,37 +1163,49 @@ export function saveAuditToStorage() {
     return true;
   } catch (err) {
     console.warn('[SAMX Storage] saveAuditToStorage error:', err);
+    updateSaveStatusIndicator('error');
+    notifyPersistenceFailure(false, err?.message || '');
     return false;
   }
 }
 
-// استرجاع التقرير من محرك التخزين الفائق IndexedDB مع دعم الهجرة التلقائية
+// استرجاع التقرير من محرك التخزين IndexedDB مع دعم الهجرة التلقائية والتحقق قبل الحذف
 export async function loadAuditFromStorage() {
   try {
     // 1. محاولة القراءة المباشرة من IndexedDB (المصدر الأساسي الكامل)
     const idbData = await loadActiveTourIDB();
     if (idbData && typeof idbData === 'object' && Array.isArray(idbData.sections)) {
       applyLoadedAuditData(idbData);
+      updateSaveStatusIndicator('saved', 'محفوظ محلياً (IndexedDB)');
       return currentAudit;
     }
 
     // 2. فحص الهجرة من التخزين المحلي القديم إن وجد (قبل حذفه)
     if (typeof localStorage !== 'undefined') {
-      let saved = localStorage.getItem(APP_STORAGE_KEY) || localStorage.getItem(STORAGE_KEY_CURRENT_TOUR);
+      const saved = localStorage.getItem(APP_STORAGE_KEY) || localStorage.getItem(STORAGE_KEY_CURRENT_TOUR);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
           applyLoadedAuditData(parsed);
-          // حفظ فوري في IndexedDB والتحقق من القراءة قبل إزالة المفاتيح الثقيلة من localStorage
+          // حفظ فوري في IndexedDB والتحقق من القراءة ومطابقة المحتوى قبل إزالة المفاتيح الثقيلة من localStorage
           const savedOk = await saveActiveTourIDB(currentAudit);
           if (savedOk) {
             const verified = await loadActiveTourIDB();
-            if (verified && typeof verified === 'object' && (!currentAudit.id || verified.id === currentAudit.id)) {
+            const expectedLen = Array.isArray(currentAudit.sections) ? currentAudit.sections.length : 0;
+            const verifiedLen = verified && Array.isArray(verified.sections) ? verified.sections.length : -1;
+            if (verified && typeof verified === 'object' && (!currentAudit.id || verified.id === currentAudit.id) && verifiedLen === expectedLen) {
+              updateSaveStatusIndicator('saved');
               try {
                 localStorage.removeItem(APP_STORAGE_KEY);
                 localStorage.removeItem(STORAGE_KEY_CURRENT_TOUR);
               } catch (_) {}
+            } else {
+              updateSaveStatusIndicator('error', 'بقيت نسخة الاستعادة في localStorage');
             }
+          } else {
+            const err = getLastIDBError();
+            updateSaveStatusIndicator(err?.isQuotaExceeded ? 'quota' : 'error');
+            notifyPersistenceFailure(Boolean(err?.isQuotaExceeded), err?.message || '');
           }
           return currentAudit;
         }
@@ -1375,16 +1441,25 @@ export function getArchivedAudits() {
 }
 
 /**
- * حفظ قائمة تقارير الجولات في محرك IndexedDB والذاكرة الحية (بدون إغراق localStorage)
+ * حفظ قائمة تقارير الجولات في محرك IndexedDB والذاكرة الحية مع التحقق من اكتمال المعاملة
  */
 export function saveArchivedAudits(audits) {
   if (!Array.isArray(audits)) return false;
   cachedArchivedAudits = audits;
 
-  // حفظ غير متزامن فائق السرعة في IndexedDB
-  saveAllArchivedToursIDB(audits).catch(err => {
-    console.warn('[SAMX Storage] saveArchivedAudits IDB error:', err);
-  });
+  saveAllArchivedToursIDB(audits)
+    .then((ok) => {
+      if (!ok) {
+        const err = getLastIDBError();
+        updateSaveStatusIndicator(err?.isQuotaExceeded ? 'quota' : 'error');
+        notifyPersistenceFailure(Boolean(err?.isQuotaExceeded), err?.message || '');
+      }
+    })
+    .catch(err => {
+      console.warn('[SAMX Storage] saveArchivedAudits IDB error:', err);
+      updateSaveStatusIndicator('error');
+      notifyPersistenceFailure(false, err?.message || '');
+    });
 
   return true;
 }
@@ -1459,8 +1534,20 @@ export function archiveCurrentAudit() {
 
   saveArchivedAudits(list);
 
-  // 1. حفظ فوري في جدول الأرشيف في IndexedDB
-  saveArchivedTourIDB(auditCopy).catch(e => console.warn('saveArchivedTourIDB error:', e));
+  // 1. حفظ فوري في جدول الأرشيف في IndexedDB مع تنبيه إذا فشل الحفظ أو امتلأت الحصة التخزينية
+  saveArchivedTourIDB(auditCopy)
+    .then((ok) => {
+      if (!ok) {
+        const err = getLastIDBError();
+        updateSaveStatusIndicator(err?.isQuotaExceeded ? 'quota' : 'error');
+        notifyPersistenceFailure(Boolean(err?.isQuotaExceeded), err?.message || '');
+      }
+    })
+    .catch(e => {
+      console.warn('saveArchivedTourIDB error:', e);
+      updateSaveStatusIndicator('error');
+      notifyPersistenceFailure(false, e?.message || '');
+    });
 
   // 2. ترحيل وتفريغ سحابي مباشر إلى Cloudflare D1 و R2 (STORAGE_BUCKET) في الخلفية
   try {

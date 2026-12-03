@@ -1,7 +1,7 @@
 /**
  * SAMX-VM: Cloudflare Worker API & Storage Backend
  * Architecture: Edge Worker with Cloudflare D1 (SQLite) and Cloudflare R2 (Object Storage)
- * Version: 1.7.7
+ * Version: 1.7.8
  */
 
 // ==================== إعدادات CORS المسموح بها ====================
@@ -14,7 +14,6 @@ function isAllowedOrigin(origin, requestUrl, env) {
 
     const host = parsedOrigin.hostname.toLowerCase();
     if (host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0') return true;
-    if (host.endsWith('.run.app')) return true;
 
     const extraAllowed = String(env?.ALLOWED_ORIGINS || '')
       .split(',')
@@ -62,17 +61,16 @@ function errorResponse(message, status = 400, request = null, env = null) {
 // ==================== أدوات التشفير والجلسات (WebCrypto PBKDF2 + HMAC-SHA256) ====================
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
-let fallbackSessionSecretBytes = null;
 
 function getSessionSecretBytes(env) {
   const envSecret = String(env?.SESSION_SECRET || '').trim();
-  if (envSecret) {
-    return textEncoder.encode(envSecret);
+  if (!envSecret) {
+    const err = new Error('إعداد SESSION_SECRET مفقود في بيئة الخادم؛ تعذر توقيع أو التحقق من الجلسات.');
+    err.code = 'MISSING_SESSION_SECRET';
+    err.statusCode = 503;
+    throw err;
   }
-  if (!fallbackSessionSecretBytes) {
-    fallbackSessionSecretBytes = crypto.getRandomValues(new Uint8Array(32));
-  }
-  return fallbackSessionSecretBytes;
+  return textEncoder.encode(envSecret);
 }
 
 function bytesToHex(bytes) {
@@ -282,6 +280,7 @@ async function authenticateRequest(request, env) {
         assignedBranches: Array.isArray(assignedBranches) ? assignedBranches : [],
       };
     } catch (e) {
+      if (e && e.code === 'MISSING_SESSION_SECRET') throw e;
       return null;
     }
   }
@@ -387,6 +386,9 @@ export default {
         return await handleApiRequest(pathname, method, request, env);
       } catch (err) {
         console.error('API Error:', err);
+        if (err && err.code === 'MISSING_SESSION_SECRET') {
+          return errorResponse(err.message, 503, request, env);
+        }
         return errorResponse('حدث خطأ داخلي في الخادم', 500, request, env);
       }
     }
@@ -538,7 +540,7 @@ async function handleApiRequest(pathname, method, request, env) {
     return jsonResponse({
       status: 'healthy',
       app: 'SAMX-VM',
-      version: '1.7.7',
+      version: '1.7.8',
       hasD1: Boolean(env.DB),
       hasR2: Boolean(env.STORAGE_BUCKET),
       timestamp: new Date().toISOString(),
@@ -559,16 +561,13 @@ async function handleApiRequest(pathname, method, request, env) {
     const hasEnvPasscode = Boolean(String(env?.ADMIN_PASSCODE || '').trim());
     return jsonResponse({
       success: true,
-      needsAdminSetup: !hasAdmin && !hasEnvPasscode,
+      needsAdminSetup: !hasAdmin,
+      requiresAdminPasscode: !hasAdmin && hasEnvPasscode,
     }, 200, request, env);
   }
 
-  // 3. إعداد حساب المدير الأول لمرة واحدة عند خلو النظام (عام فقط عندما يكون النظام بحاجة لتهيئة)
+  // 3. إعداد حساب المدير الأول لمرة واحدة عند خلو النظام (يتحقق من ADMIN_PASSCODE كرمز تفعيل إذا كان مضبوطاً)
   if (pathname === '/api/auth/setup-admin' && method === 'POST') {
-    const hasEnvPasscode = Boolean(String(env?.ADMIN_PASSCODE || '').trim());
-    if (hasEnvPasscode) {
-      return errorResponse('إعداد المدير مُدار عبر متغيرات البيئة', 403, request, env);
-    }
     if (!env.DB) {
       return errorResponse('قاعدة البيانات غير مهيأة', 500, request, env);
     }
@@ -577,10 +576,21 @@ async function handleApiRequest(pathname, method, request, env) {
       "SELECT username FROM users WHERE LOWER(role) = 'admin' LIMIT 1"
     ).first();
     if (existingAdmin) {
-      return errorResponse('تم إعداد حساب المدير مسبقاً', 403, request, env);
+      return errorResponse('تم إعداد حساب المدير مسبقاً؛ لا يمكن استخدام التهيئة مرة أخرى', 403, request, env);
     }
 
     const body = await request.json();
+    const envPasscode = String(env?.ADMIN_PASSCODE || '').trim();
+    if (envPasscode) {
+      const providedCode = String(body.activationCode || body.passcode || '').trim();
+      if (!providedCode || !constantTimeEqual(textEncoder.encode(providedCode), textEncoder.encode(envPasscode))) {
+        return errorResponse('رمز التفعيل الإداري (ADMIN_PASSCODE) غير صحيح أو مفقود', 403, request, env);
+      }
+    }
+
+    // التحقق المبكر من توفر SESSION_SECRET قبل كتابة الحساب في القاعدة
+    getSessionSecretBytes(env);
+
     const rawUsername = String(body.username || 'sam').trim().toLowerCase();
     const displayName = String(body.displayName || 'مدير النظام').trim();
     const password = String(body.password || '').trim();
@@ -608,7 +618,7 @@ async function handleApiRequest(pathname, method, request, env) {
     return jsonResponse({ success: true, token, user: userObj }, 201, request, env);
   }
 
-  // 4. تسجيل الدخول عبر كلمة المرور (عام)
+  // 4. تسجيل الدخول عبر كلمة المرور المحفوظة فقط (عام)
   if (pathname === '/api/login' && method === 'POST') {
     const body = await request.json();
     const username = String(body.username || '').trim().toLowerCase();
@@ -618,7 +628,6 @@ async function handleApiRequest(pathname, method, request, env) {
       return errorResponse('اسم المستخدم وكلمة المرور مطلوبان', 400, request, env);
     }
 
-    const envPasscode = String(env?.ADMIN_PASSCODE || '').trim();
     if (env.DB) {
       try {
         const user = await env.DB.prepare(
@@ -626,17 +635,13 @@ async function handleApiRequest(pathname, method, request, env) {
         ).bind(username).first();
 
         if (user) {
-          let verified = await verifyPassword(password, user.password);
-          let matchedEnvOverride = false;
-          if (!verified.valid && user.username.toLowerCase() === 'sam' && envPasscode) {
-            if (constantTimeEqual(textEncoder.encode(password), textEncoder.encode(envPasscode))) {
-              verified = { valid: true, needsUpgrade: true };
-              matchedEnvOverride = true;
-            }
-          }
+          const verified = await verifyPassword(password, user.password);
 
           if (verified.valid) {
-            if (verified.needsUpgrade || matchedEnvOverride) {
+            // التحقق من توفر مفتاح التوقيع قبل إصدار الجلسة
+            getSessionSecretBytes(env);
+
+            if (verified.needsUpgrade) {
               try {
                 const newHash = await hashPassword(password);
                 await env.DB.prepare(
@@ -659,26 +664,9 @@ async function handleApiRequest(pathname, method, request, env) {
             const token = await issueUserSessionToken(userObj, env);
             return jsonResponse({ success: true, token, user: userObj }, 200, request, env);
           }
-        } else if (username === 'sam' && envPasscode) {
-          if (constantTimeEqual(textEncoder.encode(password), textEncoder.encode(envPasscode))) {
-            const newHash = await hashPassword(password);
-            const displayName = 'سمير سلطان (مدير النظام)';
-            await env.DB.prepare(
-              `INSERT OR IGNORE INTO users (username, password, display_name, role, branches_json, updated_at)
-               VALUES ('sam', ?, ?, 'admin', '["*"]', CURRENT_TIMESTAMP)`
-            ).bind(newHash, displayName).run();
-
-            const userObj = {
-              username: 'sam',
-              displayName,
-              role: 'admin',
-              assignedBranches: ['*'],
-            };
-            const token = await issueUserSessionToken(userObj, env);
-            return jsonResponse({ success: true, token, user: userObj }, 200, request, env);
-          }
         }
       } catch (err) {
+        if (err && err.code === 'MISSING_SESSION_SECRET') throw err;
         console.error('D1 login query error:', err);
       }
     }

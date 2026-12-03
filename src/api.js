@@ -1,7 +1,7 @@
 /**
  * SAMX-VM Cloudflare API Client & Sync Layer
  * Architecture: 100% Cloud-First Direct Synchronization (Cloudflare D1 & R2)
- * Version: 1.7.7
+ * Version: 1.7.8
  */
 
 import {
@@ -45,8 +45,7 @@ function isLocalDevRuntime() {
       host === 'localhost' ||
       host === '127.0.0.1' ||
       host === '0.0.0.0' ||
-      host.endsWith('.local') ||
-      host.endsWith('.run.app')
+      host.endsWith('.local')
     );
   }
   return false;
@@ -62,16 +61,60 @@ function getExternalWorkerOrigin() {
   return CLOUDFLARE_WORKER_ORIGIN;
 }
 
+function isNonApiOrMissingRouteResponse(res) {
+  if (!res) return true;
+  const contentType = String(res.headers?.get('content-type') || '').toLowerCase();
+  // خادم SPA قد يعيد index.html (200 OK text/html) أو 404 HTML عندما لا يكون مسار /api مفعلاً على هذا الأصل
+  if (contentType.includes('text/html')) return true;
+  if (res.status === 404 && !contentType.includes('application/json')) return true;
+  if (res.status === 405 && !contentType.includes('application/json')) return true;
+  return false;
+}
+
+let primaryOriginHasApiSupport = null;
+
 async function fetchApiWithOptionalWorkerFallback(path, options = {}, timeoutMs = 8000, workerTimeoutMs = timeoutMs) {
   const clean = path.startsWith('/') ? path : `/${path}`;
+  const method = String(options.method || 'GET').toUpperCase();
+  const isMutatingMethod = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
+  const externalOrigin = getExternalWorkerOrigin();
+
+  // إذا ثبت مسبقاً أن الأصل الحالي لا يحتوي على /api (خادم ملفات ثابتة فقط) وتتوفر نقطة Worker صريحة، نتجه إليها مباشرة
+  if (primaryOriginHasApiSupport === false && externalOrigin) {
+    return await fetch(`${externalOrigin}/api${clean}`, {
+      ...options,
+      signal: options.signal || AbortSignal.timeout(workerTimeoutMs),
+    });
+  }
+
   try {
-    return await fetch(`${API_BASE}${clean}`, {
+    const primaryRes = await fetch(`${API_BASE}${clean}`, {
       ...options,
       signal: options.signal || AbortSignal.timeout(timeoutMs),
     });
+
+    if (isNonApiOrMissingRouteResponse(primaryRes)) {
+      primaryOriginHasApiSupport = false;
+      if (externalOrigin) {
+        return await fetch(`${externalOrigin}/api${clean}`, {
+          ...options,
+          signal: options.signal || AbortSignal.timeout(workerTimeoutMs),
+        });
+      }
+    } else {
+      primaryOriginHasApiSupport = true;
+    }
+
+    // عدم إعادة إرسال أي طلب تلقائياً عند وجود استجابة خادم صالحة أو خطأ خادم (مثل 500/502/503) لتفادي تكرار الحفظ
+    return primaryRes;
   } catch (primaryErr) {
-    const externalOrigin = getExternalWorkerOrigin();
     if (!externalOrigin) {
+      throw primaryErr;
+    }
+    const errName = String(primaryErr?.name || '');
+    const isTimeoutOrAbort = errName === 'TimeoutError' || errName === 'AbortError';
+    // عند فشل الشبكة في طلبات الكتابة لا نعيد الإرسال تلقائياً إذا كان للخادم الأصلي دعم API أو انتهت مهلة الطلب (احتمال وصول الطلب)
+    if (isMutatingMethod && (isTimeoutOrAbort || primaryOriginHasApiSupport === true)) {
       throw primaryErr;
     }
     return await fetch(`${externalOrigin}/api${clean}`, {
@@ -86,20 +129,26 @@ async function fetchApiWithOptionalWorkerFallback(path, options = {}, timeoutMs 
  */
 export function getApiUrl(endpoint) {
   const clean = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
-  // استخدام /api المباشر لخدمته عبر خادم المنصة أو عبر Cloudflare Workers عند النشر
   return `/api${clean}`;
 }
 
 /**
- * فحص حالة الاتصال بالخادم السحابي
+ * فحص حالة الاتصال بالخادم السحابي بنفس مسار الاتصال الموحد
  */
 export async function checkCloudHealth() {
   if (!navigator.onLine) {
     return { online: false, reason: 'offline_navigator' };
   }
   try {
-    const res = await fetch(getApiUrl('/health'), { method: 'GET', signal: AbortSignal.timeout(4000) });
+    const res = await fetchApiWithOptionalWorkerFallback('/health', {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    }, 4000, 6000);
     if (!res.ok) return { online: false, reason: `HTTP_${res.status}` };
+    const ct = String(res.headers?.get('content-type') || '').toLowerCase();
+    if (!ct.includes('application/json')) {
+      return { online: false, reason: 'invalid_non_json_response' };
+    }
     const data = await res.json();
     return { online: true, ...data };
   } catch (err) {
@@ -397,19 +446,21 @@ export async function uploadImageToR2(imageDataOrUrl) {
   }
 
   try {
-    const res = await fetch(`${API_BASE}/upload-image`, {
+    const res = await fetchApiWithOptionalWorkerFallback('/upload-image', {
       method: 'POST',
       headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ image: imageDataOrUrl }),
-      signal: AbortSignal.timeout(15000),
-    });
+    }, 15000, 18000);
 
     if (!res.ok) {
       throw new Error(`Upload failed with status ${res.status}`);
     }
 
     const data = await res.json();
-    return { success: true, url: data.url, key: data.key };
+    const resolvedUrl = (data && data.url && data.url.startsWith('/api/') && primaryOriginHasApiSupport === false && getExternalWorkerOrigin())
+      ? `${getExternalWorkerOrigin()}${data.url}`
+      : data.url;
+    return { success: true, url: resolvedUrl, key: data.key };
   } catch (err) {
     console.warn('[SAMX-VM R2] Image upload failed, falling back to local base64:', err.message);
     return { success: true, url: imageDataOrUrl, isLocalBase64: true };
@@ -449,12 +500,11 @@ export async function saveAuditCloud(auditData) {
   // حفظ التقرير في D1
   if (navigator.onLine) {
     try {
-      const res = await fetch(`${API_BASE}/audits`, {
+      const res = await fetchApiWithOptionalWorkerFallback('/audits', {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(10000),
-      });
+      }, 10000, 12000);
 
       if (res.ok) {
         const body = await res.json();
@@ -465,14 +515,20 @@ export async function saveAuditCloud(auditData) {
     }
   }
 
-  // في حال فشل الاتصال يتم الحفظ في محرك التخزين الفائق IndexedDB
+  // في حال فشل الاتصال يتم الحفظ في محرك التخزين IndexedDB مع التحقق من النتيجة الفعلية
+  let savedLocalOk = false;
   try {
-    saveActiveTourIDB(payload);
+    savedLocalOk = Boolean(await saveActiveTourIDB(payload));
   } catch (e) {
     console.warn('[SAMX API] IDB save fallback error:', e);
   }
 
-  return { success: true, source: 'indexed_db', audit: payload };
+  return {
+    success: savedLocalOk,
+    source: savedLocalOk ? 'indexed_db' : 'none',
+    audit: payload,
+    error: savedLocalOk ? undefined : 'تعذر الحفظ في الخادم أو في التخزين المحلي IndexedDB',
+  };
 }
 
 /**
@@ -484,10 +540,10 @@ export async function listAuditsCloud() {
   }
 
   try {
-    const res = await fetch(`${API_BASE}/audits`, {
+    const res = await fetchApiWithOptionalWorkerFallback('/audits', {
+      method: 'GET',
       headers: authHeaders(),
-      signal: AbortSignal.timeout(5000),
-    });
+    }, 5000, 7000);
     if (!res.ok) throw new Error(`HTTP error ${res.status}`);
     const data = await res.json();
     return { success: true, data: data.data || [] };
@@ -505,10 +561,10 @@ export async function getAuditCloud(id) {
   }
 
   try {
-    const res = await fetch(`${API_BASE}/audits/${encodeURIComponent(id)}`, {
+    const res = await fetchApiWithOptionalWorkerFallback(`/audits/${encodeURIComponent(id)}`, {
+      method: 'GET',
       headers: authHeaders(),
-      signal: AbortSignal.timeout(8000),
-    });
+    }, 8000, 10000);
     if (!res.ok) throw new Error(`HTTP error ${res.status}`);
     const body = await res.json();
     return { success: true, data: body.data };
@@ -527,10 +583,10 @@ export async function getAuditCloud(id) {
 export async function fetchSectionsCloud() {
   if (navigator.onLine) {
     try {
-      const res = await fetch(`${API_BASE}/sections`, {
+      const res = await fetchApiWithOptionalWorkerFallback('/sections', {
+        method: 'GET',
         headers: authHeaders(),
-        signal: AbortSignal.timeout(5000),
-      });
+      }, 5000, 7000);
       if (res.ok) {
         const body = await res.json();
         if (body.success && Array.isArray(body.data)) {
@@ -553,12 +609,11 @@ export async function saveSectionCloud(name, standards = [], oldName = null, id 
   }
 
   try {
-    const res = await fetch(`${API_BASE}/sections`, {
+    const res = await fetchApiWithOptionalWorkerFallback('/sections', {
       method: 'POST',
       headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ name, standards, oldName, id }),
-      signal: AbortSignal.timeout(6000),
-    });
+    }, 6000, 8000);
 
     const body = await res.json().catch(() => ({}));
     return { success: res.ok && body.success, data: body.data, error: body.error };
@@ -576,11 +631,10 @@ export async function deleteSectionCloud(nameOrId) {
   }
 
   try {
-    const res = await fetch(`${API_BASE}/sections/${encodeURIComponent(nameOrId)}`, {
+    const res = await fetchApiWithOptionalWorkerFallback(`/sections/${encodeURIComponent(nameOrId)}`, {
       method: 'DELETE',
       headers: authHeaders(),
-      signal: AbortSignal.timeout(5000),
-    });
+    }, 5000, 7000);
     const body = await res.json().catch(() => ({}));
     return { success: res.ok && body.success, error: body.error };
   } catch (err) {
@@ -603,21 +657,29 @@ export async function getBootstrapStatusCloud() {
     }, 5000);
     if (res && res.ok) {
       const data = await res.json().catch(() => ({}));
-      return { success: true, needsAdminSetup: Boolean(data.needsAdminSetup) };
+      return {
+        success: true,
+        needsAdminSetup: Boolean(data.needsAdminSetup),
+        requiresAdminPasscode: Boolean(data.requiresAdminPasscode),
+      };
     }
   } catch (err) {}
-  return { success: false, needsAdminSetup: false };
+  return { success: false, needsAdminSetup: false, requiresAdminPasscode: false };
 }
 
 /**
  * إنشاء حساب المدير الأول لمرة واحدة عند خلو النظام
  */
-export async function setupInitialAdminCloud({ username, displayName, password }) {
+export async function setupInitialAdminCloud({ username, displayName, password, activationCode }) {
   try {
+    const payload = { username, displayName, password };
+    if (activationCode !== undefined && activationCode !== null && String(activationCode).trim() !== '') {
+      payload.activationCode = String(activationCode).trim();
+    }
     const res = await fetchApiWithOptionalWorkerFallback('/auth/setup-admin', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ username, displayName, password }),
+      body: JSON.stringify(payload),
     }, 8000);
     const data = await res.json().catch(() => ({}));
     if (res.ok && data && data.success) {

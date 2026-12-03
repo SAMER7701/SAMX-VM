@@ -1,4 +1,4 @@
-import { defineConfig, Plugin } from 'vite';
+import { defineConfig, loadEnv, Plugin } from 'vite';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -7,13 +7,17 @@ import crypto from 'node:crypto';
  * محاكي وتزامن خدمات Cloudflare D1 المباشرة في بيئة التطوير
  * يحقق مزامنة محلية كاملة على بيئة التطوير بدون أي اتصال بخادم الإنتاج
  */
-function cloudflareD1ApiPlugin(): Plugin {
+function cloudflareD1ApiPlugin(serverEnv: Record<string, string> = {}): Plugin {
   const storePath = path.resolve(process.cwd(), 'data/d1_store.json');
   const localR2Root = path.resolve(process.cwd(), 'data/local_r2');
   const fallbackSessionSecret = crypto.randomBytes(32);
 
+  function getEnvVar(key: string): string {
+    return String(serverEnv[key] ?? process.env[key] ?? '').trim();
+  }
+
   function getSessionSecret(): Buffer {
-    const envSecret = String(process.env.SESSION_SECRET || '').trim();
+    const envSecret = getEnvVar('SESSION_SECRET');
     return envSecret ? Buffer.from(envSecret, 'utf8') : fallbackSessionSecret;
   }
 
@@ -24,8 +28,7 @@ function cloudflareD1ApiPlugin(): Plugin {
       const host = parsed.hostname.toLowerCase();
       if (reqHost && parsed.host.toLowerCase() === reqHost.toLowerCase()) return true;
       if (host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0') return true;
-      if (host.endsWith('.run.app')) return true;
-      const extraAllowed = String(process.env.ALLOWED_ORIGINS || '')
+      const extraAllowed = getEnvVar('ALLOWED_ORIGINS')
         .split(',')
         .map(s => s.trim())
         .filter(Boolean);
@@ -296,7 +299,7 @@ function cloudflareD1ApiPlugin(): Plugin {
           return sendJson(res, 200, {
             status: 'healthy',
             app: 'SAMX-VM',
-            version: '1.7.7',
+            version: '1.7.8',
             mode: 'local-dev',
             storage: 'local-json',
             hasD1: false,
@@ -310,22 +313,30 @@ function cloudflareD1ApiPlugin(): Plugin {
         // 2. حالة التهيئة الأولية لحساب المدير (عام)
         if (url === '/api/auth/bootstrap-status' && method === 'GET') {
           const hasAdmin = (store.users || []).some((u: any) => String(u.role || '').toLowerCase() === 'admin');
-          const hasEnvPasscode = Boolean(String(process.env.ADMIN_PASSCODE || '').trim());
+          const hasEnvPasscode = Boolean(getEnvVar('ADMIN_PASSCODE'));
           return sendJson(res, 200, {
             success: true,
-            needsAdminSetup: !hasAdmin && !hasEnvPasscode,
+            needsAdminSetup: !hasAdmin,
+            requiresAdminPasscode: !hasAdmin && hasEnvPasscode,
           });
         }
 
-        // 3. إعداد حساب المدير الأول لمرة واحدة عند خلو النظام (عام فقط عندما يحتاج النظام لتهيئة)
+        // 3. إعداد حساب المدير الأول لمرة واحدة عند خلو النظام (يتحقق من ADMIN_PASSCODE كرمز تفعيل عند توفره)
         if (url === '/api/auth/setup-admin' && method === 'POST') {
-          const hasEnvPasscode = Boolean(String(process.env.ADMIN_PASSCODE || '').trim());
           const hasAdmin = (store.users || []).some((u: any) => String(u.role || '').toLowerCase() === 'admin');
-          if (hasEnvPasscode || hasAdmin) {
-            return sendJson(res, 403, { success: false, error: 'تم إعداد حساب المدير مسبقاً' });
+          if (hasAdmin) {
+            return sendJson(res, 403, { success: false, error: 'تم إعداد حساب المدير مسبقاً؛ لا يمكن استخدام التهيئة مرة أخرى' });
           }
           try {
             const parsed = await readJsonBody(req);
+            const envPasscode = getEnvVar('ADMIN_PASSCODE');
+            if (envPasscode) {
+              const providedCode = String(parsed.activationCode || parsed.passcode || '').trim();
+              if (!providedCode || !constantTimeStrEqual(providedCode, envPasscode)) {
+                return sendJson(res, 403, { success: false, error: 'رمز التفعيل الإداري (ADMIN_PASSCODE) غير صحيح أو مفقود' });
+              }
+            }
+
             const rawUsername = String(parsed.username || 'sam').trim().toLowerCase();
             const displayName = String(parsed.displayName || 'مدير النظام').trim();
             const password = String(parsed.password || '').trim();
@@ -356,7 +367,7 @@ function cloudflareD1ApiPlugin(): Plugin {
           }
         }
 
-        // 4. مسار تسجيل الدخول الموحد (/api/login) (عام)
+        // 4. مسار تسجيل الدخول الموحد (/api/login) (عام — يتحقق من كلمة المرور المحفوظة فقط)
         if (url === '/api/login' && method === 'POST') {
           try {
             const parsed = await readJsonBody(req);
@@ -367,21 +378,14 @@ function cloudflareD1ApiPlugin(): Plugin {
               return sendJson(res, 400, { success: false, error: 'اسم المستخدم وكلمة المرور مطلوبان' });
             }
 
-            const envPasscode = String(process.env.ADMIN_PASSCODE || '').trim();
             const foundIdx = (store.users || []).findIndex((u: any) => String(u.username || '').toLowerCase() === username);
 
             if (foundIdx !== -1) {
               const found = store.users[foundIdx];
-              let verified = verifyPassword(password, String(found.password || ''));
-              let matchedEnvOverride = false;
-
-              if (!verified.valid && username === 'sam' && envPasscode && constantTimeStrEqual(password, envPasscode)) {
-                verified = { valid: true, needsUpgrade: true };
-                matchedEnvOverride = true;
-              }
+              const verified = verifyPassword(password, String(found.password || ''));
 
               if (verified.valid) {
-                if (verified.needsUpgrade || matchedEnvOverride) {
+                if (verified.needsUpgrade) {
                   store.users[foundIdx].password = hashPassword(password);
                   store.users[foundIdx].updatedAt = new Date().toISOString();
                   saveStore(store);
@@ -391,21 +395,6 @@ function cloudflareD1ApiPlugin(): Plugin {
                 const token = issueUserSessionToken(userObj);
                 return sendJson(res, 200, { success: true, token, user: userObj });
               }
-            } else if (username === 'sam' && envPasscode && constantTimeStrEqual(password, envPasscode)) {
-              const newAdmin = {
-                username: 'sam',
-                password: hashPassword(password),
-                displayName: 'سمير سلطان (مدير النظام)',
-                role: 'admin',
-                assignedBranches: ['*'],
-                updatedAt: new Date().toISOString(),
-              };
-              store.users.unshift(newAdmin);
-              saveStore(store);
-
-              const userObj = sanitizeUserForClient(newAdmin);
-              const token = issueUserSessionToken(userObj);
-              return sendJson(res, 200, { success: true, token, user: userObj });
             }
 
             return sendJson(res, 401, { success: false, error: 'بيانات الدخول غير صحيحة' });
@@ -1156,20 +1145,26 @@ function cloudflareD1ApiPlugin(): Plugin {
   };
 }
 
-export default defineConfig({
-  plugins: [cloudflareD1ApiPlugin()],
-  build: {
-    outDir: 'dist',
-    emptyOutDir: true,
-  },
-  server: {
-    host: '0.0.0.0',
-    port: 3000,
-    allowedHosts: true,
-    hmr: process.env.DISABLE_HMR !== 'true',
-    watch: process.env.DISABLE_HMR === 'true' ? null : {},
-  },
-  preview: {
-    allowedHosts: true,
-  },
+export default defineConfig(({ mode }) => {
+  const serverEnv = loadEnv(mode, process.cwd(), '');
+  const resolvedPort = Number(serverEnv.PORT || process.env.PORT) || 3000;
+  const disableHmr = (serverEnv.DISABLE_HMR || process.env.DISABLE_HMR) === 'true';
+
+  return {
+    plugins: [cloudflareD1ApiPlugin(serverEnv)],
+    build: {
+      outDir: 'dist',
+      emptyOutDir: true,
+    },
+    server: {
+      host: '0.0.0.0',
+      port: resolvedPort,
+      allowedHosts: true,
+      hmr: !disableHmr,
+      watch: disableHmr ? null : {},
+    },
+    preview: {
+      allowedHosts: true,
+    },
+  };
 });

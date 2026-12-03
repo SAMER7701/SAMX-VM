@@ -1,6 +1,6 @@
 /**
  * SAMX-VM UI Renderers Layer
- * Version: 1.7.7
+ * Version: 1.7.8
  * Architecture: Decoupled UI Rendering Routines + Smart Semantic Engine
  */
 
@@ -153,6 +153,15 @@ export function parseJustificationNotes(notes) {
   return [raw];
 }
 
+export function formatNegativeChecklistLabel(item) {
+  const clean = String(item || '').trim();
+  if (!clean) return '';
+  if (/^(?:عدم|لم\s+يتم|سوء|نقص|عطل|تلف|غياب|فوضى|قصور|تأخير|إهمال|غير|لا\s+يوجد|ملاحظة)/i.test(clean)) {
+    return clean;
+  }
+  return `عدم التزام بـ: ${clean}`;
+}
+
 /**
  * دالة ذكية لتوليد تفاصيل ومبررات التعديل الميداني مخصصة وديناميكية لكل قسم
  * وفق المعايير المحددة (Checklist) ونوع القسم (Category/Title) وحالة الإجراء (Status)
@@ -183,7 +192,7 @@ export function getDynamicJustifications(sec) {
     const cleanItem = String(item || '').trim();
     if (!cleanItem) return;
     if (isNegativeOrUnappliedFinding(cleanItem, null)) {
-      result.push(`عدم التزام بـ: ${cleanItem}`);
+      result.push(formatNegativeChecklistLabel(cleanItem));
     } else {
       result.push(cleanItem);
     }
@@ -265,9 +274,11 @@ export function fixBrokenBidiText(str) {
     });
   });
 
-  // إزالة الأقواس المضاعفة وضمان وجود مسافة فاصلة قبل القوس الإنجليزي بعد النص العربي
+  // إزالة الأقواس المضاعفة والفراغات الداخلية وضمان مسافة فاصلة قبل وبعد القوس الإنجليزي وسط العربية
+  out = out.replace(/\(\s*([^()]+?)\s*\)/g, '($1)');
   out = out.replace(/\(\(\s*([^()]+?)\s*\)\)/g, '($1)');
   out = out.replace(/([\u0600-\u06FF])(\([A-Za-z])/g, '$1 $2');
+  out = out.replace(/([A-Za-z0-9]\))([\u0600-\u06FF])/g, '$1 $2');
 
   return out.replace(/\s{2,}/g, ' ').trim();
 }
@@ -287,7 +298,7 @@ export function wrapEnglishBidiHtml(str) {
   marked = parts.map(part => {
     if (part.startsWith('\x01') && part.endsWith('\x02')) return part;
     return part.replace(
-      /(^|[\s،:])([A-Za-z]{2,}(?:[’'][A-Za-z]+)?(?:(?:\s+|\/|&)[A-Za-z0-9]+(?:[’'][A-Za-z]+)?)*)(?=[\s،:\.]|$)/g,
+      /(^|[\s،:])((?:[A-Za-z]{2,}|[A-Za-z]\d+[A-Za-z0-9]*)(?:[’'][A-Za-z]+)?(?:(?:\s+|\/|&)[A-Za-z0-9]+(?:[’'][A-Za-z]+)?)*)(?=[\s،:\.]|$)/g,
       '$1\x01$2\x02'
     );
   }).join('');
@@ -337,16 +348,19 @@ export function isNegativeOrUnappliedFinding(text, section = null) {
     /متابعة\s+طلب/i,
     /العمل\s+على\s+إزالة/i,
     /تعديل\s+التسعير/i,
-    /بحاجة\s+(إلى\s+)?(صيانة|تعديل|إصلاح|تغيير|استكمال)/i,
+    /بحاجة\s+(?:إلى\s+)?(?:صيانة|تعديل|إصلاح|تغيير|استكمال)/i,
     /بانتظار/i,
-    /ملاحظة\s+حرجة/i
+    /ملاحظة\s+حرجة/i,
+    /(?:مع\s+(?:بقاء|وجود)\s+(?:نقص|عطل|تلف|قصور|ملاحظة))/i,
+    /(?:^|\s)(?:يحتاج|تحتاج|يتطلب|تتطلب)\s+(?:إلى\s+)?(?:صيانة|تعديل|إصلاح|تغيير|استكمال|ترتيب|معالجة)/i,
+    /(?:^|\s)(?:مكسور|مفقود|معطل)(?:\s|$)/i
   ];
 
   return negativeKeyPatterns.some(pattern => pattern.test(str));
 }
 
-const ACHIEVEMENT_VERB_REGEX = /(تم\s+(?:إنجاز|انجاز|تنفيذ|تطبيق)|إحلال|تطوير|تنسيق|إعادة\s+(?:تخطيط|ترتيب|تنسيق|توزيع|توجيه)|نقل|تهيئة|تحرير(?:\s+مسارات)?|ترتيب|تنظيم|ضبط|توحيد|تحسين|إبراز|تثبيت|توزيع|فرز|معالجة\s+تامة|تجهيز)/i;
-const PENDING_DIRECTIVE_REGEX = /(متابعة\s+طلب|العمل\s+على\s+إزالة|تعديل\s+التسعير|تكليف|مطلوب|يرجى|يجب|توفير|رفع\s+طلب|صيانة|إصلاح|استكمال\s+النواقص|تغيير\s+الإضاءة|بانتظار)/i;
+const ACHIEVEMENT_VERB_REGEX = /(تم[ت]?\s+(?:إنجاز|انجاز|تنفيذ|تطبيق|ترتيب|تنظيم|تنسيق|ضبط|توحيد|تحديث|تبديل|تجهيز|المعالجة)|إحلال|تطوير|تنسيق|إعادة\s+(?:تخطيط|ترتيب|تنسيق|توزيع|توجيه)|نقل|تهيئة|تحرير(?:\s+مسارات)?|ترتيب|تنظيم|ضبط|توحيد|تحسين|إبراز|تثبيت|توزيع|فرز|معالجة\s+تامة|تجهيز|تبديل|تنظيف|تلميع|كوي|كي|استبدال)/i;
+const PENDING_DIRECTIVE_REGEX = /(متابعة\s+طلب|العمل\s+على\s+إزالة|تعديل\s+التسعير|تكليف|مطلوب|يرجى|يجب|توفير|رفع\s+طلب|صيانة|إصلاح|استكمال\s+النواقص|تغيير\s+الإضاءة|بانتظار|مع\s+بقاء|مع\s+وجود)/i;
 
 /**
  * المحلل الدلالي الموحد للأقسام (Smart Semantic Engine)
@@ -394,14 +408,14 @@ export function analyzeSectionSemantics(section, idx = 0) {
     const lines = txt.split(/\n+|\||؛/).map(l => l.trim()).filter(Boolean);
     const clauses = [];
     lines.forEach(line => {
-      // تقسيم الجمل المفصولة بنقطة ومسافة أو بفاصلة عند تداخل إنجاز وتكليف
+      // تقسيم الجمل المفصولة بنقطة ومسافة أو بفاصلة عند تداخل إنجاز وتكليف أو استدراك سلبي
       const subParts = line
-        .split(/\.\s+(?=[\u0600-\u06FF])/)
+        .split(/\.\s+(?=[\u0600-\u06FFA-Za-z])/)
         .flatMap(p => {
           const cleanP = p.trim();
-          // إذا احتوت الجملة على فاصلة ثم محفز تكليف/متابعة، افصل التكليف عن الإنجاز
-          if (cleanP.includes('،') && /(?:،\s*)(متابعة\s+طلب|العمل\s+على|تعديل\s+التسعير|مع\s+ضرورة|يرجى|مطلوب|لم\s+يتم|عدم\s+|سوء\s+|نقص\s+|عطل|تلف|غياب)/.test(cleanP)) {
-            return cleanP.split(/،\s+(?=متابعة\s+طلب|العمل\s+على|تعديل\s+التسعير|مع\s+ضرورة|يرجى|مطلوب|لم\s+يتم|عدم\s+|سوء\s+|نقص\s+|عطل|تلف|غياب)/);
+          const splitPattern = /،\s*(?=(?:مع\s+بقاء|مع\s+وجود|مع\s+ضرورة|مع\s+ملاحظة|إلا\s+أن|غير\s+أن|لكن|ولكن|متابعة\s+طلب|العمل\s+على|تعديل\s+التسعير|يرجى|مطلوب|لم\s+يتم|عدم\s+|سوء\s+|سواء\s+|نقص(?:\s|$)|عطل|عطال|تلف|تالف|غياب|قصور|لا\s+يوجد|بحاجة|بانتظار))/i;
+          if (cleanP.includes('،') && splitPattern.test(cleanP)) {
+            return cleanP.split(splitPattern);
           }
           return [cleanP];
         })
@@ -417,6 +431,7 @@ export function analyzeSectionSemantics(section, idx = 0) {
     correctedNotes.includes('تم التنفيذ والتعديل الميداني وفق المعايير المعتمدة بدليل العرض والتنسيق التجاري') ||
     correctedNotes.includes('التأكد من سلامة وتناسق واجهات العرض وتركيز الإضاءة وزوايا التوجيه');
 
+  let hasPositiveNoteClause = false;
   if (!isGenericBoilerplate) {
     noteClauses.forEach(clause => {
       if (!clause || /معالجة\s+كاملة|100%/.test(clause)) return;
@@ -427,14 +442,17 @@ export function analyzeSectionSemantics(section, idx = 0) {
       if (isNeg || (isPendingDir && !hasAchVerb)) {
         pendingDirectives.push(clause);
       } else if (isPendingDir && hasAchVerb) {
-        // إذا وُجد فعل إنجاز وتكليف بنفس العبارة القصيرة بدون فاصل، صنفه كتكليف إذا بدأ به، أو إنجاز
-        if (/^(متابعة|العمل\s+على|تعديل\s+التسعير|مطلوب|يرجى|تكليف)/.test(clause)) {
+        if (/^(متابعة|العمل\s+على|تعديل\s+التسعير|مطلوب|يرجى|تكليف|مع\s+بقاء|مع\s+وجود)/.test(clause)) {
           pendingDirectives.push(clause);
         } else {
+          hasPositiveNoteClause = true;
           executedAchievements.push(clause);
         }
-      } else {
+      } else if (hasAchVerb || isOnlyResolved) {
+        hasPositiveNoteClause = true;
         executedAchievements.push(clause);
+      } else {
+        pendingDirectives.push(clause);
       }
     });
   }
@@ -448,21 +466,29 @@ export function analyzeSectionSemantics(section, idx = 0) {
     });
   }
 
-  // فحص بنود الـ Checklist بشكل فردي مستقل عن حالة القسم (Antonym Blocker)
+  // فحص بنود الـ Checklist مع التمييز بين وصف المعيار ودليل التنفيذ الفعلي (Antonym Blocker)
+  const hasPhotos = Boolean(section?.beforeImg || section?.afterImg);
+  const resolvedSubsRaw = getSectionSubOptions(section, 'resolved');
+  const rawResolvedSubs = resolvedSubsRaw.filter(
+    s => s && s !== 'معالجة كاملة 100%' && s !== 'معالجة كاملة' && !s.includes('100%')
+  );
+  const canConfirmNonNegativeChecklist =
+    (statuses.includes('resolved') && pendingDirectives.length === 0 && (isOnlyResolved || hasPositiveNoteClause || hasPhotos || rawResolvedSubs.length > 0));
+
   checklist.forEach(rawItem => {
     const item = stripLegacyPrefixes(typeof autocorrectVmText === 'function' ? autocorrectVmText(rawItem) : rawItem);
     if (!item || /معالجة\s+كاملة|100%/.test(item)) return;
     if (isNegativeOrUnappliedFinding(item, null)) {
-      pendingDirectives.push(`عدم التزام بـ: ${item}`);
-    } else if (executedAchievements.length === 0) {
+      pendingDirectives.push(formatNegativeChecklistLabel(item));
+    } else if (
+      executedAchievements.length === 0 &&
+      (canConfirmNonNegativeChecklist || /^(?:تم|تمت|أُنجز)\s+/i.test(item))
+    ) {
       executedAchievements.push(item);
     }
   });
 
   // استخدام الخيارات الفرعية لحالتي المتابعة والصيانة
-  const rawResolvedSubs = getSectionSubOptions(section, 'resolved').filter(
-    s => s && s !== 'معالجة كاملة 100%' && s !== 'معالجة كاملة' && !s.includes('100%')
-  );
   const followupSubs = getSectionSubOptions(section, 'store_followup').map(fixBrokenBidiText).filter(Boolean);
   const mgmtSubs = getSectionSubOptions(section, 'management_action').map(fixBrokenBidiText).filter(Boolean);
 
@@ -484,15 +510,16 @@ export function analyzeSectionSemantics(section, idx = 0) {
   if (statuses.includes('resolved') && rawResolvedSubs.length > 0 && executedAchievements.length === 0) {
     rawResolvedSubs.forEach(sub => {
       const cleanSub = fixBrokenBidiText(sub);
-      if (cleanSub && !executedAchievements.includes(cleanSub)) {
+      if (cleanSub && !isNegativeOrUnappliedFinding(cleanSub, null) && !executedAchievements.includes(cleanSub)) {
         executedAchievements.push(cleanSub);
       }
     });
   }
 
-  // استكمال احتياطي من الوسوم الموثقة فقط دون اختلاق عبارات غير موجودة في بيانات القسم
-  if (executedAchievements.length === 0 && pendingDirectives.length === 0 && tags.length > 0) {
-    executedAchievements.push(tags.slice(0, 3).join('، '));
+  // استكمال احتياطي من الوسوم الموثقة فقط إذا كانت الحالة تتضمن المنجز ولا توجد بنود قصور سلبية
+  const positiveTags = tags.map(t => fixBrokenBidiText(String(t || ''))).filter(t => t && !isNegativeOrUnappliedFinding(t, null));
+  if (executedAchievements.length === 0 && pendingDirectives.length === 0 && statuses.includes('resolved') && positiveTags.length > 0) {
+    executedAchievements.push(positiveTags.slice(0, 3).join('، '));
   }
 
   if ((isFollowup || isAction) && pendingDirectives.length === 0) {
@@ -501,9 +528,9 @@ export function analyzeSectionSemantics(section, idx = 0) {
     );
   }
 
-  // إزالة التكرار المعياري والتطابق الجزئي بين العبارات السلبية والإنجازات (يمنع تكرار الصف 12)
+  // إزالة التكرار المعياري والتطابق الجزئي ومنع التناقض بين الإنجازات والبنود المعلقة
   const normalizePhraseForDedup = (s) => s
-    .replace(/^(?:عدم\s+التزام\s+بـ|ملاحظة\s+غير\s+مطابقة|رصد\s+قصور\s+يتطلب\s+المعالجة\s*—|تمت\s+معالجة\s+وإنهاء\s+ملاحظة)\s*[:\-\s]*/i, '')
+    .replace(/^(?:عدم\s+التزام\s+بـ|ملاحظة\s+غير\s+مطابقة|رصد\s+قصور\s+(?:يتطلب|تتطلب)\s+المعالجة\s*—|تمت\s+معالجة\s+وإنهاء\s+ملاحظة)\s*[:\-\s]*/i, '')
     .replace(/[•\.\،,:\-\s]+/g, ' ')
     .trim()
     .toLowerCase();
@@ -526,12 +553,10 @@ export function analyzeSectionSemantics(section, idx = 0) {
           break;
         }
         if (norm.includes(existingNorm)) {
-          // إذا كانت العبارة الجديدة مجرد تكرار ببادئة "عدم التزام بـ:" على نفس النص الموجود، تخطّاها
           if (isPrefixedDuplicate) {
             shouldSkip = true;
             break;
           }
-          // وإلا فالعبارة الجديدة أغنى بدون بادئة تكرارية؛ نستبدل الأقدم المختصرة بالأغنى
           result[i] = cleaned;
           resultNorms[i] = norm;
           shouldSkip = true;
@@ -546,8 +571,13 @@ export function analyzeSectionSemantics(section, idx = 0) {
     return result;
   };
 
-  const finalAchievements = dedup(executedAchievements);
   const finalPending = dedup(pendingDirectives);
+  const pendingNormSet = finalPending.map(normalizePhraseForDedup);
+  const finalAchievements = dedup(executedAchievements).filter(ach => {
+    if (isNegativeOrUnappliedFinding(ach, null)) return false;
+    const normAch = normalizePhraseForDedup(ach);
+    return !pendingNormSet.some(pn => pn && (pn === normAch || pn.includes(normAch) || normAch.includes(pn)));
+  });
 
   let nature = 'achievement';
   if (finalAchievements.length > 0 && (finalPending.length > 0 || isFollowup || isAction)) {
@@ -558,7 +588,7 @@ export function analyzeSectionSemantics(section, idx = 0) {
 
   const primaryAchievement = finalAchievements.length > 0
     ? finalAchievements.slice(0, 2).join('، ')
-    : (tags.length > 0 ? tags.slice(0, 3).join('، ') : '');
+    : (nature === 'achievement' && positiveTags.length > 0 ? positiveTags.slice(0, 3).join('، ') : '');
 
   const primaryPending = finalPending.length > 0
     ? finalPending.slice(0, 2).join(' • ')
@@ -566,7 +596,7 @@ export function analyzeSectionSemantics(section, idx = 0) {
 
   const fullAchievementsText = finalAchievements.length > 0
     ? finalAchievements.join(' • ')
-    : (tags.length > 0 ? tags.join(' • ') : '');
+    : (nature === 'achievement' && positiveTags.length > 0 ? positiveTags.join(' • ') : '');
 
   const fullPendingText = finalPending.length > 0
     ? finalPending.join(' • ')
@@ -1016,8 +1046,9 @@ export function aggregateVisitAchievements(audit = null) {
       negBody = `رصد قصور يتطلب المعالجة — ${negBody.replace(/^تم إنجاز التطوير الميداني\s*—\s*/, '')}`;
     }
 
-    let actionDirective = sem.pendingDirectives.length > 1
-      ? sem.pendingDirectives.slice(1).join('، ')
+    const remainingPendings = sem.pendingDirectives.slice(1).filter(p => p && p !== rawNeg);
+    let actionDirective = remainingPendings.length > 0
+      ? remainingPendings.join('، ')
       : (sem.isAction ? 'معالجة وإصلاح العطل فوراً' : 'معالجة الملاحظة وتصحيح الوضع');
 
     const isGenericNeg = genericDirectivePatterns.some(p => actionDirective.includes(p));
@@ -1032,7 +1063,7 @@ export function aggregateVisitAchievements(audit = null) {
     points.push(cleanSummaryPointText(fullNeg));
   });
 
-  return points;
+  return Array.from(new Set(points));
 }
 
 /**
@@ -2367,11 +2398,19 @@ export function renderAuditCards(customSections = null) {
           <div class="flex flex-wrap gap-1.5">
             ${sec.checklist.map(c => {
               const isNeg = isNegativeOrUnappliedFinding(c, null);
+              const isResolvedCard = getSectionStatuses(sec).includes('resolved');
               if (isNeg) {
                 return `
                   <span class="bg-rose-500/10 text-rose-300 border border-rose-500/30 text-[10px] px-2 py-0.5 rounded-md flex items-center gap-1 font-medium">
                     <span class="inline-block w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0"></span>
-                    <span>عدم التزام بـ: ${escapeHtml(c)}</span>
+                    <span>${escapeHtml(formatNegativeChecklistLabel(c))}</span>
+                  </span>
+                `;
+              }
+              if (!isResolvedCard) {
+                return `
+                  <span class="bg-slate-800/80 text-slate-300 border border-slate-700 text-[10px] px-2 py-0.5 rounded-md flex items-center gap-1 font-medium">
+                    <span>📋 معيار فحص: ${escapeHtml(c)}</span>
                   </span>
                 `;
               }
@@ -2607,11 +2646,19 @@ export function renderPrintSections(customSections = null) {
               <div class="flex flex-wrap gap-1">
                 ${sec.checklist.map(c => {
                   const isNeg = isNegativeOrUnappliedFinding(c, null);
+                  const isResolvedSection = getSectionStatuses(sec).includes('resolved');
                   if (isNeg) {
                     return `
                       <span class="bg-rose-50/90 text-rose-900 border border-rose-300/80 ${chipTextSize} rounded font-medium inline-flex items-center gap-1">
                         <span class="inline-block w-1.5 h-1.5 rounded-full bg-rose-600 shrink-0"></span>
-                        <span>عدم التزام بـ: ${escapeHtml(c)}</span>
+                        <span>${escapeHtml(formatNegativeChecklistLabel(c))}</span>
+                      </span>
+                    `;
+                  }
+                  if (!isResolvedSection) {
+                    return `
+                      <span class="bg-slate-50 text-slate-700 border border-slate-300/80 ${chipTextSize} rounded font-medium">
+                        📋 معيار فحص: ${escapeHtml(c)}
                       </span>
                     `;
                   }
@@ -2661,9 +2708,9 @@ export function renderPrintSections(customSections = null) {
                 return `<span class="text-[9.5px] text-slate-400 italic">لا توجد ملاحظات تفصيلية مدونة لهذا القسم.</span>`;
               }
               return justs.map(itemText => `
-                <div class="flex items-start gap-1.5 ${justTextSize}">
+                <div class="flex items-start gap-1.5 min-w-0 ${justTextSize}">
                   <span class="w-3 h-3 rounded-full bg-slate-900 text-amber-400 flex items-center justify-center text-[7.5px] font-black shrink-0 mt-0.5">✔</span>
-                  <span class="font-medium text-slate-800">${escapeHtml(itemText)}</span>
+                  <span class="font-medium text-slate-800 min-w-0 break-words" style="overflow-wrap: anywhere; word-break: break-word;">${wrapEnglishBidiHtml(itemText)}</span>
                 </div>
               `).join('');
             })()}
@@ -2773,7 +2820,7 @@ export function renderExecutiveMatrixPage() {
   });
 
   // استخراج اسم الفرع وتاريخ التدقيق والأسبوع التنفيذي
-  const branchName = sanitizeCorporateText(currentAudit?.branchName, 'معرض النخيل مول');
+  const branchName = sanitizeCorporateText(currentAudit?.branchName, 'معرض غير محدد');
   const auditDate = currentAudit?.auditDate || new Date().toISOString().split('T')[0];
   const auditWeek = currentAudit?.auditWeek || (typeof calculateCurrentWeek === 'function' ? calculateCurrentWeek() : '');
 

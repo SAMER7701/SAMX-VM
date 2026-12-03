@@ -1,11 +1,13 @@
 /**
  * SAMX-VM Native IndexedDB Storage Engine (SAMX_StorageDB)
  * Database: samx_vm_idb (v1)
+ * Version: 1.7.8
  * Object Stores:
- *   1. 'active_state'   - KeyPath: 'key' (Stores currentTour with all high-resolution images)
+ *   1. 'active_state'   - KeyPath: 'key' (Stores currentTour with its attached images)
  *   2. 'archived_tours' - KeyPath: 'id'  (Stores saved/archived tours)
  *
- * Provides hundreds of megabytes / gigabytes of storage, eliminating the 5MB localStorage limit.
+ * Uses browser IndexedDB capacity (subject to browser/device storage quota) and strictly
+ * resolves write transactions on `tx.oncomplete` while handling QuotaExceededError safely.
  */
 
 export const DB_NAME = 'samx_vm_idb';
@@ -15,6 +17,75 @@ export const STORE_ARCHIVED = 'archived_tours';
 
 let dbInstance = null;
 let dbOpenPromise = null;
+let lastIDBError = null;
+
+export function isQuotaExceededError(err) {
+  if (!err) return false;
+  const name = String(err.name || '');
+  const msg = String(err.message || '');
+  return (
+    name === 'QuotaExceededError' ||
+    name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+    err.code === 22 ||
+    err.code === 1014 ||
+    /quota|storage\s+full|disk\s+full/i.test(msg)
+  );
+}
+
+function recordIDBError(context, err) {
+  lastIDBError = {
+    context,
+    name: err?.name || 'IndexedDBError',
+    message: err?.message || String(err || 'Unknown IndexedDB error'),
+    isQuotaExceeded: isQuotaExceededError(err),
+    at: new Date().toISOString()
+  };
+  return lastIDBError;
+}
+
+export function getLastIDBError() {
+  return lastIDBError;
+}
+
+function runWriteTransaction(db, storeName, writeAction, contextLabel) {
+  return new Promise((resolve) => {
+    if (!db) {
+      recordIDBError(contextLabel, new Error('IndexedDB unavailable'));
+      resolve(false);
+      return;
+    }
+
+    lastIDBError = null;
+    let settled = false;
+    const finish = (ok, err = null) => {
+      if (settled) return;
+      settled = true;
+      if (!ok && err) {
+        recordIDBError(contextLabel, err);
+      }
+      resolve(ok);
+    };
+
+    try {
+      const tx = db.transaction(storeName, 'readwrite');
+      const store = tx.objectStore(storeName);
+
+      tx.oncomplete = () => finish(true);
+      tx.onabort = (e) => finish(false, tx.error || e?.target?.error || new Error('Transaction aborted'));
+      tx.onerror = (e) => finish(false, tx.error || e?.target?.error || new Error('Transaction error'));
+
+      const req = writeAction(store, tx);
+      if (req && typeof req === 'object' && 'onerror' in req) {
+        req.onerror = (e) => {
+          const err = req.error || e?.target?.error || new Error('Request error');
+          recordIDBError(contextLabel, err);
+        };
+      }
+    } catch (err) {
+      finish(false, err);
+    }
+  });
+}
 
 /**
  * فتح اتصال قاعدة بيانات IndexedDB وضمان إنشاء الجداول (Object Stores)
@@ -23,15 +94,21 @@ export function openDatabase() {
   if (dbInstance) return Promise.resolve(dbInstance);
   if (dbOpenPromise) return dbOpenPromise;
 
-  dbOpenPromise = new Promise((resolve, reject) => {
-    if (typeof window === 'undefined' || !window.indexedDB) {
+  dbOpenPromise = new Promise((resolve) => {
+    const idbFactory = typeof globalThis !== 'undefined'
+      ? (globalThis.indexedDB || (typeof window !== 'undefined' ? window.indexedDB : null))
+      : null;
+
+    if (!idbFactory) {
+      recordIDBError('openDatabase', new Error('IndexedDB is not supported in this environment.'));
       console.warn('[SAMX IDB] IndexedDB is not supported in this environment.');
+      dbOpenPromise = null;
       resolve(null);
       return;
     }
 
     try {
-      const request = window.indexedDB.open(DB_NAME, DB_VERSION);
+      const request = idbFactory.open(DB_NAME, DB_VERSION);
 
       request.onupgradeneeded = (event) => {
         const db = event.target.result;
@@ -55,7 +132,7 @@ export function openDatabase() {
       request.onsuccess = (event) => {
         dbInstance = event.target.result;
         dbInstance.onversionchange = () => {
-          dbInstance.close();
+          try { dbInstance.close(); } catch (_) {}
           dbInstance = null;
           dbOpenPromise = null;
         };
@@ -63,15 +140,18 @@ export function openDatabase() {
       };
 
       request.onerror = (event) => {
-        console.error('[SAMX IDB] Failed to open database:', event.target.error);
+        const err = event?.target?.error || new Error('Failed to open IndexedDB');
+        recordIDBError('openDatabase', err);
+        console.error('[SAMX IDB] Failed to open database:', err);
         dbOpenPromise = null;
-        resolve(null); // Fallback graceful
+        resolve(null);
       };
 
       request.onblocked = () => {
         console.warn('[SAMX IDB] Database open blocked by another tab');
       };
     } catch (e) {
+      recordIDBError('openDatabase', e);
       console.error('[SAMX IDB] Exception opening database:', e);
       dbOpenPromise = null;
       resolve(null);
@@ -86,33 +166,30 @@ export function openDatabase() {
 // ====================================================================
 
 /**
- * حفظ الجولة النشطة بكامل صورها عالية الوضوح في IndexedDB
+ * حفظ الجولة النشطة بكامل صورها في IndexedDB مع انتظار اكتمال المعاملة (tx.oncomplete)
  */
 export async function saveActiveTourIDB(tourData) {
   if (!tourData) return false;
   const db = await openDatabase();
   if (!db) return false;
 
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(STORE_ACTIVE, 'readwrite');
-      const store = tx.objectStore(STORE_ACTIVE);
-      const record = {
-        key: 'currentTour',
-        tour: JSON.parse(JSON.stringify(tourData)),
-        updatedAt: new Date().toISOString()
-      };
-      const req = store.put(record);
-      req.onsuccess = () => resolve(true);
-      req.onerror = (e) => {
-        console.warn('[SAMX IDB] Error putting active tour:', e.target.error);
-        resolve(false);
-      };
-    } catch (err) {
-      console.warn('[SAMX IDB] Transaction error saving active tour:', err);
-      resolve(false);
-    }
-  });
+  const record = {
+    key: 'currentTour',
+    tour: JSON.parse(JSON.stringify(tourData)),
+    updatedAt: new Date().toISOString()
+  };
+
+  return runWriteTransaction(db, STORE_ACTIVE, (store) => store.put(record), 'saveActiveTourIDB');
+}
+
+export async function saveActiveTourIDBWithStatus(tourData) {
+  const ok = await saveActiveTourIDB(tourData);
+  const err = getLastIDBError();
+  return {
+    ok: Boolean(ok),
+    isQuotaExceeded: Boolean(!ok && err && err.isQuotaExceeded),
+    error: !ok && err ? err.message : null
+  };
 }
 
 /**
@@ -149,17 +226,7 @@ export async function clearActiveTourIDB() {
   const db = await openDatabase();
   if (!db) return false;
 
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(STORE_ACTIVE, 'readwrite');
-      const store = tx.objectStore(STORE_ACTIVE);
-      const req = store.delete('currentTour');
-      req.onsuccess = () => resolve(true);
-      req.onerror = () => resolve(false);
-    } catch (e) {
-      resolve(false);
-    }
-  });
+  return runWriteTransaction(db, STORE_ACTIVE, (store) => store.delete('currentTour'), 'clearActiveTourIDB');
 }
 
 // ====================================================================
@@ -167,29 +234,15 @@ export async function clearActiveTourIDB() {
 // ====================================================================
 
 /**
- * حفظ أو تحديث جولة مؤرشفة مفردة في IndexedDB
+ * حفظ أو تحديث جولة مؤرشفة مفردة في IndexedDB (بعد اكتمال المعاملة)
  */
 export async function saveArchivedTourIDB(tour) {
   if (!tour || !tour.id) return false;
   const db = await openDatabase();
   if (!db) return false;
 
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(STORE_ARCHIVED, 'readwrite');
-      const store = tx.objectStore(STORE_ARCHIVED);
-      const cleanTour = JSON.parse(JSON.stringify(tour));
-      const req = store.put(cleanTour);
-      req.onsuccess = () => resolve(true);
-      req.onerror = (e) => {
-        console.warn('[SAMX IDB] Error putting archived tour:', e.target.error);
-        resolve(false);
-      };
-    } catch (err) {
-      console.warn('[SAMX IDB] Transaction error saving archived tour:', err);
-      resolve(false);
-    }
-  });
+  const cleanTour = JSON.parse(JSON.stringify(tour));
+  return runWriteTransaction(db, STORE_ARCHIVED, (store) => store.put(cleanTour), 'saveArchivedTourIDB');
 }
 
 /**
@@ -200,30 +253,20 @@ export async function saveAllArchivedToursIDB(toursList) {
   const db = await openDatabase();
   if (!db) return false;
 
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(STORE_ARCHIVED, 'readwrite');
-      const store = tx.objectStore(STORE_ARCHIVED);
-
-      // تنظيف وإعادة كتابة لضمان مطابقة الترتيب والحذف
+  return runWriteTransaction(
+    db,
+    STORE_ARCHIVED,
+    (store) => {
       store.clear();
-
       toursList.forEach((tour) => {
         if (tour && tour.id) {
           store.put(JSON.parse(JSON.stringify(tour)));
         }
       });
-
-      tx.oncomplete = () => resolve(true);
-      tx.onerror = (e) => {
-        console.warn('[SAMX IDB] Batch save error:', e.target.error);
-        resolve(false);
-      };
-    } catch (err) {
-      console.warn('[SAMX IDB] Transaction error in saveAllArchivedToursIDB:', err);
-      resolve(false);
-    }
-  });
+      return null;
+    },
+    'saveAllArchivedToursIDB'
+  );
 }
 
 /**
@@ -279,17 +322,7 @@ export async function deleteArchivedTourIDB(id) {
   const db = await openDatabase();
   if (!db) return false;
 
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(STORE_ARCHIVED, 'readwrite');
-      const store = tx.objectStore(STORE_ARCHIVED);
-      const req = store.delete(id);
-      req.onsuccess = () => resolve(true);
-      req.onerror = () => resolve(false);
-    } catch (e) {
-      resolve(false);
-    }
-  });
+  return runWriteTransaction(db, STORE_ARCHIVED, (store) => store.delete(id), 'deleteArchivedTourIDB');
 }
 
 /**
@@ -299,26 +332,16 @@ export async function clearArchivedToursIDB() {
   const db = await openDatabase();
   if (!db) return false;
 
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(STORE_ARCHIVED, 'readwrite');
-      const store = tx.objectStore(STORE_ARCHIVED);
-      const req = store.clear();
-      req.onsuccess = () => resolve(true);
-      req.onerror = () => resolve(false);
-    } catch (e) {
-      resolve(false);
-    }
-  });
+  return runWriteTransaction(db, STORE_ARCHIVED, (store) => store.clear(), 'clearArchivedToursIDB');
 }
 
 // ====================================================================
-// 3. الهجرة الآمنة والتنظيف الفوري لمساحة التخزين المحلي (LOCALSTORAGE CLEANUP)
+// 3. الهجرة الآمنة والتحقق من القراءة قبل إزالة بيانات localStorage القديمة
 // ====================================================================
 
 /**
- * فحص وهجرة أي جولات وصور مخزنة في localStorage ونقلها لـ IndexedDB فوراً،
- * ثم مسح المفاتيح الثقيلة من localStorage لمنع حدوث QuotaExceededError تماماً.
+ * فحص وهجرة أي جولات مخزنة في localStorage ونقلها إلى IndexedDB،
+ * مع عدم حذف المفاتيح القديمة إلا بعد اكتمال معاملة الكتابة وإعادة القراءة والتحقق الفعلي.
  */
 export async function migrateLocalStorageToIndexedDB() {
   if (typeof localStorage === 'undefined') return { migrated: false };
@@ -336,12 +359,12 @@ export async function migrateLocalStorageToIndexedDB() {
       try {
         const parsedActive = JSON.parse(activeRaw);
         if (parsedActive && typeof parsedActive === 'object' && !Array.isArray(parsedActive)) {
-          // حفظها في IndexedDB ثم إعادة القراءة للتحقق الفعلي قبل أي حذف
           const saved = await saveActiveTourIDB(parsedActive);
           if (saved) {
             const verified = await loadActiveTourIDB();
             const idMatches = !parsedActive.id || (verified && verified.id === parsedActive.id);
-            const sectionsMatch = !Array.isArray(parsedActive.sections) || (verified && Array.isArray(verified.sections));
+            const sectionsMatch = !Array.isArray(parsedActive.sections) ||
+              (verified && Array.isArray(verified.sections) && verified.sections.length === parsedActive.sections.length);
             if (verified && typeof verified === 'object' && idMatches && sectionsMatch) {
               migratedActive = true;
               activeOk = true;
@@ -349,6 +372,8 @@ export async function migrateLocalStorageToIndexedDB() {
                 localStorage.removeItem('samx_vm_active_audit');
                 localStorage.removeItem('currentTour');
               } catch (_) {}
+            } else {
+              console.warn('[SAMX IDB Migration] Active tour verification mismatch; preserving localStorage backup');
             }
           }
         } else {
@@ -375,13 +400,13 @@ export async function migrateLocalStorageToIndexedDB() {
           } else {
             const existingIDBTours = await getAllArchivedToursIDB();
             const existingIds = new Set((existingIDBTours || []).map(t => String(t?.id || '')));
-            const expectedIds = [];
+            const expectedMap = new Map();
             let allWritesOk = true;
 
             for (const item of parsedArchive) {
               if (item && item.id) {
                 const strId = String(item.id);
-                expectedIds.push(strId);
+                expectedMap.set(strId, Array.isArray(item.sections) ? item.sections.length : 0);
                 if (!existingIds.has(strId)) {
                   const savedItem = await saveArchivedTourIDB(item);
                   if (!savedItem) {
@@ -395,8 +420,13 @@ export async function migrateLocalStorageToIndexedDB() {
 
             if (allWritesOk) {
               const verifiedTours = await getAllArchivedToursIDB();
-              const verifiedIds = new Set((verifiedTours || []).map(t => String(t?.id || '')));
-              const allVerified = expectedIds.every(id => verifiedIds.has(id));
+              const verifiedById = new Map((verifiedTours || []).map(t => [String(t?.id || ''), t]));
+              const allVerified = Array.from(expectedMap.entries()).every(([id, expectedLen]) => {
+                const rec = verifiedById.get(id);
+                if (!rec) return false;
+                const recLen = Array.isArray(rec.sections) ? rec.sections.length : 0;
+                return recLen === expectedLen;
+              });
               if (allVerified) {
                 archiveOk = true;
                 try {
@@ -438,7 +468,7 @@ export async function getStorageQuotaInfo() {
       const estimate = await navigator.storage.estimate();
       const usageMB = (estimate.usage / (1024 * 1024)).toFixed(1);
       const quotaMB = (estimate.quota / (1024 * 1024)).toFixed(0);
-      const usagePercent = ((estimate.usage / estimate.quota) * 100).toFixed(1);
+      const usagePercent = estimate.quota > 0 ? ((estimate.usage / estimate.quota) * 100).toFixed(1) : '0.0';
       return {
         usageBytes: estimate.usage,
         quotaBytes: estimate.quota,

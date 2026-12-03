@@ -126,7 +126,7 @@
       background: #f59e0b;
     }
 
-    /* تحسينات الطباعة والتصدير كـ PDF بنظام العرض الأفقي التنفيذي الصارم (Strict A4 Landscape & Zero Left Clipping - v1.7.7) */
+    /* تحسينات الطباعة والتصدير كـ PDF بنظام العرض الأفقي التنفيذي الصارم (Strict A4 Landscape & Zero Clipping - v1.7.8) */
     @page {
       size: A4 landscape;
       margin: 8mm;
@@ -289,6 +289,7 @@
         border-top: 3px solid #0f172a !important;
         border-radius: 8px !important;
         background: #ffffff !important;
+        overflow: visible !important;
       }
 
       #print-visit-summary-list {
@@ -306,17 +307,17 @@
         box-shadow: none !important;
       }
 
-      /* مصفوفة التدقيق التنفيذي بالصفحة الثانية (Page 2 Executive Action Matrix - Strict Single-Page 188mm + Full Text Expansion) */
+      /* مصفوفة التدقيق التنفيذي بالصفحة الثانية (Page 2 Executive Action Matrix - تمدد طبيعي بدون قص أو تداخل) */
       #print-page-2-matrix:not(.is-hidden-print) {
         page-break-before: always !important;
         break-before: page !important;
         page-break-after: auto !important;
         break-after: auto !important;
-        page-break-inside: avoid !important;
-        break-inside: avoid !important;
+        page-break-inside: auto !important;
+        break-inside: auto !important;
         height: auto !important;
         min-height: 0 !important;
-        max-height: 188mm !important;
+        max-height: none !important;
         width: 100% !important;
         display: flex !important;
         flex-direction: column !important;
@@ -360,7 +361,7 @@
       #matrix-auto-fit-box {
         transform: none !important;
         height: auto !important;
-        max-height: 188mm !important;
+        max-height: none !important;
         overflow: visible !important;
       }
       #print-page-2-matrix.is-hidden-print {
@@ -807,7 +808,7 @@
             <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
             <span class="text-xs font-black text-amber-300">بوابة الدخول الموحد</span>
           </div>
-          <span class="text-[10px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">v1.7.7</span>
+          <span class="text-[10px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">v1.7.8</span>
         </div>
 
         <form id="login-form" onsubmit="event.preventDefault(); handleLoginSubmit();" class="space-y-3">
@@ -880,7 +881,7 @@
             <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
             <span class="text-xs font-black text-emerald-300">إعداد حساب المدير الأول</span>
           </div>
-          <span class="text-[10px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">v1.7.7</span>
+          <span class="text-[10px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">v1.7.8</span>
         </div>
 
         <p class="text-[11px] text-slate-300 leading-relaxed mb-3">
@@ -903,6 +904,11 @@
           <div>
             <label class="block text-[11px] font-bold text-slate-300 mb-1">تأكيد كلمة المرور:</label>
             <input type="password" id="bootstrap-password-confirm" dir="ltr" placeholder="••••••••" required autocomplete="new-password" class="w-full bg-slate-950/90 border border-slate-700/80 focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 outline-none transition font-mono font-bold" />
+          </div>
+
+          <div id="bootstrap-passcode-wrapper" class="hidden">
+            <label class="block text-[11px] font-bold text-amber-300 mb-1">رمز التفعيل الإداري (ADMIN_PASSCODE):</label>
+            <input type="password" id="bootstrap-activation-code" dir="ltr" placeholder="أدخل رمز التفعيل المضبوط في الخادم" autocomplete="off" class="w-full bg-slate-950/90 border border-amber-500/50 focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 outline-none transition font-mono font-bold" />
           </div>
 
           <div id="bootstrap-error-msg" class="hidden text-[11px] text-rose-300 font-bold text-center leading-snug bg-rose-950/60 border border-rose-500/30 rounded-lg p-2"></div>
@@ -932,7 +938,7 @@
             <h1 class="text-base sm:text-lg md:text-xl font-black text-white tracking-wide whitespace-nowrap" style="letter-spacing: 0.5px; white-space: nowrap;">
               <span>SAMX-VM</span>
             </h1>
-            <span class="bg-corp-800 border border-corp-700 text-gold-400 text-[10px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap">v1.7.7</span>
+            <span class="bg-corp-800 border border-corp-700 text-gold-400 text-[10px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap">v1.7.8</span>
           </div>
           <p class="text-[11px] text-slate-400 hidden md:block whitespace-nowrap">العرض المرئي والتنسيق التجاري</p>
         </div>
@@ -948,7 +954,7 @@
         <!-- مؤشر الحفظ التلقائي (نص رقيق بدون إطار مع نقطة مضيئة 6px على الشاشات الكبيرة) -->
         <div class="hidden xl:flex items-center gap-1.5 text-xs text-slate-400 select-none whitespace-nowrap px-1">
           <span class="w-1.5 h-1.5 rounded-full bg-amber-400 shadow-sm shadow-amber-400/50"></span>
-          <span id="save-status-indicator" class="text-[11px] text-slate-300 font-medium whitespace-nowrap">محفوظ محلياً</span>
+          <span id="save-status-indicator" class="text-[11px] text-slate-300 font-medium whitespace-nowrap">جاهز للتوثيق</span>
         </div>
 
         <!-- زر حفظ في سجل الجولات (سطح المكتب) -->
@@ -3137,7 +3143,7 @@
               <span class="text-amber-400 text-base">⚡</span>
               <h5 class="font-bold text-xs text-white">نظام التخزين والمزامنة السحابية</h5>
             </div>
-            <span class="text-[10px] font-mono text-gold-400 font-bold bg-gold-500/10 border border-gold-500/30 px-2 py-0.5 rounded">v1.7.7</span>
+            <span class="text-[10px] font-mono text-gold-400 font-bold bg-gold-500/10 border border-gold-500/30 px-2 py-0.5 rounded">v1.7.8</span>
           </div>
           
           <div class="space-y-1.5 text-[11px] text-slate-300 bg-corp-900/60 p-2.5 rounded-xl border border-corp-850">

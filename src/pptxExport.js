@@ -1,13 +1,13 @@
 /**
  * SAMX-VM PowerPoint Export Engine (.pptx)
- * Version: 1.7.7
+ * Version: 1.7.8
  * Architecture: Client-Side Native Presentation Generator
- * Generates fully editable, executive 16:9 widescreen slides for store audit reports.
+ * Generates fully editable, executive 16:9 widescreen and A4 Landscape slides for store audit reports.
  */
 
 import pptxgen from 'pptxgenjs';
 import { currentAudit, getBrandingSettings, getSectionStatuses } from './store.js';
-import { showToast, getDynamicJustifications, getEffectiveVisitSummary, cleanSummaryPointText } from './renderers.js';
+import { showToast, getDynamicJustifications, getEffectiveVisitSummary, cleanSummaryPointText, isNegativeOrUnappliedFinding, formatNegativeChecklistLabel } from './renderers.js';
 
 /**
  * استخراج بيانات شارة الحالة الموحدة من مصفوفة الحالات المتعددة
@@ -54,9 +54,40 @@ function getUnifiedStatusMeta(sec) {
 }
 
 /**
+ * تقسيم نص واحد طويل إلى أجزاء مترابطة دون قطع الكلمات لمنع التجاوز داخل صناديق PowerPoint
+ */
+export function splitLongPptxText(text, maxChars = 140) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  if (clean.length <= maxChars) return [clean];
+
+  const chunks = [];
+  let rest = clean;
+  while (rest.length > maxChars) {
+    let splitIdx = -1;
+    const minSearch = Math.max(30, Math.floor(maxChars * 0.45));
+    const windowStr = rest.slice(0, maxChars + 1);
+    const separators = ['\n', '، ', '؛ ', '. ', ' - ', ' '];
+    for (const sep of separators) {
+      const pos = windowStr.lastIndexOf(sep);
+      if (pos >= minSearch) {
+        splitIdx = pos + (sep === ' ' ? 0 : sep.trimEnd().length);
+        break;
+      }
+    }
+    if (splitIdx <= 0) splitIdx = maxChars;
+    const head = rest.slice(0, splitIdx).trim();
+    if (head) chunks.push(head);
+    rest = rest.slice(splitIdx).trim();
+  }
+  if (rest) chunks.push(rest);
+  return chunks;
+}
+
+/**
  * تقسيم مصفوفة بنود إلى صفحات/شرائح حسب الحد الأقصى للبنود والأحرف لمنع اقتصاص النصوص الطويلة
  */
-function paginatePptxItems(items, maxItems = 7, maxChars = 750) {
+export function paginatePptxItems(items, maxItems = 7, maxChars = 750) {
   if (!Array.isArray(items) || items.length === 0) return [];
   const pages = [];
   let current = [];
@@ -76,21 +107,66 @@ function paginatePptxItems(items, maxItems = 7, maxChars = 750) {
   return pages;
 }
 
+export function expandPptxDetailLines(lines, maxCharsPerLine = 150) {
+  if (!Array.isArray(lines) || lines.length === 0) return [];
+  const expanded = [];
+  for (const ln of lines) {
+    const textParts = splitLongPptxText(ln.text || '', maxCharsPerLine);
+    if (textParts.length <= 1) {
+      expanded.push(ln);
+    } else {
+      textParts.forEach((part, idx) => {
+        expanded.push({
+          ...ln,
+          label: idx === 0 ? (ln.label || '') : '',
+          text: idx === 0 ? part : `↳ ${part}`
+        });
+      });
+    }
+  }
+  return expanded;
+}
+
+function paginatePptxDetailLineObjects(lines, maxLines = 10, maxChars = 900, maxCharsPerLine = 180) {
+  const expanded = expandPptxDetailLines(lines, maxCharsPerLine);
+  const pages = [];
+  let current = [];
+  let chars = 0;
+  for (const ln of expanded) {
+    const len = (ln.label ? ln.label.length : 0) + (ln.text ? ln.text.length : 0) + 24;
+    if (current.length > 0 && (current.length >= maxLines || (chars + len) > maxChars)) {
+      pages.push(current);
+      current = [];
+      chars = 0;
+    }
+    current.push(ln);
+    chars += len;
+  }
+  if (current.length > 0) pages.push(current);
+  return pages;
+}
+
 /**
  * تجميع عناصر تفاصيل القسم (المعايير + التكليف + المبررات الميدانية) في قائمة أسطر مهيكلة قابلة للتقسيم
  */
-function collectSectionDetailLines(sec) {
+export function collectSectionDetailLines(sec) {
   const statusMeta = getUnifiedStatusMeta(sec);
+  const statuses = getSectionStatuses(sec);
+  const isResolvedSection = statuses.includes('resolved');
   const checklist = Array.isArray(sec?.checklist) ? sec.checklist.filter(Boolean) : [];
   const justs = getDynamicJustifications(sec);
   const lines = [];
 
   if (checklist.length > 0) {
     checklist.forEach((item, idx) => {
+      const isNeg = isNegativeOrUnappliedFinding(item, null);
+      const formattedText = isNeg
+        ? `⚠️ ${formatNegativeChecklistLabel(item)}`
+        : (isResolvedSection ? `✓ معيار مؤكد: ${item}` : `📋 معيار فحص: ${item}`);
       lines.push({
         kind: 'checklist',
-        label: idx === 0 ? `معايير الـ VM المعتمدة (${checklist.length}): ` : '',
-        text: `✓ ${item}`
+        label: idx === 0 ? `معايير الـ VM (${checklist.length}): ` : '',
+        text: formattedText
       });
     });
   }
@@ -149,14 +225,40 @@ function detailLinesToRichText(lines, baseFontSize = 9.5) {
 }
 
 /**
- * توليد شرائح ملخص الزيارة التنفيذي المرقم لمنع أي اقتصاص عند وجود 14+ نقطة
+ * توليد شرائح ملخص الزيارة التنفيذي المرقم لمنع أي اقتصاص عند وجود بنود كثيرة أو نصوص طويلة
  */
 function addVisitSummaryPptxSlides(pres, { slideW, slideH, branchName, summaryPoints, maxPerSlide = 7 }) {
   if (!Array.isArray(summaryPoints) || summaryPoints.length === 0) return;
-  const chunks = paginatePptxItems(summaryPoints, maxPerSlide, slideW > 11 ? 950 : 720);
+  const maxItemChars = slideW > 11 ? 190 : 140;
+  const expandedPoints = [];
+  summaryPoints.forEach((pt, idx) => {
+    const cleaned = cleanSummaryPointText ? cleanSummaryPointText(pt) : String(pt || '');
+    const parts = splitLongPptxText(cleaned, maxItemChars);
+    parts.forEach((part, partIdx) => {
+      expandedPoints.push({
+        numLabel: partIdx === 0 ? `${idx + 1}. ` : '↳ ',
+        text: part
+      });
+    });
+  });
+
+  const chunks = [];
+  let current = [];
+  let chars = 0;
+  const maxSlideChars = slideW > 11 ? 920 : 680;
+  for (const item of expandedPoints) {
+    const len = item.text.length + 40;
+    if (current.length > 0 && (current.length >= maxPerSlide || (chars + len) > maxSlideChars)) {
+      chunks.push(current);
+      current = [];
+      chars = 0;
+    }
+    current.push(item);
+    chars += len;
+  }
+  if (current.length > 0) chunks.push(current);
   const contentW = slideW - 1.0;
 
-  let offset = 0;
   chunks.forEach((chunk, cIdx) => {
     const slide = pres.addSlide();
     slide.background = { color: 'F8FAFC' };
@@ -200,13 +302,12 @@ function addVisitSummaryPptxSlides(pres, { slideW, slideH, branchName, summaryPo
 
     const parts = [];
     chunk.forEach((pt, idx) => {
-      const cleanPt = cleanSummaryPointText ? cleanSummaryPointText(pt) : String(pt || '');
       parts.push({
-        text: `${offset + idx + 1}. `,
+        text: pt.numLabel,
         options: { bold: true, color: 'B45309', fontSize: 10.5 }
       });
       parts.push({
-        text: `${cleanPt}${idx < chunk.length - 1 ? '\n\n' : ''}`,
+        text: `${pt.text}${idx < chunk.length - 1 ? '\n\n' : ''}`,
         options: { color: '1E293B', fontSize: 10.5 }
       });
     });
@@ -232,8 +333,6 @@ function addVisitSummaryPptxSlides(pres, { slideW, slideH, branchName, summaryPo
       align: 'center',
       rtlMode: true
     });
-
-    offset += chunk.length;
   });
 }
 
@@ -243,14 +342,10 @@ function addVisitSummaryPptxSlides(pres, { slideW, slideH, branchName, summaryPo
 function addSectionNotesContinuationSlides(pres, { slideW, slideH, sec, secNum, branchName, remainingLines }) {
   if (!Array.isArray(remainingLines) || remainingLines.length === 0) return;
   const maxLines = slideW > 11 ? 12 : 8;
-  const maxChars = slideW > 11 ? 1150 : 720;
-  const lineTexts = remainingLines.map(l => `${l.label || ''}${l.text || ''}`);
-  const textChunks = paginatePptxItems(lineTexts, maxLines, maxChars);
+  const maxChars = slideW > 11 ? 1050 : 680;
+  const lineChunks = paginatePptxDetailLineObjects(remainingLines, maxLines, maxChars, slideW > 11 ? 190 : 140);
 
-  let cursor = 0;
-  textChunks.forEach((chunkTexts, cIdx) => {
-    const chunkLines = remainingLines.slice(cursor, cursor + chunkTexts.length);
-    cursor += chunkTexts.length;
+  lineChunks.forEach((chunkLines, cIdx) => {
 
     const slide = pres.addSlide();
     slide.background = { color: 'F8FAFC' };
@@ -266,7 +361,7 @@ function addSectionNotesContinuationSlides(pres, { slideW, slideH, sec, secNum, 
       line: { color: '1E293B', width: 1 }
     });
 
-    slide.addText(`#${secNum} ${sec.title || `القسم ${secNum}`} — تتمة المعايير والملاحظات (${cIdx + 1}/${textChunks.length})`, {
+    slide.addText(`#${secNum} ${sec.title || `القسم ${secNum}`} — تتمة المعايير والملاحظات (${cIdx + 1}/${lineChunks.length})`, {
       x: 0.7,
       y: 0.3,
       w: contentW - 0.4,
@@ -1293,8 +1388,8 @@ export async function exportAuditToPptx() {
         line: { color: 'CBD5E1', width: 1 }
       });
 
-      const allDetailLines = collectSectionDetailLines(sec);
-      const maxFitChars16x9 = 240;
+      const allDetailLines = expandPptxDetailLines(collectSectionDetailLines(sec), 115);
+      const maxFitChars16x9 = 210;
       const maxFitLines16x9 = 4;
       let accChars = 0;
       const primaryLines = [];
@@ -1899,7 +1994,7 @@ export async function exportAuditToPptxA4() {
       }
 
       // حساب كثافة الملاحظات والمعايير لضبط ارتفاع الصور ديناميكياً ضمن مقاس A4 أفقي (8.27")
-      const allDetailLines = collectSectionDetailLines(sec);
+      const allDetailLines = expandPptxDetailLines(collectSectionDetailLines(sec), 165);
       const totalChars = allDetailLines.reduce((acc, l) => acc + (l.label?.length || 0) + (l.text?.length || 0), 0);
       const isDenseNotes = allDetailLines.length >= 6 || totalChars >= 420;
 
@@ -2065,8 +2160,8 @@ export async function exportAuditToPptxA4() {
         line: { color: 'CBD5E1', width: 1.2 }
       });
 
-      const maxLinesA4 = isDenseNotes ? 10 : 7;
-      const maxCharsA4 = isDenseNotes ? 640 : 480;
+      const maxLinesA4 = isDenseNotes ? 9 : 6;
+      const maxCharsA4 = isDenseNotes ? 540 : 410;
       let accCharsA4 = 0;
       const primaryLinesA4 = [];
       for (const ln of allDetailLines) {

@@ -1,6 +1,6 @@
 /**
  * SAMX-VM Main Controller & Boot Layer
- * Version: 1.7.7
+ * Version: 1.7.8
  * Architecture: ES Modules Coordinator
  */
 
@@ -404,11 +404,22 @@ export function initRememberMe() {
 async function syncSplashPortalMode() {
   const loginCard = document.getElementById('login-portal-card');
   const bootstrapCard = document.getElementById('admin-bootstrap-card');
+  const passcodeWrap = document.getElementById('bootstrap-passcode-wrapper');
+  const passcodeInp = document.getElementById('bootstrap-activation-code');
   if (!loginCard) return;
 
   try {
     const status = await samxApi.getBootstrapStatusCloud();
     if (status && status.needsAdminSetup === true && bootstrapCard) {
+      if (passcodeWrap) {
+        if (status.requiresAdminPasscode) {
+          passcodeWrap.classList.remove('hidden');
+          if (passcodeInp) passcodeInp.required = true;
+        } else {
+          passcodeWrap.classList.add('hidden');
+          if (passcodeInp) passcodeInp.required = false;
+        }
+      }
       loginCard.classList.add('hidden');
       bootstrapCard.classList.remove('hidden');
       return;
@@ -530,6 +541,8 @@ export async function handleAdminBootstrapSubmit() {
   const displayNameInp = document.getElementById('bootstrap-display-name');
   const passInp = document.getElementById('bootstrap-password');
   const confirmInp = document.getElementById('bootstrap-password-confirm');
+  const passcodeWrap = document.getElementById('bootstrap-passcode-wrapper');
+  const passcodeInp = document.getElementById('bootstrap-activation-code');
   const errorMsg = document.getElementById('bootstrap-error-msg');
   const submitBtn = document.getElementById('bootstrap-submit-btn');
 
@@ -537,6 +550,8 @@ export async function handleAdminBootstrapSubmit() {
   const displayName = (displayNameInp?.value || '').trim();
   const password = passInp?.value || '';
   const confirmPassword = confirmInp?.value || '';
+  const needsActivationCode = Boolean(passcodeWrap && !passcodeWrap.classList.contains('hidden'));
+  const activationCode = (passcodeInp?.value || '').trim();
 
   const setErr = (msg) => {
     if (!errorMsg) return;
@@ -561,6 +576,10 @@ export async function handleAdminBootstrapSubmit() {
     setErr('كلمتا المرور غير متطابقتين.');
     return;
   }
+  if (needsActivationCode && !activationCode) {
+    setErr('يرجى إدخال رمز التفعيل الإداري لتأكيد الصلاحية.');
+    return;
+  }
 
   setErr('');
   if (submitBtn) submitBtn.disabled = true;
@@ -569,7 +588,8 @@ export async function handleAdminBootstrapSubmit() {
     const res = await samxApi.setupInitialAdminCloud({
       username,
       password,
-      displayName: displayName || 'مدير النظام الفائق'
+      displayName: displayName || 'مدير النظام الفائق',
+      activationCode: needsActivationCode ? activationCode : undefined
     });
     if (res && res.success && res.user && res.token) {
       activateAuthenticatedUser(res.user, res.token);

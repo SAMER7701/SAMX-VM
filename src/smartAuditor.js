@@ -1,36 +1,37 @@
 /**
  * SAMX-VM Smart AI Readiness Auditor Engine (SAMX_ReadinessAuditor)
- * Version: 1.7.7
+ * Version: 1.7.8
  * 
  * Features:
  * - Scans all documented tour section notes, checklist items, and executive summary bullet points.
- * - Dual-Nature semantic awareness: rewards executed field improvements while tracking pending follow-ups.
- * - Context-aware recognition of negative triggers and expanded autocorrection of Arabic field dictation typos.
- * - Accurately reduces the Readiness Score percentage when negative operational notes exist.
- * - Provides structured breakdown of positive vs. negative field findings for the modal.
+ * - Clause-level negation isolation: prevents negated phrases from creating false positive achievements.
+ * - Distinguishes VM standard descriptions (checklists) from actual execution evidence.
+ * - Scores undocumented sections conservatively instead of granting 100%, while respecting manually audited scores.
+ * - Prevents duplicate/contradictory findings across sections and summary points.
  */
 
 // الكلمات والعبارات التشغيلية السلبية الحرجة (Operational Negative Triggers)
 export const OPERATIONAL_NEGATIVE_TRIGGERS = [
   'متسخ',
-  'عدم المحافظة',
   'عدم المحافظة على الشكل العام',
-  'عدم تجهيز القسم',
+  'عدم المحافظة',
   'عدم تجهيز القسم للتعديل',
+  'عدم تجهيز القسم',
   'قصور',
   'تأخير',
   'فوضى',
   'غير جاهز',
   'غير مطبق',
+  'غير مكتمل',
+  'غير مطابق',
   'تلف',
   'تالف',
-  'غير مطابق',
   'إهمال',
   'عدم التزام',
-  'سوء تنظيم',
   'سوء التنظيم',
-  'سواء تنظيم',
+  'سوء تنظيم',
   'سواء التنظيم',
+  'سواء تنظيم',
   'سوء العرض',
   'سواء العرض',
   'سوء الترتيب',
@@ -47,6 +48,7 @@ export const OPERATIONAL_NEGATIVE_TRIGGERS = [
   'نقص قطع',
   'نقص',
   'عطل في',
+  'لا يوجد',
   'غياب',
   'متابعة طلب',
   'العمل على إزالة',
@@ -60,6 +62,14 @@ export const POSITIVE_ACHIEVEMENT_KEYWORDS = [
   'تم انجاز',
   'تم التنفيذ',
   'تم تطبيق',
+  'تم ترتيب',
+  'تم تنظيم',
+  'تم تنسيق',
+  'تم ضبط',
+  'تم توحيد',
+  'تم تحديث',
+  'تم تبديل',
+  'تم تجهيز',
   'بالكامل',
   'إحلال',
   'تطوير',
@@ -91,7 +101,50 @@ export const POSITIVE_ACHIEVEMENT_KEYWORDS = [
   'معايير مكتملة'
 ];
 
-const TEXT_NEGATIVE_CHECK_REGEX = /(لم\s+يتم|عدم\s+|سوء\s+|سواء\s+(?:التنظيم|تنظيم|العرض|عرض|الترتيب|النظافة)|نقص(?:\s|$)|عطل|عطال|تلف|تالف|غياب|قصور|تأخير|فوضى|إهمال|غير\s+مطابق|غير\s+مطبق|غير\s+جاهز|غير\s+مكتمل|معالجة\s+جزئية|متابعة\s+طلب|العمل\s+على\s+إزالة|تعديل\s+التسعير|بانتظار|ملاحظة\s+حرجة)/i;
+const TEXT_NEGATIVE_CHECK_REGEX = /(لم\s+يتم|عدم\s+|سوء\s+|سواء\s+(?:التنظيم|تنظيم|العرض|عرض|الترتيب|النظافة)|نقص(?:\s|$)|عطل|عطال|تلف|تالف|غياب|لا\s+يوجد|قصور|تأخير|فوضى|إهمال|غير\s+مطابق|غير\s+مطبق|غير\s+جاهز|غير\s+مكتمل|معالجة\s+جزئية|متابعة\s+طلب|العمل\s+على\s+إزالة|تعديل\s+التسعير|بحاجة\s+(?:إلى\s+)?(?:صيانة|تعديل|إصلاح|تغيير|استكمال)|بانتظار|ملاحظة\s+حرجة)/i;
+
+const SORTED_NEGATIVE_TRIGGERS = [...OPERATIONAL_NEGATIVE_TRIGGERS].sort((a, b) => b.length - a.length);
+
+const CLAUSE_SPLIT_CONTRAST_REGEX = /،\s*(?=(?:مع\s+بقاء|مع\s+وجود|مع\s+ضرورة|مع\s+ملاحظة|إلا\s+أن|غير\s+أن|لكن|ولكن|متابعة\s+طلب|العمل\s+على|تعديل\s+التسعير|يرجى|مطلوب|لم\s+يتم|عدم\s+|سوء\s+|سواء\s+|نقص(?:\s|$)|عطل|عطال|تلف|تالف|غياب|قصور|لا\s+يوجد|بحاجة|بانتظار))/i;
+
+function splitAuditorClauses(text) {
+  if (!text || typeof text !== 'string') return [];
+  const rawLines = text.split(/\n+|\||؛/).map(l => l.trim()).filter(Boolean);
+  const clauses = [];
+  rawLines.forEach(line => {
+    const sentenceParts = line.split(/\.\s+(?=[\u0600-\u06FFA-Za-z])/);
+    sentenceParts.forEach(part => {
+      const cleanPart = part.trim();
+      if (!cleanPart) return;
+      const subParts = cleanPart.includes('،')
+        ? cleanPart.split(CLAUSE_SPLIT_CONTRAST_REGEX)
+        : [cleanPart];
+      subParts.forEach(sub => {
+        const trimmed = sub.replace(/^[\s•\-\*✓▪✔⚠️🚨،؛:]+/, '').trim();
+        if (trimmed.length > 1) clauses.push(trimmed);
+      });
+    });
+  });
+  return clauses;
+}
+
+function isClauseNegative(clause) {
+  if (!clause || typeof clause !== 'string') return false;
+  const lower = clause.toLowerCase();
+  if (TEXT_NEGATIVE_CHECK_REGEX.test(lower)) return true;
+  if (/^(?:تكليف|طلب\s+صيانة|رصد\s+قصور|مع\s+(?:بقاء|وجود)\s+(?:نقص|عطل|تلف|قصور|ملاحظة))/i.test(clause)) {
+    return true;
+  }
+  return SORTED_NEGATIVE_TRIGGERS.some(t => lower.includes(t.toLowerCase()));
+}
+
+function formatNegativeFindingItem(text) {
+  const clean = String(text || '').trim();
+  if (/^(?:عدم|لم\s+يتم|سوء|نقص|عطل|تلف|غياب|فوضى|قصور|تأخير|إهمال|غير|لا\s+يوجد|ملاحظة)/i.test(clean)) {
+    return clean;
+  }
+  return `عدم التزام بـ: ${clean}`;
+}
 
 /**
  * المحلل الذكي لمؤشر الجاهزية (SAMX_ReadinessAuditor)
@@ -125,11 +178,20 @@ export function analyzeTourWithAI(audit) {
 
   const positiveFindings = [];
   const negativeFindings = [];
+  const seenFindingKeys = new Set();
+
+  const pushUniqueFinding = (targetArr, finding) => {
+    const key = `${finding.source}|${finding.type}|${finding.text}`.toLowerCase();
+    if (!seenFindingKeys.has(key)) {
+      seenFindingKeys.add(key);
+      targetArr.push(finding);
+    }
+  };
 
   let baseScoreSum = 0;
   let penaltyPoints = 0;
 
-  // 1. مسح وتدقيق الأقسام الموثقة مع فرز الأقسام ثنائية الطبيعة (Dual-Nature)
+  // 1. مسح وتدقيق الأقسام الموثقة مع تحليل مستقل لكل جملة/عبارة (Clause-Level)
   sections.forEach((sec, idx) => {
     const rawSecTitle = sec.title || sec.name || `القسم ${idx + 1}`;
     const secTitle = rawSecTitle
@@ -138,38 +200,135 @@ export function analyzeTourWithAI(audit) {
       .trim();
     const rawNotes = (sec.notes || sec.note || sec.justification || '').trim();
     const notes = autocorrectVmText(rawNotes);
+    const rawActionNotes = autocorrectVmText((sec.actionNotes || sec.actionRequired || '').trim());
     const checklist = Array.isArray(sec.checklist) ? sec.checklist : [];
     const tags = Array.isArray(sec.tags) ? sec.tags : [];
     const statuses = Array.isArray(sec.statuses) && sec.statuses.length > 0
       ? sec.statuses
       : (sec.status ? [sec.status] : ['resolved']);
 
-    const lowerNotes = notes.toLowerCase();
-    // إزالة التراكيب السلبية قبل فحص الكلمات الإيجابية لمنع تطابق "تنظيم" داخل "سوء التنظيم" أو "تطبيق" داخل "لم يتم تطبيق"
-    const strippedPositiveSource = lowerNotes.replace(
-      /(?:سوء|سواء|عدم|لم\s+يتم|غير|نقص|عطل\s+في|تلف\s+في|قصور\s+في)\s+(?:ال)?[\u0600-\u06FF]+/g,
-      ' '
+    const isGenericBoilerplate = !notes ||
+      notes.includes('تم التنفيذ والتعديل الميداني وفق المعايير المعتمدة بدليل العرض والتنسيق التجاري') ||
+      notes.includes('التأكد من سلامة وتناسق واجهات العرض وتركيز الإضاءة وزوايا التوجيه');
+    const hasMeaningfulNotes = Boolean(notes && !isGenericBoilerplate);
+    const hasPhotos = Boolean(sec.beforeImg || sec.afterImg);
+
+    const resolvedSubs = (sec.statusSubOptions && Array.isArray(sec.statusSubOptions.resolved))
+      ? sec.statusSubOptions.resolved
+      : [];
+    const meaningfulResolvedSubs = resolvedSubs.filter(
+      s => s && s !== 'معالجة كاملة 100%' && s !== 'معالجة كاملة' && !String(s).includes('100%')
     );
-    const hasPositiveAchievementInNotes = POSITIVE_ACHIEVEMENT_KEYWORDS.some(kw => strippedPositiveSource.includes(kw.toLowerCase()));
-    const hasPositiveChecklist = checklist.some(c => !TEXT_NEGATIVE_CHECK_REGEX.test(autocorrectVmText(c)));
-    const hasPositiveTags = tags.some(t => !TEXT_NEGATIVE_CHECK_REGEX.test(autocorrectVmText(String(t || ''))));
-    const hasAnyExecutedWork = hasPositiveAchievementInNotes || hasPositiveChecklist;
+
+    const isDocumented = hasMeaningfulNotes ||
+      Boolean(rawActionNotes) ||
+      checklist.length > 0 ||
+      tags.length > 0 ||
+      hasPhotos ||
+      meaningfulResolvedSubs.length > 0;
+
+    // تفكيك الملاحظات إلى جمل مستقلة: الجملة السلبية لا تنتج أبداً كلمة إيجابية
+    const noteClauses = hasMeaningfulNotes ? splitAuditorClauses(notes) : [];
+    const positiveClauses = [];
+    const negativeClauses = [];
+
+    noteClauses.forEach(clause => {
+      if (isClauseNegative(clause)) {
+        negativeClauses.push(clause);
+      } else if (POSITIVE_ACHIEVEMENT_KEYWORDS.some(kw => clause.toLowerCase().includes(kw.toLowerCase()))) {
+        positiveClauses.push(clause);
+      }
+    });
+
+    const hasPositiveAchievementInNotes = positiveClauses.length > 0;
+    const hasExplicitExecutedChecklist = checklist.some(c => {
+      const cleanC = autocorrectVmText(c);
+      if (!cleanC || isClauseNegative(cleanC)) return false;
+      return /^(?:تم|تمت|أُنجز)\s+/i.test(cleanC);
+    });
+    const hasNonNegativeChecklist = checklist.some(c => !isClauseNegative(autocorrectVmText(c)));
+    const hasPositiveTags = tags.some(t => !isClauseNegative(autocorrectVmText(String(t || ''))));
 
     const hasOnlyResolved = statuses.includes('resolved') && statuses.length === 1;
     const hasStoreFollowup = statuses.includes('store_followup');
     const hasManagementAction = statuses.includes('management_action');
 
+    // التمييز بين وصف المعيار في قائمة التحقق وبين دليل الإنجاز الفعلي:
+    // قائمة التحقق غير السلبية تعد دليل التزام فقط إذا كانت حالة القسم منجزة ولم تُنفَ بملاحظات سلبية صرفة
+    const checklistExecutionConfirmed = hasExplicitExecutedChecklist ||
+      (statuses.includes('resolved') && hasNonNegativeChecklist && negativeClauses.length === 0 && (hasPositiveAchievementInNotes || hasPhotos || isOnlyResolvedResolvedEvidence(meaningfulResolvedSubs, isOnlyResolvedFlag(statuses))));
+
+    function isOnlyResolvedFlag(st) {
+      return st.includes('resolved') && st.length === 1;
+    }
+    function isOnlyResolvedResolvedEvidence(subs, onlyRes) {
+      return Boolean(onlyRes || subs.length > 0);
+    }
+
+    const hasAnyExecutedWork = hasPositiveAchievementInNotes ||
+      checklistExecutionConfirmed ||
+      (statuses.includes('resolved') && (meaningfulResolvedSubs.length > 0 || (hasPhotos && negativeClauses.length === 0)));
+
     let secScore = 80;
 
-    // احتساب الدرجة المبدئية للحالة مع أولوية الخصم للأشد (management_action) دون تجاهل بقية الحالات
-    if (hasOnlyResolved) {
-      secScore = 100;
-      if (hasAnyExecutedWork || hasPositiveTags) {
-        positiveFindings.push({
+    // فحص المحفزات السلبية التشغيلية داخل العبارات السلبية فقط (مرة واحدة لكل عبارة/محفز مميز)
+    let sectionHasCriticalNegative = false;
+    const sectionTriggeredConcepts = new Set();
+
+    negativeClauses.forEach(negClause => {
+      const lowerClause = negClause.toLowerCase();
+      const matchedTrigger = SORTED_NEGATIVE_TRIGGERS.find(trigger => lowerClause.includes(trigger.toLowerCase()));
+      const triggerLabel = matchedTrigger || 'ملاحظة سلبية';
+      const dedupKey = `${triggerLabel}|${negClause.slice(0, 60)}`;
+      if (!sectionTriggeredConcepts.has(dedupKey)) {
+        sectionTriggeredConcepts.add(dedupKey);
+        sectionHasCriticalNegative = true;
+        penaltyPoints += 4;
+        pushUniqueFinding(negativeFindings, {
           source: secTitle,
-          type: 'status_resolved',
-          text: `تم استيفاء معايير قسم "${secTitle}" وحالته منجزة ميدانياً.`
+          type: 'operational_negative',
+          text: `رصد ملحوظة تتطلب المعالجة (${triggerLabel}): "${negClause.slice(0, 90)}"`
         });
+      }
+    });
+
+    checklist.forEach(c => {
+      const cleanC = autocorrectVmText(c);
+      if (isClauseNegative(cleanC)) {
+        sectionHasCriticalNegative = true;
+        penaltyPoints += 3;
+        pushUniqueFinding(negativeFindings, {
+          source: secTitle,
+          type: 'unapplied_standard',
+          text: formatNegativeFindingItem(cleanC)
+        });
+      }
+    });
+
+    // احتساب الدرجة المبدئية للحالة مع منع منح 100% للأقسام غير الموثقة
+    if (hasOnlyResolved) {
+      if (!isDocumented) {
+        secScore = 60;
+        pushUniqueFinding(negativeFindings, {
+          source: secTitle,
+          type: 'undocumented_section',
+          text: `قسم "${secTitle}" غير موثق بملاحظات أو معايير أو صور — احتُسب بدرجة منقوصة.`
+        });
+      } else {
+        secScore = 100;
+        if (!sectionHasCriticalNegative && (hasAnyExecutedWork || hasPositiveTags || hasPhotos)) {
+          pushUniqueFinding(positiveFindings, {
+            source: secTitle,
+            type: 'status_resolved',
+            text: `تم استيفاء معايير قسم "${secTitle}" وحالته منجزة ميدانياً.`
+          });
+        } else if (hasPositiveAchievementInNotes) {
+          pushUniqueFinding(positiveFindings, {
+            source: secTitle,
+            type: 'dual_achievement',
+            text: `تم تنفيذ جزء من معايير "${secTitle}": "${positiveClauses[0].slice(0, 80)}"`
+          });
+        }
       }
     } else {
       if (hasManagementAction && hasStoreFollowup) {
@@ -183,7 +342,7 @@ export function analyzeTourWithAI(audit) {
       }
 
       if (hasAnyExecutedWork) {
-        positiveFindings.push({
+        pushUniqueFinding(positiveFindings, {
           source: secTitle,
           type: 'dual_achievement',
           text: hasManagementAction
@@ -193,7 +352,7 @@ export function analyzeTourWithAI(audit) {
       }
 
       if (hasManagementAction) {
-        negativeFindings.push({
+        pushUniqueFinding(negativeFindings, {
           source: secTitle,
           type: 'status_escalation',
           text: `قسم "${secTitle}" يتطلب تدخلاً عاجلاً من الإدارة / الصيانة.`
@@ -201,43 +360,13 @@ export function analyzeTourWithAI(audit) {
       }
 
       if (hasStoreFollowup) {
-        negativeFindings.push({
+        pushUniqueFinding(negativeFindings, {
           source: secTitle,
           type: 'status_followup',
-          text: `تكليف متابعة في "${secTitle}": ${(sec.actionNotes || sec.actionRequired || 'متابعة المعايير اليومية والتشغيلية').slice(0, 80)}`
+          text: `تكليف متابعة في "${secTitle}": ${(rawActionNotes || 'متابعة المعايير اليومية والتشغيلية').slice(0, 80)}`
         });
       }
     }
-
-    // فحص المحفزات السلبية التشغيلية داخل الملاحظات والبنود
-    let sectionHasCriticalNegative = false;
-    const matchedTriggers = new Set();
-
-    OPERATIONAL_NEGATIVE_TRIGGERS.forEach(trigger => {
-      if (lowerNotes.includes(trigger.toLowerCase()) && !matchedTriggers.has(trigger)) {
-        matchedTriggers.add(trigger);
-        sectionHasCriticalNegative = true;
-        penaltyPoints += 4;
-        negativeFindings.push({
-          source: secTitle,
-          type: 'operational_negative',
-          text: `رصد ملحوظة تتطلب المعالجة (${trigger}): "${notes.slice(0, 80)}"`
-        });
-      }
-    });
-
-    checklist.forEach(c => {
-      const cleanC = autocorrectVmText(c);
-      if (TEXT_NEGATIVE_CHECK_REGEX.test(cleanC)) {
-        sectionHasCriticalNegative = true;
-        penaltyPoints += 3;
-        negativeFindings.push({
-          source: secTitle,
-          type: 'unapplied_standard',
-          text: `عدم التزام بـ: ${cleanC}`
-        });
-      }
-    });
 
     // مكافأة المعايير الإيجابية الموثقة
     if (hasPositiveAchievementInNotes) {
@@ -253,25 +382,25 @@ export function analyzeTourWithAI(audit) {
     baseScoreSum += secScore;
   });
 
-  // 2. مسح وتدقيق نقاط ملخص الزيارة التنفيذي مع تحليل شقَّي فاصل | بشكل مستقل
+  // 2. مسح وتدقيق نقاط ملخص الزيارة التنفيذي مع تحليل شقَّي فاصل | وعبارات الفاصلة بشكل مستقل
   summaryPoints.forEach(point => {
-    const segments = point.split('|').map(s => autocorrectVmText(s.trim())).filter(Boolean);
-    segments.forEach(cleanSeg => {
+    const segments = splitAuditorClauses(point);
+    segments.forEach(rawSeg => {
+      const cleanSeg = autocorrectVmText(rawSeg);
       const lowerSeg = cleanSeg.toLowerCase();
       const segHasNegative =
-        TEXT_NEGATIVE_CHECK_REGEX.test(lowerSeg) ||
-        OPERATIONAL_NEGATIVE_TRIGGERS.some(trigger => lowerSeg.includes(trigger.toLowerCase())) ||
+        isClauseNegative(cleanSeg) ||
         /^(?:تكليف|طلب\s+صيانة|رصد\s+قصور)/.test(cleanSeg);
 
       if (segHasNegative) {
         penaltyPoints += 3;
-        negativeFindings.push({
+        pushUniqueFinding(negativeFindings, {
           source: 'ملخص الزيارة',
           type: 'summary_negative',
           text: `ملحوظة قصور في الملخص: "${cleanSeg.slice(0, 90)}"`
         });
       } else if (POSITIVE_ACHIEVEMENT_KEYWORDS.some(kw => lowerSeg.includes(kw.toLowerCase()))) {
-        positiveFindings.push({
+        pushUniqueFinding(positiveFindings, {
           source: 'ملخص الزيارة',
           type: 'summary_positive',
           text: `نقطة إنجاز موثقة في الملخص: "${cleanSeg.slice(0, 90)}"`
@@ -363,8 +492,8 @@ export function autocorrectVmText(text) {
   str = str.replace(/(^|[\s\(\[\"\'،؛])عطال\s+في/g, '$1عطل في');
 
   // 4. تصحيح أقواس المسميات الإنجليزية المكسورة (مثل ()POSM -> (POSM))
-  str = str.replace(/\(\)\s*([A-Za-z0-9&\-\/\s]{2,25})/g, '($1)');
-  str = str.replace(/([A-Za-z0-9&\-]{2,25})\s*\(\)/g, '($1)');
+  str = str.replace(/\(\)\s*([A-Za-z0-9&\-\/\s]{2,25}?)(?=\s|$|[،؛\.\)])/g, (_, inner) => `(${inner.trim()})`);
+  str = str.replace(/([A-Za-z0-9&\-]{2,25})\s*\(\)/g, (_, inner) => `(${inner.trim()})`);
 
   return str;
 }

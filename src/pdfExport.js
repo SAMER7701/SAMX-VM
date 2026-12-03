@@ -1,5 +1,6 @@
 /**
  * SAMX-VM Client-Side PDF Generation Engine
+ * Version: 1.7.8
  * Generates high-fidelity downloadable A4 PDF reports reflecting custom brand identity and logo.
  * Strict Page-Break Guardrails: Discrete A4 page rendering to eliminate any image or text cropping across pages.
  * Responsive Layout & Absolute Centering: Dynamically scales sections and images to eliminate empty gaps,
@@ -9,13 +10,60 @@
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
 import { currentAudit, getBrandingSettings, getSectionStatuses, getSectionSubOptions, saveAuditToStorage } from './store.js';
-import { showToast, renderPrintSections, syncBrandingUI, getDynamicJustifications, sanitizeCorporateText, getEffectiveVisitSummary, formatSummaryPointHtml, cleanSummaryPointText, isNegativeOrUnappliedFinding, escapeHtml, safeImgSrc } from './renderers.js';
+import { showToast, renderPrintSections, syncBrandingUI, getDynamicJustifications, sanitizeCorporateText, getEffectiveVisitSummary, formatSummaryPointHtml, cleanSummaryPointText, isNegativeOrUnappliedFinding, formatNegativeChecklistLabel, escapeHtml, safeImgSrc } from './renderers.js';
 import { ALSHIAK_LOGO_BASE64 } from './logo.js';
 export { parseJustificationNotes } from './renderers.js';
 
 /**
- * تقسيم قائمة نصوص (مثل ملخص الزيارة أو الملاحظات الميدانية) إلى صفحات A4 أفقية
- * استناداً إلى عدد البنود والوزن الحرفي لمنع الاقتصاص أو التكدس
+ * تقسيم بند نصي واحد طويل إلى أجزاء مترابطة دون قطع الكلمات لتفادي القص أو التجاوز العمودي في A4
+ */
+export function splitLongPdfTextItem(text, maxChars = 220) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  if (clean.length <= maxChars) return [clean];
+
+  const chunks = [];
+  let rest = clean;
+  while (rest.length > maxChars) {
+    let splitIdx = -1;
+    const minSearch = Math.max(40, Math.floor(maxChars * 0.45));
+    const windowStr = rest.slice(0, maxChars + 1);
+    const separators = ['\n', '، ', '؛ ', '. ', ' - ', ' '];
+    for (const sep of separators) {
+      const pos = windowStr.lastIndexOf(sep);
+      if (pos >= minSearch) {
+        splitIdx = pos + (sep === ' ' ? 0 : sep.trimEnd().length);
+        break;
+      }
+    }
+    if (splitIdx <= 0) splitIdx = maxChars;
+
+    const head = rest.slice(0, splitIdx).trim();
+    if (head) chunks.push(head);
+    rest = rest.slice(splitIdx).trim();
+  }
+  if (rest) chunks.push(rest);
+  return chunks;
+}
+
+export function expandLongPdfStringItems(items, maxCharsPerItem = 220) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const expanded = [];
+  for (const raw of items) {
+    const parts = splitLongPdfTextItem(raw, maxCharsPerItem);
+    parts.forEach((p, idx) => {
+      if (parts.length > 1 && idx > 0) {
+        expanded.push(`(تابع) ${p}`);
+      } else {
+        expanded.push(p);
+      }
+    });
+  }
+  return expanded;
+}
+
+/**
+ * تقسيم قائمة بنود (عناصر نصية أو كائنات تقارير) إلى صفحات A4 أفقية
  */
 function paginateTextItems(items, maxItemsPerPage = 10, maxCharsPerPage = 1100) {
   if (!Array.isArray(items) || items.length === 0) return [];
@@ -24,7 +72,7 @@ function paginateTextItems(items, maxItemsPerPage = 10, maxCharsPerPage = 1100) 
   let currentChars = 0;
 
   for (const item of items) {
-    const itemLen = String(item || '').length + 60;
+    const itemLen = (typeof item === 'string' ? item.length : 80) + 60;
     if (current.length > 0 && (current.length >= maxItemsPerPage || (currentChars + itemLen) > maxCharsPerPage)) {
       pages.push(current);
       current = [];
@@ -35,6 +83,36 @@ function paginateTextItems(items, maxItemsPerPage = 10, maxCharsPerPage = 1100) 
   }
   if (current.length > 0) pages.push(current);
   return pages;
+}
+
+export function paginatePdfStringItems(items, maxItemsPerPage = 10, maxCharsPerPage = 1100, maxCharsPerItem = 220) {
+  const expanded = expandLongPdfStringItems(items, maxCharsPerItem);
+  return paginateTextItems(expanded, maxItemsPerPage, maxCharsPerPage);
+}
+
+/**
+ * توزيع ملاحظات القسم بين البطاقة الأساسية وصفحات التتمة وفق عدد البنود والوزن الحرفي الفعلي
+ */
+export function packPdfSectionJustifications(rawJustifications, checklist = []) {
+  const expanded = expandLongPdfStringItems(rawJustifications || [], 205);
+  const checklistChars = Array.isArray(checklist) ? checklist.join('').length : 0;
+  const maxPrimaryItems = checklistChars > 260 || (checklist && checklist.length >= 6) ? 4 : 5;
+  const maxPrimaryChars = checklistChars > 260 || (checklist && checklist.length >= 6) ? 330 : 410;
+
+  const firstSlice = [];
+  let accChars = 0;
+  for (const item of expanded) {
+    const itemWeight = item.length + 24;
+    if (firstSlice.length > 0 && (firstSlice.length >= maxPrimaryItems || (accChars + itemWeight) > maxPrimaryChars)) {
+      break;
+    }
+    firstSlice.push(item);
+    accChars += itemWeight;
+  }
+
+  const remaining = expanded.slice(firstSlice.length);
+  const contChunks = remaining.length > 0 ? paginatePdfStringItems(remaining, 12, 1080, 250) : [];
+  return { expanded, firstSlice, remaining, contChunks };
 }
 
 /**
@@ -111,13 +189,14 @@ function renderPdfSectionCardHtml(sec, globalIndex, isSingleOnPage = true, hasSi
     </span>
   `).join(' ');
 
-  // استخراج أسلوب عرض وتنسيق كل صورة مع ضبط object-fit: cover لملء الإطار بأعلى دقة
+  // استخراج أسلوب عرض وتنسيق كل صورة مع منع قص الصور الافتراضي عبر contain
   const getPdfImgStyle = (cfg) => {
     const config = cfg || { aspectRatio: 'standard', scale: 100, align: 'center' };
     const scale = (typeof config.scale === 'number' ? config.scale : 100) / 100;
     const align = config.align || 'center';
     const pos = (align === 'top') ? 'top center' : (align === 'bottom' ? 'bottom center' : 'center center');
-    return `width: 100%; height: 100%; object-fit: cover; object-position: ${pos}; transform: scale(${scale}); transform-origin: ${pos}; display: block; border-radius: 12px;`;
+    const fitMode = Math.abs(scale - 1) > 0.02 ? 'cover' : 'contain';
+    return `width: 100%; height: 100%; object-fit: ${fitMode}; object-position: ${pos}; transform: scale(${scale}); transform-origin: ${pos}; display: block; border-radius: 12px; background: #f8fafc;`;
   };
 
   const beforeStyle = getPdfImgStyle(sec.beforeConfig);
@@ -268,16 +347,24 @@ function renderPdfSectionCardHtml(sec, globalIndex, isSingleOnPage = true, hasSi
               <div style="display: flex; flex-wrap: wrap; gap: 3.5px;">
                 ${sec.checklist.map(c => {
                   const isNeg = isNegativeOrUnappliedFinding(c, null);
+                  const isResolvedSection = statuses.includes('resolved');
                   if (isNeg) {
                     return `
-                      <span style="display: inline-flex; align-items: center; gap: 4px; background: #fff1f2; color: #9f1239; border: 1px solid #fecdd3; padding: 1.5px 7px; border-radius: 5px; font-size: 9px; font-weight: 700;">
+                      <span style="display: inline-flex; align-items: center; gap: 4px; background: #fff1f2; color: #9f1239; border: 1px solid #fecdd3; padding: 1.5px 7px; border-radius: 5px; font-size: 9px; font-weight: 700; white-space: normal; word-break: break-word; overflow-wrap: break-word; max-width: 100%;">
                         <span style="display: inline-block; width: 6px; height: 6px; border-radius: 9999px; background: #e11d48; flex-shrink: 0;"></span>
-                        <span>عدم التزام بـ: ${escapeHtml(c)}</span>
+                        <span>${escapeHtml(formatNegativeChecklistLabel(c))}</span>
+                      </span>
+                    `;
+                  }
+                  if (!isResolvedSection) {
+                    return `
+                      <span style="display: inline-flex; align-items: center; gap: 3px; background: #f8fafc; color: #334155; border: 1px solid #cbd5e1; padding: 1.5px 7px; border-radius: 5px; font-size: 9px; font-weight: 700; white-space: normal; word-break: break-word; overflow-wrap: break-word; max-width: 100%;">
+                        <span>📋 معيار فحص: ${escapeHtml(c)}</span>
                       </span>
                     `;
                   }
                   return `
-                    <span style="display: inline-flex; align-items: center; gap: 3px; background: #fefce8; color: #713f12; border: 1px solid #fde047; padding: 1.5px 7px; border-radius: 5px; font-size: 9px; font-weight: 700;">
+                    <span style="display: inline-flex; align-items: center; gap: 3px; background: #fefce8; color: #713f12; border: 1px solid #fde047; padding: 1.5px 7px; border-radius: 5px; font-size: 9px; font-weight: 700; white-space: normal; word-break: break-word; overflow-wrap: break-word; max-width: 100%;">
                       <span style="color: #ca8a04; font-weight: 900;">✓</span>
                       <span>معيار مؤكد: ${escapeHtml(c)}</span>
                     </span>
@@ -313,11 +400,11 @@ function renderPdfSectionCardHtml(sec, globalIndex, isSingleOnPage = true, hasSi
             ${justificationsList.length === 0 ? `
               <span style="font-size: 9.5px; color: #94a3b8; font-style: italic;">لا توجد ملاحظات تفصيلية مدونة لهذا القسم.</span>
             ` : justificationsList.map(item => `
-              <div style="display: flex; align-items: flex-start; gap: 6px; font-size: ${isUltraDenseContent ? '9px' : '10px'}; color: #1e293b; line-height: 1.3; text-align: right; direction: rtl;">
+              <div style="display: flex; align-items: flex-start; gap: 6px; font-size: ${isUltraDenseContent ? '9px' : '10px'}; color: #1e293b; line-height: 1.3; text-align: right; direction: rtl; min-width: 0;">
                 <span style="display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; border-radius: 9999px; background: #0f172a; color: #facc15; font-size: 7.5px; font-weight: 900; line-height: 1; flex-shrink: 0; margin-top: 1px;">
                   ✔
                 </span>
-                <span style="flex: 1; font-weight: 600;">${escapeHtml(item)}</span>
+                <span style="flex: 1; min-width: 0; font-weight: 600; word-break: break-word; overflow-wrap: anywhere;">${escapeHtml(item)}</span>
               </div>
             `).join('')}
             ${hasMoreJustifications ? `
@@ -353,11 +440,11 @@ function renderPdfSectionContinuationHtml(sec, globalIndex, chunkItems, startInd
       </div>
       <div style="display: flex; flex-direction: column; gap: 6px;">
         ${chunkItems.map((item, idx) => `
-          <div style="display: flex; align-items: flex-start; gap: 8px; font-size: 11px; color: #1e293b; line-height: 1.45; text-align: right; direction: rtl; padding: 4px 8px; background: ${idx % 2 === 0 ? '#f8fafc' : '#ffffff'}; border-radius: 6px; border: 1px solid #f1f5f9;">
+          <div style="display: flex; align-items: flex-start; gap: 8px; font-size: 11px; color: #1e293b; line-height: 1.45; text-align: right; direction: rtl; padding: 4px 8px; background: ${idx % 2 === 0 ? '#f8fafc' : '#ffffff'}; border-radius: 6px; border: 1px solid #f1f5f9; min-width: 0;">
             <span style="display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 9999px; background: #0f172a; color: #facc15; font-size: 8.5px; font-weight: 900; flex-shrink: 0; margin-top: 1px;">
               ${startIndex + idx + 1}
             </span>
-            <span style="flex: 1; font-weight: 600;">${escapeHtml(item)}</span>
+            <span style="flex: 1; min-width: 0; font-weight: 600; word-break: break-word; overflow-wrap: anywhere;">${escapeHtml(item)}</span>
           </div>
         `).join('')}
       </div>
@@ -426,7 +513,7 @@ export async function exportAuditToPdf() {
     // 2. تقسيم الصفحات بتدفق ديناميكي: ترقيم ملخص الزيارة + الأقسام مع ترحيل الملاحظات الطويلة لصفحات تتمة مستقلة
     const pageDescriptors = [];
     if (hasVisitSummary) {
-      const summaryChunks = paginateTextItems(visitSummaryPoints, 12, 1150);
+      const summaryChunks = paginatePdfStringItems(visitSummaryPoints, 12, 1050, 220);
       let runningStart = 0;
       summaryChunks.forEach((chunk, cIdx) => {
         pageDescriptors.push({
@@ -442,26 +529,19 @@ export async function exportAuditToPdf() {
 
     sections.forEach((sec, secIdx) => {
       const allJusts = getDynamicJustifications(sec);
-      const needsSplit = allJusts.length > 7 || allJusts.reduce((a, b) => a + String(b || '').length, 0) > 540;
-      if (!needsSplit) {
-        pageDescriptors.push({ type: 'section', sec, secIndex: secIdx, justSlice: allJusts, hasMore: false });
-      } else {
-        const firstSlice = allJusts.slice(0, 5);
-        const remaining = allJusts.slice(5);
-        pageDescriptors.push({ type: 'section', sec, secIndex: secIdx, justSlice: firstSlice, hasMore: remaining.length > 0 });
-        const contChunks = paginateTextItems(remaining, 14, 1300);
-        let offset = 5;
-        contChunks.forEach((chunk) => {
-          pageDescriptors.push({
-            type: 'section_cont',
-            sec,
-            secIndex: secIdx,
-            items: chunk,
-            startIndex: offset
-          });
-          offset += chunk.length;
+      const { firstSlice, remaining, contChunks } = packPdfSectionJustifications(allJusts, sec.checklist || []);
+      pageDescriptors.push({ type: 'section', sec, secIndex: secIdx, justSlice: firstSlice, hasMore: remaining.length > 0 });
+      let offset = firstSlice.length;
+      contChunks.forEach((chunk) => {
+        pageDescriptors.push({
+          type: 'section_cont',
+          sec,
+          secIndex: secIdx,
+          items: chunk,
+          startIndex: offset
         });
-      }
+        offset += chunk.length;
+      });
     });
 
     const totalPages = pageDescriptors.length;
@@ -1129,9 +1209,7 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
       for (let sIdx = 0; sIdx < sections.length; sIdx++) {
         const sec = sections[sIdx];
         const allJusts = getDynamicJustifications(sec);
-        const needsSplit = allJusts.length > 7 || allJusts.reduce((a, b) => a + String(b || '').length, 0) > 540;
-        const firstSlice = needsSplit ? allJusts.slice(0, 5) : allJusts;
-        const remaining = needsSplit ? allJusts.slice(5) : [];
+        const { firstSlice, remaining, contChunks } = packPdfSectionJustifications(allJusts, sec.checklist || []);
 
         const sectionPage = document.createElement('div');
         sectionPage.className = 'bulk-pdf-page';
@@ -1195,9 +1273,8 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
 
         renderRoot.appendChild(sectionPage);
 
-        if (remaining.length > 0) {
-          const contChunks = paginateTextItems(remaining, 14, 1300);
-          let offset = 5;
+        if (contChunks.length > 0) {
+          let offset = firstSlice.length;
           contChunks.forEach(chunk => {
             const contPage = document.createElement('div');
             contPage.className = 'bulk-pdf-page';
