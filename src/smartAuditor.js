@@ -1,6 +1,6 @@
 /**
  * SAMX-VM Smart AI Readiness Auditor Engine (SAMX_ReadinessAuditor)
- * Version: 1.7.8
+ * Version: 1.7.9
  * 
  * Features:
  * - Scans all documented tour section notes, checklist items, and executive summary bullet points.

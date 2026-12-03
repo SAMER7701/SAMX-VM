@@ -1,6 +1,6 @@
 /**
  * SAMX-VM Client-Side PDF Generation Engine
- * Version: 1.7.8
+ * Version: 1.7.9
  * Generates high-fidelity downloadable A4 PDF reports reflecting custom brand identity and logo.
  * Strict Page-Break Guardrails: Discrete A4 page rendering to eliminate any image or text cropping across pages.
  * Responsive Layout & Absolute Centering: Dynamically scales sections and images to eliminate empty gaps,

@@ -1,7 +1,7 @@
 /**
  * SAMX-VM Native IndexedDB Storage Engine (SAMX_StorageDB)
  * Database: samx_vm_idb (v1)
- * Version: 1.7.8
+ * Version: 1.7.9
  * Object Stores:
  *   1. 'active_state'   - KeyPath: 'key' (Stores currentTour with its attached images)
  *   2. 'archived_tours' - KeyPath: 'id'  (Stores saved/archived tours)

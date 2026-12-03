@@ -299,7 +299,7 @@ function cloudflareD1ApiPlugin(serverEnv: Record<string, string> = {}): Plugin {
           return sendJson(res, 200, {
             status: 'healthy',
             app: 'SAMX-VM',
-            version: '1.7.8',
+            version: '1.7.9',
             mode: 'local-dev',
             storage: 'local-json',
             hasD1: false,
