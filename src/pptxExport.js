@@ -1,13 +1,320 @@
 /**
  * SAMX-VM PowerPoint Export Engine (.pptx)
- * Version: 1.4.0
+ * Version: 1.7.7
  * Architecture: Client-Side Native Presentation Generator
  * Generates fully editable, executive 16:9 widescreen slides for store audit reports.
  */
 
 import pptxgen from 'pptxgenjs';
-import { currentAudit, getBrandingSettings } from './store.js';
-import { showToast } from './renderers.js';
+import { currentAudit, getBrandingSettings, getSectionStatuses } from './store.js';
+import { showToast, getDynamicJustifications, getEffectiveVisitSummary, cleanSummaryPointText } from './renderers.js';
+
+/**
+ * استخراج بيانات شارة الحالة الموحدة من مصفوفة الحالات المتعددة
+ */
+function getUnifiedStatusMeta(sec) {
+  const statuses = getSectionStatuses(sec);
+  const isFollowup = statuses.includes('store_followup');
+  const isAction = statuses.includes('management_action');
+
+  if (isFollowup && isAction) {
+    return {
+      statusText: 'متابعة + تدخل إداري',
+      statusColor: 'F87171',
+      statusBg: '7F1D1D',
+      isFollowup: true,
+      isAction: true
+    };
+  }
+  if (isAction) {
+    return {
+      statusText: 'إجراء صيانة / تدخل إداري',
+      statusColor: 'F87171',
+      statusBg: '7F1D1D',
+      isFollowup: false,
+      isAction: true
+    };
+  }
+  if (isFollowup) {
+    return {
+      statusText: 'مهمة متابعة للفرع',
+      statusColor: 'F59E0B',
+      statusBg: '78350F',
+      isFollowup: true,
+      isAction: false
+    };
+  }
+  return {
+    statusText: 'تم المعالجة والتنسيق',
+    statusColor: '10B981',
+    statusBg: '064E3B',
+    isFollowup: false,
+    isAction: false
+  };
+}
+
+/**
+ * تقسيم مصفوفة بنود إلى صفحات/شرائح حسب الحد الأقصى للبنود والأحرف لمنع اقتصاص النصوص الطويلة
+ */
+function paginatePptxItems(items, maxItems = 7, maxChars = 750) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const pages = [];
+  let current = [];
+  let chars = 0;
+
+  for (const item of items) {
+    const len = String(item || '').length + 40;
+    if (current.length > 0 && (current.length >= maxItems || (chars + len) > maxChars)) {
+      pages.push(current);
+      current = [];
+      chars = 0;
+    }
+    current.push(item);
+    chars += len;
+  }
+  if (current.length > 0) pages.push(current);
+  return pages;
+}
+
+/**
+ * تجميع عناصر تفاصيل القسم (المعايير + التكليف + المبررات الميدانية) في قائمة أسطر مهيكلة قابلة للتقسيم
+ */
+function collectSectionDetailLines(sec) {
+  const statusMeta = getUnifiedStatusMeta(sec);
+  const checklist = Array.isArray(sec?.checklist) ? sec.checklist.filter(Boolean) : [];
+  const justs = getDynamicJustifications(sec);
+  const lines = [];
+
+  if (checklist.length > 0) {
+    checklist.forEach((item, idx) => {
+      lines.push({
+        kind: 'checklist',
+        label: idx === 0 ? `معايير الـ VM المعتمدة (${checklist.length}): ` : '',
+        text: `✓ ${item}`
+      });
+    });
+  }
+
+  if (statusMeta.isFollowup || statusMeta.isAction) {
+    const titlePrefix = (statusMeta.isFollowup && statusMeta.isAction)
+      ? '⚠️ تكليف متابعة للفرع وطلب صيانة/إدارة: '
+      : (statusMeta.isAction ? '🚨 إجراء صيانة / تدخل إداري: ' : '⚠️ تكليف متابعة للفرع: ');
+    lines.push({
+      kind: 'action',
+      label: titlePrefix,
+      text: `المسؤول: ${sec.actionAssignee || 'مدير المعرض'}  |  تاريخ الإنجاز: ${sec.actionDueDate || 'خلال أسبوع'}`,
+      isAction: statusMeta.isAction
+    });
+  }
+
+  if (justs.length > 0) {
+    justs.forEach((j, idx) => {
+      lines.push({
+        kind: 'note',
+        label: idx === 0 ? `الملاحظات والمبررات الميدانية (${justs.length}): ` : '',
+        text: `• ${j}`
+      });
+    });
+  } else {
+    lines.push({
+      kind: 'note',
+      label: 'الملاحظات والمبررات الميدانية: ',
+      text: 'لا توجد ملاحظات تفصيلية مدونة لهذا القسم.'
+    });
+  }
+
+  return lines;
+}
+
+function detailLinesToRichText(lines, baseFontSize = 9.5) {
+  const parts = [];
+  lines.forEach((ln, idx) => {
+    const suffix = idx < lines.length - 1 ? '\n' : '';
+    if (ln.kind === 'checklist') {
+      if (ln.label) {
+        parts.push({ text: `${ln.label}\n`, options: { bold: true, color: 'B45309', fontSize: baseFontSize } });
+      }
+      parts.push({ text: `${ln.text}${suffix}`, options: { color: '334155', fontSize: baseFontSize - 0.5 } });
+    } else if (ln.kind === 'action') {
+      parts.push({ text: ln.label, options: { bold: true, color: ln.isAction ? 'DC2626' : 'D97706', fontSize: baseFontSize } });
+      parts.push({ text: `${ln.text}${suffix}`, options: { bold: true, color: '0F172A', fontSize: baseFontSize - 0.5 } });
+    } else {
+      if (ln.label) {
+        parts.push({ text: `${ln.label}\n`, options: { bold: true, color: '0F172A', fontSize: baseFontSize } });
+      }
+      parts.push({ text: `${ln.text}${suffix}`, options: { color: '475569', fontSize: baseFontSize - 0.5 } });
+    }
+  });
+  return parts;
+}
+
+/**
+ * توليد شرائح ملخص الزيارة التنفيذي المرقم لمنع أي اقتصاص عند وجود 14+ نقطة
+ */
+function addVisitSummaryPptxSlides(pres, { slideW, slideH, branchName, summaryPoints, maxPerSlide = 7 }) {
+  if (!Array.isArray(summaryPoints) || summaryPoints.length === 0) return;
+  const chunks = paginatePptxItems(summaryPoints, maxPerSlide, slideW > 11 ? 950 : 720);
+  const contentW = slideW - 1.0;
+
+  let offset = 0;
+  chunks.forEach((chunk, cIdx) => {
+    const slide = pres.addSlide();
+    slide.background = { color: 'F8FAFC' };
+
+    slide.addShape(pres.ShapeType.roundRect, {
+      x: 0.5,
+      y: 0.3,
+      w: contentW,
+      h: 0.75,
+      rectRadius: 0.08,
+      fill: { color: '0F172A' },
+      line: { color: 'EAB308', width: 1 }
+    });
+
+    const pageNote = chunks.length > 1 ? ` (${cIdx + 1}/${chunks.length})` : '';
+    slide.addText(`⭐ ملخص إنجازات وتعديلات الزيارة الميدانية${pageNote}`, {
+      x: 0.7,
+      y: 0.3,
+      w: contentW - 0.4,
+      h: 0.75,
+      fontSize: 14,
+      fontFace: 'Arial',
+      bold: true,
+      color: 'FACC15',
+      align: 'right',
+      valign: 'middle',
+      rtlMode: true
+    });
+
+    const cardY = 1.2;
+    const cardH = slideH - 1.7;
+    slide.addShape(pres.ShapeType.roundRect, {
+      x: 0.5,
+      y: cardY,
+      w: contentW,
+      h: cardH,
+      rectRadius: 0.08,
+      fill: { color: 'FFFFFF' },
+      line: { color: 'CBD5E1', width: 1.2 }
+    });
+
+    const parts = [];
+    chunk.forEach((pt, idx) => {
+      const cleanPt = cleanSummaryPointText ? cleanSummaryPointText(pt) : String(pt || '');
+      parts.push({
+        text: `${offset + idx + 1}. `,
+        options: { bold: true, color: 'B45309', fontSize: 10.5 }
+      });
+      parts.push({
+        text: `${cleanPt}${idx < chunk.length - 1 ? '\n\n' : ''}`,
+        options: { color: '1E293B', fontSize: 10.5 }
+      });
+    });
+
+    slide.addText(parts, {
+      x: 0.75,
+      y: cardY + 0.18,
+      w: contentW - 0.5,
+      h: cardH - 0.36,
+      align: 'right',
+      valign: 'top',
+      rtlMode: true
+    });
+
+    slide.addText(`${branchName}  |  ملخص الزيارة الميدانية (${cIdx + 1}/${chunks.length})`, {
+      x: 0.5,
+      y: slideH - 0.35,
+      w: contentW,
+      h: 0.25,
+      fontSize: 8.5,
+      fontFace: 'Arial',
+      color: '94A3B8',
+      align: 'center',
+      rtlMode: true
+    });
+
+    offset += chunk.length;
+  });
+}
+
+/**
+ * توليد شرائح تتمة المعايير والملاحظات الميدانية الطويلة للقسم عند تجاوز سعة صندوق الشريحة الأساسية
+ */
+function addSectionNotesContinuationSlides(pres, { slideW, slideH, sec, secNum, branchName, remainingLines }) {
+  if (!Array.isArray(remainingLines) || remainingLines.length === 0) return;
+  const maxLines = slideW > 11 ? 12 : 8;
+  const maxChars = slideW > 11 ? 1150 : 720;
+  const lineTexts = remainingLines.map(l => `${l.label || ''}${l.text || ''}`);
+  const textChunks = paginatePptxItems(lineTexts, maxLines, maxChars);
+
+  let cursor = 0;
+  textChunks.forEach((chunkTexts, cIdx) => {
+    const chunkLines = remainingLines.slice(cursor, cursor + chunkTexts.length);
+    cursor += chunkTexts.length;
+
+    const slide = pres.addSlide();
+    slide.background = { color: 'F8FAFC' };
+    const contentW = slideW - 1.0;
+
+    slide.addShape(pres.ShapeType.roundRect, {
+      x: 0.5,
+      y: 0.3,
+      w: contentW,
+      h: 0.75,
+      rectRadius: 0.08,
+      fill: { color: '0F172A' },
+      line: { color: '1E293B', width: 1 }
+    });
+
+    slide.addText(`#${secNum} ${sec.title || `القسم ${secNum}`} — تتمة المعايير والملاحظات (${cIdx + 1}/${textChunks.length})`, {
+      x: 0.7,
+      y: 0.3,
+      w: contentW - 0.4,
+      h: 0.75,
+      fontSize: 13.5,
+      fontFace: 'Arial',
+      bold: true,
+      color: 'FACC15',
+      align: 'right',
+      valign: 'middle',
+      rtlMode: true
+    });
+
+    const boxY = 1.2;
+    const boxH = slideH - 1.7;
+    slide.addShape(pres.ShapeType.roundRect, {
+      x: 0.5,
+      y: boxY,
+      w: contentW,
+      h: boxH,
+      rectRadius: 0.08,
+      fill: { color: 'FFFFFF' },
+      line: { color: 'CBD5E1', width: 1.2 }
+    });
+
+    slide.addText(detailLinesToRichText(chunkLines, slideW > 11 ? 10.5 : 10), {
+      x: 0.75,
+      y: boxY + 0.16,
+      w: contentW - 0.5,
+      h: boxH - 0.32,
+      align: 'right',
+      valign: 'top',
+      rtlMode: true
+    });
+
+    slide.addText(`${branchName}  |  تتمة تفاصيل القسم #${secNum}`, {
+      x: 0.5,
+      y: slideH - 0.35,
+      w: contentW,
+      h: 0.25,
+      fontSize: 8.5,
+      fontFace: 'Arial',
+      color: '94A3B8',
+      align: 'center',
+      rtlMode: true
+    });
+  });
+}
 
 /**
  * دالة مساعدة لتحويل أي رابط صورة (URL) إلى Base64 عبر Canvas
@@ -133,9 +440,10 @@ export async function exportAuditToPptx() {
     sections.forEach(s => {
       if (s.beforeImg) totalPhotos++;
       if (s.afterImg) totalPhotos++;
-      if (s.status === 'store_followup') followupCount++;
-      else if (s.status === 'management_action') actionCount++;
-      else resolvedCount++;
+      const sMeta = getUnifiedStatusMeta(s);
+      if (sMeta.isFollowup) followupCount++;
+      if (sMeta.isAction) actionCount++;
+      if (!sMeta.isFollowup && !sMeta.isAction) resolvedCount++;
     });
 
     // =========================================================================
@@ -331,6 +639,16 @@ export async function exportAuditToPptx() {
       rtlMode: true
     });
 
+    // شرائح ملخص الزيارة المرقم (إن وجدت نقاط)
+    const visitSummaryPoints16x9 = getEffectiveVisitSummary(currentAudit);
+    addVisitSummaryPptxSlides(pres, {
+      slideW: 10,
+      slideH: 5.625,
+      branchName,
+      summaryPoints: visitSummaryPoints16x9,
+      maxPerSlide: 6
+    });
+
     // =========================================================================
     // 2. الشرائح الميدانية: شريحة لكل قسم موثق مع صور (Before / After)
     // =========================================================================
@@ -389,19 +707,11 @@ export async function exportAuditToPptx() {
         rtlMode: true
       });
 
-      // شارة الحالة (Status Badge)
-      let statusText = 'تم المعالجة والتنسيق';
-      let statusColor = '10B981';
-      let statusBg = '064E3B';
-      if (sec.status === 'store_followup') {
-        statusText = 'مهمة متابعة للفرع';
-        statusColor = 'F59E0B';
-        statusBg = '78350F';
-      } else if (sec.status === 'management_action') {
-        statusText = 'إجراء صيانة / تدخل إداري';
-        statusColor = 'F87171';
-        statusBg = '7F1D1D';
-      }
+      // شارة الحالة الموحدة (Status Badge)
+      const statusMeta = getUnifiedStatusMeta(sec);
+      const statusText = statusMeta.statusText;
+      const statusColor = statusMeta.statusColor;
+      const statusBg = statusMeta.statusBg;
 
       slide.addShape(pres.ShapeType.roundRect, {
         x: 0.6,
@@ -969,9 +1279,9 @@ export async function exportAuditToPptx() {
         });
       }
 
-      // 3) صندوق تفاصيل المعايير والملاحظات في أسفل الشريحة
-      const infoBoxY = 4.25;
-      const infoBoxH = 1.05;
+      // 3) صندوق تفاصيل المعايير والملاحظات في أسفل الشريحة مع ترحيل الفائض لشرائح تتمة
+      const infoBoxY = 4.22;
+      const infoBoxH = 1.1;
 
       slide.addShape(pres.ShapeType.roundRect, {
         x: 0.4,
@@ -983,58 +1293,43 @@ export async function exportAuditToPptx() {
         line: { color: 'CBD5E1', width: 1 }
       });
 
-      // إعداد نص الملاحظات والمعايير
-      const textParts = [];
+      const allDetailLines = collectSectionDetailLines(sec);
+      const maxFitChars16x9 = 240;
+      const maxFitLines16x9 = 4;
+      let accChars = 0;
+      const primaryLines = [];
+      for (const ln of allDetailLines) {
+        const len = (ln.label ? ln.label.length : 0) + (ln.text ? ln.text.length : 0) + 12;
+        if (primaryLines.length > 0 && (primaryLines.length >= maxFitLines16x9 || accChars + len > maxFitChars16x9)) {
+          break;
+        }
+        primaryLines.push(ln);
+        accChars += len;
+      }
+      const overflowLines = allDetailLines.slice(primaryLines.length);
 
-      // إذا كانت هناك معايير معتمدة
-      if (sec.checklist && sec.checklist.length > 0) {
+      const textParts = detailLinesToRichText(primaryLines, 9.0);
+      if (overflowLines.length > 0) {
         textParts.push({
-          text: `معايير الـ VM المعتمدة المطبقة (${sec.checklist.length}): `,
-          options: { bold: true, color: 'B45309', fontSize: 10 }
-        });
-        textParts.push({
-          text: `${sec.checklist.join('  •  ')}\n`,
-          options: { color: '334155', fontSize: 9.5 }
+          text: `\n◀ تتمة المعايير والملاحظات (${overflowLines.length} بنود إضافية) في الشريحة التالية...`,
+          options: { bold: true, color: 'B45309', fontSize: 8.5 }
         });
       }
-
-      // إذا كانت مهمة متابعة أو إجراء إداري
-      if (sec.status === 'store_followup' || sec.status === 'management_action') {
-        const isFollow = sec.status === 'store_followup';
-        textParts.push({
-          text: isFollow ? `⚠️ تكليف متابعة للفرع: ` : `🚨 إجراء صيانة / تدخل إداري: `,
-          options: { bold: true, color: isFollow ? 'D97706' : 'DC2626', fontSize: 10 }
-        });
-        textParts.push({
-          text: `المسؤول: ${sec.actionAssignee || 'مدير المعرض'}  |  تاريخ الإنجاز المستهدف: ${sec.actionDueDate || 'خلال أسبوع'}\n`,
-          options: { bold: true, color: '0F172A', fontSize: 9.5 }
-        });
-      }
-
-      // الملاحظات الفنية
-      textParts.push({
-        text: `الملاحظات والمبررات الميدانية: `,
-        options: { bold: true, color: '0F172A', fontSize: 10 }
-      });
-      textParts.push({
-        text: sec.notes ? `${sec.notes}` : 'تم تنفيذ وتعديل التنسيق وفق أعلى المعايير المعتمدة.',
-        options: { color: '475569', fontSize: 9.5 }
-      });
 
       slide.addText(textParts, {
         x: 0.55,
-        y: infoBoxY + 0.08,
+        y: infoBoxY + 0.06,
         w: 8.9,
-        h: infoBoxH - 0.16,
+        h: infoBoxH - 0.12,
         align: 'right',
         valign: 'top',
         rtlMode: true
       });
 
-      // تذييل الصفحة برقم الشريحة واسم الفرع
-      slide.addText(`${branchName}  |  صفحة ${idx + 2} من ${sections.length + 2}`, {
+      // تذييل الصفحة برقم القسم واسم الفرع
+      slide.addText(`${branchName}  |  القسم ${idx + 1} من ${sections.length}`, {
         x: 0.4,
-        y: 5.35,
+        y: 5.36,
         w: 9.2,
         h: 0.22,
         fontSize: 8.5,
@@ -1043,6 +1338,17 @@ export async function exportAuditToPptx() {
         align: 'center',
         rtlMode: true
       });
+
+      if (overflowLines.length > 0) {
+        addSectionNotesContinuationSlides(pres, {
+          slideW: 10,
+          slideH: 5.625,
+          sec,
+          secNum: idx + 1,
+          branchName,
+          remainingLines: overflowLines
+        });
+      }
     }
 
     // =========================================================================
@@ -1177,18 +1483,18 @@ export async function exportAuditToPptx() {
 }
 
 /**
- * دالة توليد عرض PowerPoint بمقاس A4 طولي (A4 Portrait - 8.27 x 11.69 inches)
- * مطابق تماماً لتنسيق وأبعاد تقرير الـ PDF الميداني المعتمد
+ * دالة توليد عرض PowerPoint بمقاس A4 أفقي موحد (A4 Landscape - 11.69 x 8.27 inches)
+ * مطابق تماماً لتنسيق وأبعاد تقرير الـ PDF والطباعة الميدانية المعتمدة دون قص للنصوص
  */
 export async function exportAuditToPptxA4() {
   const sections = currentAudit.sections || [];
 
   if (sections.length === 0) {
-    showToast('⚠️ لا توجد أقسام موثقة في هذا التقرير لتصديرها إلى PowerPoint مقاس A4!', 'error');
+    showToast('⚠️ لا توجد أقسام موثقة في هذا التقرير لتصديرها إلى PowerPoint مقاس A4 أفقي!', 'error');
     return;
   }
 
-  showToast('⏳ جارٍ إعداد وتوليد عرض PowerPoint بمقاس A4 طولي (8.27 × 11.69 بوصة)...', 'info');
+  showToast('⏳ جارٍ إعداد وتوليد عرض PowerPoint بمقاس A4 أفقي (11.69 × 8.27 بوصة)...', 'info');
 
   try {
     const PptxConstructor = typeof pptxgen === 'function' ? pptxgen : (pptxgen.default || pptxgen);
@@ -1197,14 +1503,16 @@ export async function exportAuditToPptxA4() {
     const branding = getBrandingSettings();
     const companyName = branding.companyName || 'SAMX-VM';
     const companySubtitle = branding.companySubtitle || 'العرض المرئي والتنسيق التجاري';
-    const footerDisclaimer = branding.footerDisclaimer || 'منظومة SAMX-VM • تقرير تدقيق رسمي مطابق لمقاس A4 المطبوع • قابل للتعديل بالكامل';
     const logoObj = branding.logoData ? await preparePptxImage(branding.logoData) : null;
 
-    // ضبط مقاس الشرائح إلى A4 طولي تماماً
-    pres.defineLayout({ name: 'A4_PORTRAIT', width: 8.27, height: 11.69 });
-    pres.layout = 'A4_PORTRAIT';
+    // ضبط مقاس الشرائح إلى A4 أفقي موحد تماماً (11.69 × 8.27 بوصة)
+    const SLIDE_W = 11.69;
+    const SLIDE_H = 8.27;
+    const CONTENT_W = 10.69;
+    pres.defineLayout({ name: 'A4_LANDSCAPE', width: SLIDE_W, height: SLIDE_H });
+    pres.layout = 'A4_LANDSCAPE';
     pres.title = `${companyName} A4 Audit - ${currentAudit.branchName || 'Store Audit'}`;
-    pres.subject = 'Visual Merchandising Field Audit Report (A4 Portrait)';
+    pres.subject = 'Visual Merchandising Field Audit Report (A4 Landscape)';
     pres.author = currentAudit.auditorName || 'VM Specialist';
     pres.company = companyName;
 
@@ -1213,7 +1521,7 @@ export async function exportAuditToPptxA4() {
     const auditDate = currentAudit.auditDate || new Date().toISOString().split('T')[0];
     const weekNumber = currentAudit.weekNumber || 43;
 
-    // حساب الإحصاءات
+    // حساب الإحصاءات باستخدام getSectionStatuses الموحد
     let totalPhotos = 0;
     let resolvedCount = 0;
     let followupCount = 0;
@@ -1222,52 +1530,51 @@ export async function exportAuditToPptxA4() {
     sections.forEach(s => {
       if (s.beforeImg) totalPhotos++;
       if (s.afterImg) totalPhotos++;
-      if (s.status === 'store_followup') followupCount++;
-      else if (s.status === 'management_action') actionCount++;
-      else resolvedCount++;
+      const sMeta = getUnifiedStatusMeta(s);
+      if (sMeta.isFollowup) followupCount++;
+      if (sMeta.isAction) actionCount++;
+      if (!sMeta.isFollowup && !sMeta.isAction) resolvedCount++;
     });
 
     // -------------------------------------------------------------
-    // الشريحة 1: الغلاف والملخص التنفيذي مقاس A4 طولي
+    // الشريحة 1: الغلاف وفهرس الأقسام بمقاس A4 أفقي (مع ترقيم الفهرس إذا زاد عن 6 أقسام)
     // -------------------------------------------------------------
     const coverSlide = pres.addSlide();
     coverSlide.background = { color: '0B132B' };
 
-    // شريط علوي ذهبي
     coverSlide.addShape(pres.ShapeType.rect, {
       x: 0,
       y: 0,
-      w: 8.27,
-      h: 0.16,
+      w: SLIDE_W,
+      h: 0.14,
       fill: { color: 'EAB308' },
       line: { color: 'EAB308', width: 0 }
     });
 
-    // شعار المنظومة / شعار الشركة المخصص
     if (logoObj) {
       coverSlide.addImage({
         ...logoObj,
         x: 0.5,
-        y: 0.45,
+        y: 0.32,
         w: 2.2,
-        h: 0.75,
-        sizing: { type: 'contain', w: 2.2, h: 0.75 }
+        h: 0.68,
+        sizing: { type: 'contain', w: 2.2, h: 0.68 }
       });
       coverSlide.addShape(pres.ShapeType.roundRect, {
         x: 2.9,
-        y: 0.55,
-        w: 4.87,
-        h: 0.5,
+        y: 0.4,
+        w: 8.29,
+        h: 0.48,
         rectRadius: 0.08,
         fill: { color: '1C2541' },
         line: { color: 'EAB308', width: 1.2 }
       });
-      coverSlide.addText(companyName, {
+      coverSlide.addText(`${companyName}  •  A4 Landscape`, {
         x: 2.9,
-        y: 0.55,
-        w: 4.87,
-        h: 0.5,
-        fontSize: 12,
+        y: 0.4,
+        w: 8.29,
+        h: 0.48,
+        fontSize: 12.5,
         fontFace: 'Arial',
         bold: true,
         color: 'FACC15',
@@ -1278,19 +1585,19 @@ export async function exportAuditToPptxA4() {
     } else {
       coverSlide.addShape(pres.ShapeType.roundRect, {
         x: 0.5,
-        y: 0.5,
-        w: 3.4,
-        h: 0.45,
+        y: 0.4,
+        w: 4.0,
+        h: 0.46,
         rectRadius: 0.08,
         fill: { color: '1C2541' },
         line: { color: 'EAB308', width: 1.2 }
       });
       coverSlide.addText(companyName, {
         x: 0.5,
-        y: 0.5,
-        w: 3.4,
-        h: 0.45,
-        fontSize: 12,
+        y: 0.4,
+        w: 4.0,
+        h: 0.46,
+        fontSize: 12.5,
         fontFace: 'Arial',
         bold: true,
         color: 'FACC15',
@@ -1300,13 +1607,12 @@ export async function exportAuditToPptxA4() {
       });
     }
 
-    // اسم المعرض الرئيسي
     coverSlide.addText(branchName, {
       x: 0.5,
-      y: 1.25,
-      w: 7.27,
-      h: 0.75,
-      fontSize: 24,
+      y: 1.05,
+      w: CONTENT_W,
+      h: 0.6,
+      fontSize: 23,
       fontFace: 'Arial',
       bold: true,
       color: 'FFFFFF',
@@ -1317,9 +1623,9 @@ export async function exportAuditToPptxA4() {
 
     coverSlide.addText(companySubtitle, {
       x: 0.5,
-      y: 2.05,
-      w: 7.27,
-      h: 0.35,
+      y: 1.68,
+      w: CONTENT_W,
+      h: 0.32,
       fontSize: 11,
       fontFace: 'Arial',
       color: '94A3B8',
@@ -1327,63 +1633,55 @@ export async function exportAuditToPptxA4() {
       rtlMode: true
     });
 
-    // شبكة معلومات التقرير (2x2 Grid) - ONLY: Store Name, Specialist Name, Audit Date, Total Sections
+    // صف بطاقات البيانات (4 أعمدة متناسقة بعرض A4 أفقي)
     const cardData = [
       { label: 'اسم المعرض / الفرع', value: branchName, col: 'F59E0B' },
       { label: 'أخصائي الـ VM', value: auditorName, col: '38BDF8' },
       { label: 'تاريخ التدقيق', value: auditDate, col: '10B981' },
-      { label: 'إجمالي الأقسام', value: `${sections.length} أقسام بالمعرض`, col: 'EAB308' }
+      { label: 'إجمالي الأقسام / الصور', value: `${sections.length} أقسام • ${totalPhotos} صورة`, col: 'EAB308' }
     ];
 
-    const cardW = 3.5;
-    const cardH = 1.0;
-    const pos = [
-      { x: 0.5, y: 2.5 },
-      { x: 4.27, y: 2.5 },
-      { x: 0.5, y: 3.7 },
-      { x: 4.27, y: 3.7 }
-    ];
+    const cardW = 2.52;
+    const cardGap = 0.203;
+    const cardY = 2.15;
+    const cardH = 0.92;
 
     cardData.forEach((c, i) => {
-      const p = pos[i];
+      const cx = 0.5 + i * (cardW + cardGap);
       coverSlide.addShape(pres.ShapeType.roundRect, {
-        x: p.x,
-        y: p.y,
+        x: cx,
+        y: cardY,
         w: cardW,
         h: cardH,
-        rectRadius: 0.1,
+        rectRadius: 0.08,
         fill: { color: '1C2541' },
         line: { color: '334155', width: 1 }
       });
-
-      // شريط التمييز الجانبي
       coverSlide.addShape(pres.ShapeType.rect, {
-        x: p.x + cardW - 0.08,
-        y: p.y + 0.12,
+        x: cx + cardW - 0.08,
+        y: cardY + 0.12,
         w: 0.08,
         h: cardH - 0.24,
         fill: { color: c.col },
         line: { color: c.col, width: 0 }
       });
-
       coverSlide.addText(c.label, {
-        x: p.x + 0.1,
-        y: p.y + 0.1,
+        x: cx + 0.1,
+        y: cardY + 0.08,
         w: cardW - 0.25,
-        h: 0.28,
-        fontSize: 9.5,
+        h: 0.26,
+        fontSize: 9,
         fontFace: 'Arial',
         color: '94A3B8',
         align: 'right',
         rtlMode: true
       });
-
       coverSlide.addText(c.value, {
-        x: p.x + 0.1,
-        y: p.y + 0.38,
+        x: cx + 0.1,
+        y: cardY + 0.36,
         w: cardW - 0.25,
-        h: 0.5,
-        fontSize: 13,
+        h: 0.45,
+        fontSize: 12,
         fontFace: 'Arial',
         bold: true,
         color: 'FFFFFF',
@@ -1393,102 +1691,149 @@ export async function exportAuditToPptxA4() {
       });
     });
 
-    // جدول ملخص أقسام المعرض وحالات المعالجة
+    // تقسيم فهرس الأقسام إذا تجاوز السعة (6 أقسام على الغلاف + 10 أقسام لكل شريحة تتمة فهرس)
+    const coverSectionsChunk = sections.slice(0, 6);
+    const extraIndexChunks = sections.length > 6 ? paginatePptxItems(sections.slice(6), 10, 99999) : [];
+
+    const buildIndexParts = (itemsList, startNum) => {
+      const parts = [
+        {
+          text: startNum === 1
+            ? `📋 ملخص أقسام المعرض وحالات المعالجة (تم المعالجة: ${resolvedCount} | متابعة: ${followupCount} | تدخل إداري: ${actionCount}):\n\n`
+            : `📋 تتمة فهرس أقسام المعرض وحالات المعالجة المعتمدة:\n\n`,
+          options: { bold: true, color: 'FACC15', fontSize: 12 }
+        }
+      ];
+      itemsList.forEach((s, idx) => {
+        const sMeta = getUnifiedStatusMeta(s);
+        const sym = sMeta.isAction ? '🚨' : (sMeta.isFollowup ? '⚠️' : '✓');
+        parts.push({ text: `${startNum + idx}. ${s.title || `قسم ${startNum + idx}`}  `, options: { bold: true, color: 'FFFFFF', fontSize: 10.5 } });
+        parts.push({ text: `[${sym} ${sMeta.statusText}]`, options: { bold: true, color: sMeta.statusColor, fontSize: 9.5 } });
+        if (s.tags && s.tags.length > 0) {
+          parts.push({ text: `  •  ${s.tags.join(' | ')}`, options: { color: '94A3B8', fontSize: 8.8 } });
+        }
+        parts.push({ text: '\n\n', options: { fontSize: 6 } });
+      });
+      return parts;
+    };
+
     coverSlide.addShape(pres.ShapeType.roundRect, {
       x: 0.5,
-      y: 4.95,
-      w: 7.27,
-      h: 5.6,
+      y: 3.25,
+      w: CONTENT_W,
+      h: 4.55,
       rectRadius: 0.1,
       fill: { color: '0F172A' },
       line: { color: '334155', width: 1.2 }
     });
 
-    const summaryParts = [
-      { text: '📋 ملخص أقسام المعرض وحالات المعالجة المعتمدة:\n\n', options: { bold: true, color: 'FACC15', fontSize: 13 } }
-    ];
+    const coverIndexParts = buildIndexParts(coverSectionsChunk, 1);
+    if (extraIndexChunks.length > 0) {
+      coverIndexParts.push({
+        text: `◀ تتمة قائمة الأقسام (${sections.length - 6} أقسام إضافية) في الشريحة التالية...`,
+        options: { bold: true, color: 'F59E0B', fontSize: 9.5 }
+      });
+    }
 
-    sections.forEach((s, idx) => {
-      let sym = '✓ ';
-      let col = '10B981';
-      let statTxt = 'تم المعالجة والتنسيق';
-      if (s.status === 'store_followup') {
-        sym = '⚠️ ';
-        col = 'F59E0B';
-        statTxt = 'مهمة متابعة للفرع';
-      } else if (s.status === 'management_action') {
-        sym = '🚨 ';
-        col = 'F87171';
-        statTxt = 'طلب إجراء صيانة';
-      }
-
-      summaryParts.push({ text: `${idx + 1}. ${s.title}\n`, options: { bold: true, color: 'FFFFFF', fontSize: 11 } });
-      summaryParts.push({ text: `    [${sym} ${statTxt}]`, options: { bold: true, color: col, fontSize: 9.5 } });
-      if (s.tags && s.tags.length > 0) {
-        summaryParts.push({ text: `  •  الوسوم: ${s.tags.join(' | ')}`, options: { color: '94A3B8', fontSize: 9 } });
-      }
-      summaryParts.push({ text: '\n\n', options: { fontSize: 6 } });
-    });
-
-    coverSlide.addText(summaryParts, {
-      x: 0.7,
-      y: 5.15,
-      w: 6.87,
-      h: 5.2,
+    coverSlide.addText(coverIndexParts, {
+      x: 0.72,
+      y: 3.42,
+      w: CONTENT_W - 0.44,
+      h: 4.2,
       align: 'right',
       valign: 'top',
       rtlMode: true
     });
 
+    let nextIdxStart = 7;
+    extraIndexChunks.forEach((chunk) => {
+      const idxSlide = pres.addSlide();
+      idxSlide.background = { color: '0B132B' };
+      idxSlide.addShape(pres.ShapeType.rect, {
+        x: 0,
+        y: 0,
+        w: SLIDE_W,
+        h: 0.14,
+        fill: { color: 'EAB308' },
+        line: { color: 'EAB308', width: 0 }
+      });
+      idxSlide.addShape(pres.ShapeType.roundRect, {
+        x: 0.5,
+        y: 0.45,
+        w: CONTENT_W,
+        h: 7.35,
+        rectRadius: 0.1,
+        fill: { color: '0F172A' },
+        line: { color: '334155', width: 1.2 }
+      });
+      idxSlide.addText(buildIndexParts(chunk, nextIdxStart), {
+        x: 0.75,
+        y: 0.65,
+        w: CONTENT_W - 0.5,
+        h: 6.95,
+        align: 'right',
+        valign: 'top',
+        rtlMode: true
+      });
+      nextIdxStart += chunk.length;
+    });
+
+    // شرائح ملخص الزيارة التنفيذي المرقم بمقاس A4 أفقي
+    const visitSummaryPointsA4 = getEffectiveVisitSummary(currentAudit);
+    addVisitSummaryPptxSlides(pres, {
+      slideW: SLIDE_W,
+      slideH: SLIDE_H,
+      branchName,
+      summaryPoints: visitSummaryPointsA4,
+      maxPerSlide: 8
+    });
+
     // -------------------------------------------------------------
-    // الشرائح 2..N: شرائح الأقسام بمقاس A4 طولي وتخطيط رأسي للصور
+    // الشرائح 2..N: شرائح الأقسام بمقاس A4 أفقي (11.69 × 8.27)
     // -------------------------------------------------------------
     for (let idx = 0; idx < sections.length; idx++) {
       const sec = sections[idx];
       const slide = pres.addSlide();
       slide.background = { color: 'F8FAFC' };
 
-      const contentW = 7.27;
-
       // 1. هيدر القسم العلوي
       slide.addShape(pres.ShapeType.roundRect, {
         x: 0.5,
-        y: 0.4,
-        w: contentW,
-        h: 0.95,
+        y: 0.28,
+        w: CONTENT_W,
+        h: 0.85,
         rectRadius: 0.08,
         fill: { color: '0F172A' },
         line: { color: '1E293B', width: 1 }
       });
 
-      // شعار الشركة في ركن الهيدر (إن توفر)
       if (logoObj) {
         slide.addImage({
           ...logoObj,
           x: 0.65,
-          y: 0.48,
-          w: 1.4,
-          h: 0.75,
-          sizing: { type: 'contain', w: 1.4, h: 0.75 }
+          y: 0.35,
+          w: 1.5,
+          h: 0.7,
+          sizing: { type: 'contain', w: 1.5, h: 0.7 }
         });
       }
 
-      // رقم القسم
+      // رقم القسم الذهبي (أقصى اليمين)
       slide.addShape(pres.ShapeType.roundRect, {
-        x: 7.15,
-        y: 0.55,
-        w: 0.5,
-        h: 0.65,
+        x: 10.52,
+        y: 0.4,
+        w: 0.52,
+        h: 0.6,
         rectRadius: 0.06,
         fill: { color: 'EAB308' },
         line: { color: 'EAB308', width: 0 }
       });
 
       slide.addText(`#${idx + 1}`, {
-        x: 7.15,
-        y: 0.55,
-        w: 0.5,
-        h: 0.65,
+        x: 10.52,
+        y: 0.4,
+        w: 0.52,
+        h: 0.6,
         fontSize: 14,
         fontFace: 'Arial',
         bold: true,
@@ -1499,11 +1844,11 @@ export async function exportAuditToPptxA4() {
 
       // عنوان القسم
       slide.addText(sec.title || `قسم ${idx + 1}`, {
-        x: 2.2,
-        y: 0.45,
-        w: 4.8,
-        h: 0.45,
-        fontSize: 14,
+        x: 4.5,
+        y: 0.32,
+        w: 5.9,
+        h: 0.44,
+        fontSize: 15,
         fontFace: 'Arial',
         bold: true,
         color: 'FFFFFF',
@@ -1512,52 +1857,39 @@ export async function exportAuditToPptxA4() {
         rtlMode: true
       });
 
-      // شارة الحالة
-      let statusText = 'تم المعالجة والتنسيق';
-      let statusColor = '10B981';
-      let statusBg = '064E3B';
-      if (sec.status === 'store_followup') {
-        statusText = 'مهمة متابعة للفرع';
-        statusColor = 'F59E0B';
-        statusBg = '78350F';
-      } else if (sec.status === 'management_action') {
-        statusText = 'إجراء صيانة / تدخل إداري';
-        statusColor = 'F87171';
-        statusBg = '7F1D1D';
-      }
-
+      // شارة الحالة الموحدة
+      const statusMeta = getUnifiedStatusMeta(sec);
       slide.addShape(pres.ShapeType.roundRect, {
-        x: 0.7,
-        y: 0.55,
-        w: 1.4,
-        h: 0.35,
+        x: 2.3,
+        y: 0.45,
+        w: 2.05,
+        h: 0.38,
         rectRadius: 0.06,
-        fill: { color: statusBg },
-        line: { color: statusColor, width: 1 }
+        fill: { color: statusMeta.statusBg },
+        line: { color: statusMeta.statusColor, width: 1 }
       });
 
-      slide.addText(statusText, {
-        x: 0.7,
-        y: 0.55,
-        w: 1.4,
-        h: 0.35,
-        fontSize: 9,
+      slide.addText(statusMeta.statusText, {
+        x: 2.3,
+        y: 0.45,
+        w: 2.05,
+        h: 0.38,
+        fontSize: 9.5,
         fontFace: 'Arial',
         bold: true,
-        color: statusColor,
+        color: statusMeta.statusColor,
         align: 'center',
         valign: 'middle',
         rtlMode: true
       });
 
-      // وسوم القسم
       const tagsStr = sec.tags && sec.tags.length > 0 ? sec.tags.join('  •  ') : '';
       if (tagsStr) {
         slide.addText(`الوسوم: ${tagsStr}`, {
-          x: 2.2,
-          y: 0.9,
-          w: 4.8,
-          h: 0.3,
+          x: 4.5,
+          y: 0.76,
+          w: 5.9,
+          h: 0.28,
           fontSize: 9,
           fontFace: 'Arial',
           color: 'E2E8F0',
@@ -1566,7 +1898,19 @@ export async function exportAuditToPptxA4() {
         });
       }
 
-      // 2. صور التوثيق وفق نمط التخطيط مع شارات أنيقة في أعلى وسط الصورة (Center-Top Pill Badges) بمقاس A4
+      // حساب كثافة الملاحظات والمعايير لضبط ارتفاع الصور ديناميكياً ضمن مقاس A4 أفقي (8.27")
+      const allDetailLines = collectSectionDetailLines(sec);
+      const totalChars = allDetailLines.reduce((acc, l) => acc + (l.label?.length || 0) + (l.text?.length || 0), 0);
+      const isDenseNotes = allDetailLines.length >= 6 || totalChars >= 420;
+
+      const imgTopY = 1.24;
+      const singleOrSideImgH = isDenseNotes ? 3.25 : 3.85;
+      const stackH = isDenseNotes ? 1.54 : 1.84;
+      const stackGap = 0.14;
+      const notesY = isDenseNotes ? 4.62 : 5.22;
+      const notesH = isDenseNotes ? 3.15 : 2.55;
+
+      // 2. صور التوثيق وفق نمط التخطيط
       const layoutType = sec.layoutType || 'comparison';
       const beforeImgObj = await preparePptxImage(sec.beforeImg);
       const afterImgObj = await preparePptxImage(sec.afterImg);
@@ -1576,602 +1920,218 @@ export async function exportAuditToPptxA4() {
         const panoTitleText = (sec.panoramaTitle && sec.panoramaTitle.trim()) ? sec.panoramaTitle.trim() : 'عرض بانورامي مزدوج (Dual Panorama View)';
 
         if (isStacked) {
-          // --- نمط العرض البانورامي المزدوج مكدس عمودياً بمقاس A4 ---
-          const stackW = contentW; // 7.27
-          const stackH = 3.05;
+          const stackW = CONTENT_W;
           const stackX = 0.5;
-          const view1Y = 1.4;
-          const view2Y = 4.65;
+          const view1Y = imgTopY;
+          const view2Y = imgTopY + stackH + stackGap;
 
-          slide.addShape(pres.ShapeType.rect, {
-            x: stackX,
-            y: view1Y,
-            w: stackW,
-            h: stackH,
-            fill: { color: 'E2E8F0' },
-            line: { color: 'CBD5E1', width: 1 }
-          });
-
+          slide.addShape(pres.ShapeType.rect, { x: stackX, y: view1Y, w: stackW, h: stackH, fill: { color: 'E2E8F0' }, line: { color: 'CBD5E1', width: 1 } });
           if (beforeImgObj) {
-            try {
-              slide.addImage({
-                ...beforeImgObj,
-                x: stackX,
-                y: view1Y,
-                w: stackW,
-                h: stackH,
-                sizing: { type: 'contain', w: stackW, h: stackH }
-              });
-            } catch (e) {
-              console.warn('Could not add View 1 stacked image to A4 slide:', e);
-            }
+            try { slide.addImage({ ...beforeImgObj, x: stackX, y: view1Y, w: stackW, h: stackH, sizing: { type: 'contain', w: stackW, h: stackH } }); } catch (e) {}
           }
-
-          slide.addShape(pres.ShapeType.rect, {
-            x: stackX,
-            y: view2Y,
-            w: stackW,
-            h: stackH,
-            fill: { color: 'E2E8F0' },
-            line: { color: 'CBD5E1', width: 1 }
-          });
-
+          slide.addShape(pres.ShapeType.rect, { x: stackX, y: view2Y, w: stackW, h: stackH, fill: { color: 'E2E8F0' }, line: { color: 'CBD5E1', width: 1 } });
           if (afterImgObj) {
-            try {
-              slide.addImage({
-                ...afterImgObj,
-                x: stackX,
-                y: view2Y,
-                w: stackW,
-                h: stackH,
-                sizing: { type: 'contain', w: stackW, h: stackH }
-              });
-            } catch (e) {
-              console.warn('Could not add View 2 stacked image to A4 slide:', e);
-            }
+            try { slide.addImage({ ...afterImgObj, x: stackX, y: view2Y, w: stackW, h: stackH, sizing: { type: 'contain', w: stackW, h: stackH } }); } catch (e) {}
           }
 
-          const pillW = 3.4;
-          const pillH = 0.32;
-          const pillX = 0.5 + (contentW - pillW) / 2;
-          const pillY = view1Y + 0.1;
-
-          slide.addShape(pres.ShapeType.roundRect, {
-            x: pillX,
-            y: pillY,
-            w: pillW,
-            h: pillH,
-            rectRadius: 0.16,
-            fill: { color: '0F172A' },
-            line: { color: 'F59E0B', width: 1 }
-          });
-
-          slide.addText(panoTitleText, {
-            x: pillX,
-            y: pillY,
-            w: pillW,
-            h: pillH,
-            fontSize: 9.0,
-            fontFace: 'Arial',
-            bold: true,
-            color: 'FDE68A',
-            align: 'center',
-            valign: 'middle',
-            rtlMode: true
-          });
-
+          const pillW = 3.6;
+          const pillH = 0.28;
+          const pillX = 0.5 + (CONTENT_W - pillW) / 2;
+          const pillY = view1Y + 0.08;
+          slide.addShape(pres.ShapeType.roundRect, { x: pillX, y: pillY, w: pillW, h: pillH, rectRadius: 0.14, fill: { color: '0F172A' }, line: { color: 'F59E0B', width: 1 } });
+          slide.addText(panoTitleText, { x: pillX, y: pillY, w: pillW, h: pillH, fontSize: 9, fontFace: 'Arial', bold: true, color: 'FDE68A', align: 'center', valign: 'middle', rtlMode: true });
         } else {
-          // --- نمط العرض البانورامي المزدوج متجانب أفقياً بمقاس A4 ---
-          const colW = (contentW - 0.27) / 2; // 3.5
-          const colH = 6.35;
-          const colY = 1.4;
-          const view1X = 0.5 + colW + 0.27; // اليمين
-          const view2X = 0.5;                // اليسار
+          const colW = (CONTENT_W - 0.35) / 2;
+          const colH = singleOrSideImgH;
+          const colY = imgTopY;
+          const view1X = 0.5 + colW + 0.35;
+          const view2X = 0.5;
 
-          slide.addShape(pres.ShapeType.rect, {
-            x: view1X,
-            y: colY,
-            w: colW,
-            h: colH,
-            fill: { color: 'E2E8F0' },
-            line: { color: 'CBD5E1', width: 1 }
-          });
-
+          slide.addShape(pres.ShapeType.rect, { x: view1X, y: colY, w: colW, h: colH, fill: { color: 'E2E8F0' }, line: { color: 'CBD5E1', width: 1 } });
           if (beforeImgObj) {
-            try {
-              slide.addImage({
-                ...beforeImgObj,
-                x: view1X,
-                y: colY,
-                w: colW,
-                h: colH,
-                sizing: { type: 'contain', w: colW, h: colH }
-              });
-            } catch (e) {
-              console.warn('Could not add View 1 image to A4 slide:', e);
-            }
+            try { slide.addImage({ ...beforeImgObj, x: view1X, y: colY, w: colW, h: colH, sizing: { type: 'contain', w: colW, h: colH } }); } catch (e) {}
           }
-
-          slide.addShape(pres.ShapeType.rect, {
-            x: view2X,
-            y: colY,
-            w: colW,
-            h: colH,
-            fill: { color: 'E2E8F0' },
-            line: { color: 'CBD5E1', width: 1 }
-          });
-
+          slide.addShape(pres.ShapeType.rect, { x: view2X, y: colY, w: colW, h: colH, fill: { color: 'E2E8F0' }, line: { color: 'CBD5E1', width: 1 } });
           if (afterImgObj) {
-            try {
-              slide.addImage({
-                ...afterImgObj,
-                x: view2X,
-                y: colY,
-                w: colW,
-                h: colH,
-                sizing: { type: 'contain', w: colW, h: colH }
-              });
-            } catch (e) {
-              console.warn('Could not add View 2 image to A4 slide:', e);
-            }
+            try { slide.addImage({ ...afterImgObj, x: view2X, y: colY, w: colW, h: colH, sizing: { type: 'contain', w: colW, h: colH } }); } catch (e) {}
           }
 
-          // شارة العنوان البانورامي المخصص في المنتصف بدون وسوم قبل/بعد
-          const pillW = 3.4;
-          const pillH = 0.32;
-          const pillX = 0.5 + (contentW - pillW) / 2;
-          const pillY = colY + 0.12;
-
-          slide.addShape(pres.ShapeType.roundRect, {
-            x: pillX,
-            y: pillY,
-            w: pillW,
-            h: pillH,
-            rectRadius: 0.16,
-            fill: { color: '0F172A' },
-            line: { color: 'F59E0B', width: 1 }
-          });
-
-          slide.addText(panoTitleText, {
-            x: pillX,
-            y: pillY,
-            w: pillW,
-            h: pillH,
-            fontSize: 9.0,
-            fontFace: 'Arial',
-            bold: true,
-            color: 'FDE68A',
-            align: 'center',
-            valign: 'middle',
-            rtlMode: true
-          });
+          const pillW = 3.6;
+          const pillH = 0.3;
+          const pillX = 0.5 + (CONTENT_W - pillW) / 2;
+          const pillY = colY + 0.1;
+          slide.addShape(pres.ShapeType.roundRect, { x: pillX, y: pillY, w: pillW, h: pillH, rectRadius: 0.15, fill: { color: '0F172A' }, line: { color: 'F59E0B', width: 1 } });
+          slide.addText(panoTitleText, { x: pillX, y: pillY, w: pillW, h: pillH, fontSize: 9, fontFace: 'Arial', bold: true, color: 'FDE68A', align: 'center', valign: 'middle', rtlMode: true });
         }
-
       } else if (layoutType === 'single_panorama') {
-        // --- نمط البانوراما الكاملة للواجهات والمخازن ---
         const panoX = 0.5;
-        const panoY = 1.4;
-        const panoW = contentW; // 7.27
-        const panoH = 6.35;
+        const panoY = imgTopY;
+        const panoW = CONTENT_W;
+        const panoH = singleOrSideImgH;
 
-        slide.addShape(pres.ShapeType.rect, {
-          x: panoX,
-          y: panoY,
-          w: panoW,
-          h: panoH,
-          fill: { color: 'E2E8F0' },
-          line: { color: 'CBD5E1', width: 1 }
-        });
-
+        slide.addShape(pres.ShapeType.rect, { x: panoX, y: panoY, w: panoW, h: panoH, fill: { color: 'E2E8F0' }, line: { color: 'CBD5E1', width: 1 } });
         const activeImgObj = afterImgObj || beforeImgObj;
         if (activeImgObj) {
           try {
-            slide.addImage({
-              ...activeImgObj,
-              x: panoX,
-              y: panoY,
-              w: panoW,
-              h: panoH,
-              sizing: { type: 'contain', w: panoW, h: panoH }
-            });
+            slide.addImage({ ...activeImgObj, x: panoX, y: panoY, w: panoW, h: panoH, sizing: { type: 'contain', w: panoW, h: panoH } });
           } catch (e) {
-            console.warn('Could not add Panorama image to A4 slide:', e);
-            slide.addText('تعذر إدراج صورة البانوراما', {
-              x: panoX,
-              y: panoY + 2.5,
-              w: panoW,
-              h: 0.5,
-              fontSize: 12,
-              color: '64748B',
-              align: 'center',
-              rtlMode: true
-            });
+            slide.addText('تعذر إدراج صورة البانوراما', { x: panoX, y: panoY + 1.2, w: panoW, h: 0.5, fontSize: 12, color: '64748B', align: 'center', rtlMode: true });
           }
         } else {
-          slide.addText('لا توجد صورة مسجلة للبانوراما', {
-            x: panoX,
-            y: panoY + 2.5,
-            w: panoW,
-            h: 0.5,
-            fontSize: 12,
-            color: '64748B',
-            align: 'center',
-            rtlMode: true
-          });
+          slide.addText('لا توجد صورة مسجلة للبانوراما', { x: panoX, y: panoY + 1.2, w: panoW, h: 0.5, fontSize: 12, color: '64748B', align: 'center', rtlMode: true });
         }
 
-        // شارة وسط أعلى الصورة: نص ديناميكي
         const singlePanoTitle = (sec.panoramaTitle && sec.panoramaTitle.trim()) ? sec.panoramaTitle.trim() : 'Panorama View';
-        const pillW = 2.4;
-        const pillH = 0.32;
+        const pillW = 2.6;
+        const pillH = 0.3;
         const pillX = panoX + (panoW - pillW) / 2;
-        const pillY = panoY + 0.12;
-
-        slide.addShape(pres.ShapeType.roundRect, {
-          x: pillX,
-          y: pillY,
-          w: pillW,
-          h: pillH,
-          rectRadius: 0.16,
-          fill: { color: '0F172A' },
-          line: { color: 'F59E0B', width: 1 }
-        });
-
-        slide.addText(singlePanoTitle, {
-          x: pillX,
-          y: pillY,
-          w: pillW,
-          h: pillH,
-          fontSize: 9.0,
-          fontFace: 'Arial',
-          bold: true,
-          color: 'FDE68A',
-          align: 'center',
-          valign: 'middle',
-          rtlMode: true
-        });
-
+        const pillY = panoY + 0.1;
+        slide.addShape(pres.ShapeType.roundRect, { x: pillX, y: pillY, w: pillW, h: pillH, rectRadius: 0.15, fill: { color: '0F172A' }, line: { color: 'F59E0B', width: 1 } });
+        slide.addText(singlePanoTitle, { x: pillX, y: pillY, w: pillW, h: pillH, fontSize: 9, fontFace: 'Arial', bold: true, color: 'FDE68A', align: 'center', valign: 'middle', rtlMode: true });
       } else if (layoutType === 'stacked_panorama') {
-        // --- نمط البانوراما المكدسة رأسياً (قبل فوق وبعد تحت) ---
-        const stackW = contentW; // 7.27
-        const stackH = 3.05;
+        const stackW = CONTENT_W;
         const stackX = 0.5;
-        const beforeStackY = 1.4;
-        const afterStackY = 4.65;
+        const beforeStackY = imgTopY;
+        const afterStackY = imgTopY + stackH + stackGap;
 
-        // إطار صورة Before
-        slide.addShape(pres.ShapeType.rect, {
-          x: stackX,
-          y: beforeStackY,
-          w: stackW,
-          h: stackH,
-          fill: { color: 'E2E8F0' },
-          line: { color: 'CBD5E1', width: 1 }
-        });
-
+        slide.addShape(pres.ShapeType.rect, { x: stackX, y: beforeStackY, w: stackW, h: stackH, fill: { color: 'E2E8F0' }, line: { color: 'CBD5E1', width: 1 } });
         if (beforeImgObj) {
-          try {
-            slide.addImage({
-              ...beforeImgObj,
-              x: stackX,
-              y: beforeStackY,
-              w: stackW,
-              h: stackH,
-              sizing: { type: 'contain', w: stackW, h: stackH }
-            });
-          } catch (e) {
-            console.warn('Could not add Before stacked image to A4 slide:', e);
-          }
+          try { slide.addImage({ ...beforeImgObj, x: stackX, y: beforeStackY, w: stackW, h: stackH, sizing: { type: 'contain', w: stackW, h: stackH } }); } catch (e) {}
         }
 
-        // شارة وسط أعلى صورة Before
         const pillW = 1.5;
-        const pillH = 0.28;
+        const pillH = 0.26;
         const pillX = stackX + (stackW - pillW) / 2;
-        slide.addShape(pres.ShapeType.roundRect, {
-          x: pillX,
-          y: beforeStackY + 0.1,
-          w: pillW,
-          h: pillH,
-          rectRadius: 0.14,
-          fill: { color: '881337' },
-          line: { color: 'EF4444', width: 1 }
-        });
-        slide.addText('Before', {
-          x: pillX,
-          y: beforeStackY + 0.1,
-          w: pillW,
-          h: pillH,
-          fontSize: 9.5,
-          fontFace: 'Arial',
-          bold: true,
-          color: 'FFFFFF',
-          align: 'center',
-          valign: 'middle'
-        });
+        slide.addShape(pres.ShapeType.roundRect, { x: pillX, y: beforeStackY + 0.08, w: pillW, h: pillH, rectRadius: 0.13, fill: { color: '881337' }, line: { color: 'EF4444', width: 1 } });
+        slide.addText('Before', { x: pillX, y: beforeStackY + 0.08, w: pillW, h: pillH, fontSize: 9, fontFace: 'Arial', bold: true, color: 'FFFFFF', align: 'center', valign: 'middle' });
 
-        // إطار صورة After
-        slide.addShape(pres.ShapeType.rect, {
-          x: stackX,
-          y: afterStackY,
-          w: stackW,
-          h: stackH,
-          fill: { color: 'E2E8F0' },
-          line: { color: 'CBD5E1', width: 1 }
-        });
-
+        slide.addShape(pres.ShapeType.rect, { x: stackX, y: afterStackY, w: stackW, h: stackH, fill: { color: 'E2E8F0' }, line: { color: 'CBD5E1', width: 1 } });
         if (afterImgObj) {
-          try {
-            slide.addImage({
-              ...afterImgObj,
-              x: stackX,
-              y: afterStackY,
-              w: stackW,
-              h: stackH,
-              sizing: { type: 'contain', w: stackW, h: stackH }
-            });
-          } catch (e) {
-            console.warn('Could not add After stacked image to A4 slide:', e);
-          }
+          try { slide.addImage({ ...afterImgObj, x: stackX, y: afterStackY, w: stackW, h: stackH, sizing: { type: 'contain', w: stackW, h: stackH } }); } catch (e) {}
         }
 
-        // شارة وسط أعلى صورة After
-        slide.addShape(pres.ShapeType.roundRect, {
-          x: pillX,
-          y: afterStackY + 0.1,
-          w: pillW,
-          h: pillH,
-          rectRadius: 0.14,
-          fill: { color: '064E3B' },
-          line: { color: '10B981', width: 1 }
-        });
-        slide.addText('After', {
-          x: pillX,
-          y: afterStackY + 0.1,
-          w: pillW,
-          h: pillH,
-          fontSize: 9.5,
-          fontFace: 'Arial',
-          bold: true,
-          color: 'FFFFFF',
-          align: 'center',
-          valign: 'middle'
-        });
-
+        slide.addShape(pres.ShapeType.roundRect, { x: pillX, y: afterStackY + 0.08, w: pillW, h: pillH, rectRadius: 0.13, fill: { color: '064E3B' }, line: { color: '10B981', width: 1 } });
+        slide.addText('After', { x: pillX, y: afterStackY + 0.08, w: pillW, h: pillH, fontSize: 9, fontFace: 'Arial', bold: true, color: 'FFFFFF', align: 'center', valign: 'middle' });
       } else {
-        // --- النمط الافتراضي: مقارنة جانبية أنيقة (Side-by-Side Comparison) ---
-        const colW = (contentW - 0.27) / 2; // 3.5
-        const colH = 6.35;
-        const colY = 1.4;
+        // النمط الافتراضي: مقارنة جانبية بمقاس A4 أفقي
+        const colW = (CONTENT_W - 0.35) / 2;
+        const colH = singleOrSideImgH;
+        const colY = imgTopY;
 
-        // عمود اليمين: الوضع السابق (Before)
-        const beforeX = 0.5 + colW + 0.27; // 4.27
-        slide.addShape(pres.ShapeType.rect, {
-          x: beforeX,
-          y: colY,
-          w: colW,
-          h: colH,
-          fill: { color: 'E2E8F0' },
-          line: { color: 'CBD5E1', width: 1 }
-        });
-
+        const beforeX = 0.5 + colW + 0.35;
+        slide.addShape(pres.ShapeType.rect, { x: beforeX, y: colY, w: colW, h: colH, fill: { color: 'E2E8F0' }, line: { color: 'CBD5E1', width: 1 } });
         if (beforeImgObj) {
           try {
-            slide.addImage({
-              ...beforeImgObj,
-              x: beforeX,
-              y: colY,
-              w: colW,
-              h: colH,
-              sizing: { type: 'contain', w: colW, h: colH }
-            });
+            slide.addImage({ ...beforeImgObj, x: beforeX, y: colY, w: colW, h: colH, sizing: { type: 'contain', w: colW, h: colH } });
           } catch (e) {
-            console.warn('Could not add Before image to A4 slide:', e);
-            slide.addText('تعذر إدراج صورة الوضع السابق', {
-              x: beforeX,
-              y: colY + 2.5,
-              w: colW,
-              h: 0.5,
-              fontSize: 11,
-              color: '64748B',
-              align: 'center',
-              rtlMode: true
-            });
+            slide.addText('تعذر إدراج صورة الوضع السابق', { x: beforeX, y: colY + 1.4, w: colW, h: 0.5, fontSize: 11, color: '64748B', align: 'center', rtlMode: true });
           }
         } else {
-          slide.addText('لا توجد صورة سابقة مسجلة', {
-            x: beforeX,
-            y: colY + 2.5,
-            w: colW,
-            h: 0.5,
-            fontSize: 11,
-            color: '64748B',
-            align: 'center',
-            rtlMode: true
-          });
+          slide.addText('لا توجد صورة سابقة مسجلة', { x: beforeX, y: colY + 1.4, w: colW, h: 0.5, fontSize: 11, color: '64748B', align: 'center', rtlMode: true });
         }
 
-        // شارة وسط أعلى صورة Before
         const pillW = 1.4;
         const pillH = 0.28;
         const beforePillX = beforeX + (colW - pillW) / 2;
-        const pillY = colY + 0.12;
+        const pillY = colY + 0.1;
+        slide.addShape(pres.ShapeType.roundRect, { x: beforePillX, y: pillY, w: pillW, h: pillH, rectRadius: 0.14, fill: { color: '881337' }, line: { color: 'EF4444', width: 1 } });
+        slide.addText('Before', { x: beforePillX, y: pillY, w: pillW, h: pillH, fontSize: 9.5, fontFace: 'Arial', bold: true, color: 'FFFFFF', align: 'center', valign: 'middle' });
 
-        slide.addShape(pres.ShapeType.roundRect, {
-          x: beforePillX,
-          y: pillY,
-          w: pillW,
-          h: pillH,
-          rectRadius: 0.14,
-          fill: { color: '881337' },
-          line: { color: 'EF4444', width: 1 }
-        });
-        slide.addText('Before', {
-          x: beforePillX,
-          y: pillY,
-          w: pillW,
-          h: pillH,
-          fontSize: 9.5,
-          fontFace: 'Arial',
-          bold: true,
-          color: 'FFFFFF',
-          align: 'center',
-          valign: 'middle'
-        });
-
-        // عمود اليسار: بعد التنفيذ والتعديل (After)
         const afterX = 0.5;
-        slide.addShape(pres.ShapeType.rect, {
-          x: afterX,
-          y: colY,
-          w: colW,
-          h: colH,
-          fill: { color: 'E2E8F0' },
-          line: { color: 'CBD5E1', width: 1 }
-        });
-
+        slide.addShape(pres.ShapeType.rect, { x: afterX, y: colY, w: colW, h: colH, fill: { color: 'E2E8F0' }, line: { color: 'CBD5E1', width: 1 } });
         if (afterImgObj) {
           try {
-            slide.addImage({
-              ...afterImgObj,
-              x: afterX,
-              y: colY,
-              w: colW,
-              h: colH,
-              sizing: { type: 'contain', w: colW, h: colH }
-            });
+            slide.addImage({ ...afterImgObj, x: afterX, y: colY, w: colW, h: colH, sizing: { type: 'contain', w: colW, h: colH } });
           } catch (e) {
-            console.warn('Could not add After image to A4 slide:', e);
-            slide.addText('تعذر إدراج صورة بعد التعديل', {
-              x: afterX,
-              y: colY + 2.5,
-              w: colW,
-              h: 0.5,
-              fontSize: 11,
-              color: '64748B',
-              align: 'center',
-              rtlMode: true
-            });
+            slide.addText('تعذر إدراج صورة بعد التعديل', { x: afterX, y: colY + 1.4, w: colW, h: 0.5, fontSize: 11, color: '64748B', align: 'center', rtlMode: true });
           }
         } else {
-          slide.addText('لا توجد صورة بعد التعديل مسجلة', {
-            x: afterX,
-            y: colY + 2.5,
-            w: colW,
-            h: 0.5,
-            fontSize: 11,
-            color: '64748B',
-            align: 'center',
-            rtlMode: true
-          });
+          slide.addText('لا توجد صورة بعد التعديل مسجلة', { x: afterX, y: colY + 1.4, w: colW, h: 0.5, fontSize: 11, color: '64748B', align: 'center', rtlMode: true });
         }
 
-        // شارة وسط أعلى صورة After
         const afterPillX = afterX + (colW - pillW) / 2;
-        slide.addShape(pres.ShapeType.roundRect, {
-          x: afterPillX,
-          y: pillY,
-          w: pillW,
-          h: pillH,
-          rectRadius: 0.14,
-          fill: { color: '064E3B' },
-          line: { color: '10B981', width: 1 }
-        });
-        slide.addText('After', {
-          x: afterPillX,
-          y: pillY,
-          w: pillW,
-          h: pillH,
-          fontSize: 9.5,
-          fontFace: 'Arial',
-          bold: true,
-          color: 'FFFFFF',
-          align: 'center',
-          valign: 'middle'
-        });
+        slide.addShape(pres.ShapeType.roundRect, { x: afterPillX, y: pillY, w: pillW, h: pillH, rectRadius: 0.14, fill: { color: '064E3B' }, line: { color: '10B981', width: 1 } });
+        slide.addText('After', { x: afterPillX, y: pillY, w: pillW, h: pillH, fontSize: 9.5, fontFace: 'Arial', bold: true, color: 'FFFFFF', align: 'center', valign: 'middle' });
       }
 
-      // 3. صندوق المعايير والملاحظات أسفل الصفحة
-      const notesY = 8.0;
-      const notesH = 2.95;
-
+      // 3. صندوق المعايير والملاحظات أسفل الشريحة مع ترحيل الفائض لشرائح تتمة دون أي قص
       slide.addShape(pres.ShapeType.roundRect, {
         x: 0.5,
         y: notesY,
-        w: contentW,
+        w: CONTENT_W,
         h: notesH,
         rectRadius: 0.08,
         fill: { color: 'FFFFFF' },
         line: { color: 'CBD5E1', width: 1.2 }
       });
 
-      const cardTexts = [];
-      if (sec.checklist && sec.checklist.length > 0) {
+      const maxLinesA4 = isDenseNotes ? 10 : 7;
+      const maxCharsA4 = isDenseNotes ? 640 : 480;
+      let accCharsA4 = 0;
+      const primaryLinesA4 = [];
+      for (const ln of allDetailLines) {
+        const len = (ln.label ? ln.label.length : 0) + (ln.text ? ln.text.length : 0) + 12;
+        if (primaryLinesA4.length > 0 && (primaryLinesA4.length >= maxLinesA4 || accCharsA4 + len > maxCharsA4)) {
+          break;
+        }
+        primaryLinesA4.push(ln);
+        accCharsA4 += len;
+      }
+      const overflowLinesA4 = allDetailLines.slice(primaryLinesA4.length);
+
+      const cardTexts = detailLinesToRichText(primaryLinesA4, isDenseNotes ? 9.0 : 9.8);
+      if (overflowLinesA4.length > 0) {
         cardTexts.push({
-          text: `معايير الـ VM المعتمدة المطبقة للقسم (${sec.checklist.length}):\n`,
-          options: { bold: true, color: 'B45309', fontSize: 10.5 }
-        });
-        cardTexts.push({
-          text: `  ✓ ${sec.checklist.join('\n  ✓ ')}\n\n`,
-          options: { color: '334155', fontSize: 9 }
+          text: `\n◀ تتمة المعايير والملاحظات (${overflowLinesA4.length} بنود إضافية) في الشريحة التالية...`,
+          options: { bold: true, color: 'B45309', fontSize: 9 }
         });
       }
-
-      if (sec.status === 'store_followup' || sec.status === 'management_action') {
-        const isF = sec.status === 'store_followup';
-        cardTexts.push({
-          text: `⚠️ ${isF ? 'تكليف متابعة موجه لإدارة المعرض:' : 'طلب إجراء صيانة وتدخل إداري:'}\n`,
-          options: { bold: true, color: isF ? 'D97706' : 'DC2626', fontSize: 10 }
-        });
-        cardTexts.push({
-          text: `  المسؤول عن التنفيذ: ${sec.actionAssignee || 'مدير المعرض'}  |  تاريخ الإنجاز: ${sec.actionDueDate || 'خلال أسبوع'}\n\n`,
-          options: { bold: true, color: '0F172A', fontSize: 9 }
-        });
-      }
-
-      cardTexts.push({
-        text: `الملاحظات والمبررات الميدانية:\n`,
-        options: { bold: true, color: '0F172A', fontSize: 10 }
-      });
-      cardTexts.push({
-        text: `  ${sec.notes || 'تم التنفيذ والتعديل وفق أعلى المعايير المعتمدة.'}`,
-        options: { color: '475569', fontSize: 9 }
-      });
 
       slide.addText(cardTexts, {
-        x: 0.65,
+        x: 0.7,
         y: notesY + 0.1,
-        w: contentW - 0.3,
+        w: CONTENT_W - 0.4,
         h: notesH - 0.2,
         align: 'right',
         valign: 'top',
         rtlMode: true
       });
 
-      slide.addText(`${branchName}  |  صفحة ${idx + 2} من ${sections.length + 2}`, {
+      slide.addText(`${branchName}  |  القسم ${idx + 1} من ${sections.length} (A4 أفقي)`, {
         x: 0.5,
-        y: 11.2,
-        w: contentW,
-        h: 0.3,
+        y: 7.88,
+        w: CONTENT_W,
+        h: 0.25,
         fontSize: 8.5,
         fontFace: 'Arial',
         color: '94A3B8',
         align: 'center',
         rtlMode: true
       });
+
+      if (overflowLinesA4.length > 0) {
+        addSectionNotesContinuationSlides(pres, {
+          slideW: SLIDE_W,
+          slideH: SLIDE_H,
+          sec,
+          secNum: idx + 1,
+          branchName,
+          remainingLines: overflowLinesA4
+        });
+      }
     }
 
     // -------------------------------------------------------------
-    // الشريحة الختامية: التواقيع والاعتمادات الرسمية
+    // الشريحة الختامية: التواقيع والاعتمادات الرسمية بمقاس A4 أفقي
     // -------------------------------------------------------------
     const finalSlide = pres.addSlide();
     finalSlide.background = { color: '0B132B' };
 
     finalSlide.addShape(pres.ShapeType.roundRect, {
       x: 0.6,
-      y: 0.8,
-      w: 7.07,
-      h: 0.8,
+      y: 0.55,
+      w: 10.49,
+      h: 0.82,
       rectRadius: 0.08,
       fill: { color: '1C2541' },
       line: { color: 'EAB308', width: 1.5 }
@@ -2181,17 +2141,17 @@ export async function exportAuditToPptxA4() {
       finalSlide.addImage({
         ...logoObj,
         x: 0.75,
-        y: 0.85,
-        w: 1.5,
+        y: 0.61,
+        w: 1.6,
         h: 0.7,
-        sizing: { type: 'contain', w: 1.5, h: 0.7 }
+        sizing: { type: 'contain', w: 1.6, h: 0.7 }
       });
-      finalSlide.addText(`${companyName} | الاعتمادات والتوصيات الرسمية`, {
-        x: 2.3,
-        y: 0.8,
-        w: 5.2,
-        h: 0.8,
-        fontSize: 14,
+      finalSlide.addText(`${companyName} | الاعتمادات والتوصيات الميدانية الرسمية (Sign-off)`, {
+        x: 2.5,
+        y: 0.55,
+        w: 8.4,
+        h: 0.82,
+        fontSize: 15,
         fontFace: 'Arial',
         bold: true,
         color: 'FACC15',
@@ -2202,10 +2162,10 @@ export async function exportAuditToPptxA4() {
     } else {
       finalSlide.addText(`${companyName} | الاعتمادات والتوصيات الميدانية الرسمية (Sign-off)`, {
         x: 0.6,
-        y: 0.8,
-        w: 7.07,
-        h: 0.8,
-        fontSize: 15,
+        y: 0.55,
+        w: 10.49,
+        h: 0.82,
+        fontSize: 16,
         fontFace: 'Arial',
         bold: true,
         color: 'FACC15',
@@ -2230,33 +2190,58 @@ export async function exportAuditToPptxA4() {
       }
     ];
 
+    const signW = 5.05;
+    const signH = 3.6;
     signCards.forEach((c, i) => {
-      const sy = 2.0 + i * 3.2;
+      const sx = i === 0 ? 6.04 : 0.6;
       finalSlide.addShape(pres.ShapeType.roundRect, {
-        x: 0.6,
-        y: sy,
-        w: 7.07,
-        h: 2.8,
+        x: sx,
+        y: 1.7,
+        w: signW,
+        h: signH,
         rectRadius: 0.1,
         fill: { color: '1C2541' },
         line: { color: '334155', width: 1 }
       });
 
       finalSlide.addText([
-        { text: `${c.title}\n`, options: { bold: true, color: 'FACC15', fontSize: 12.5 } },
-        { text: `\n${c.desc}\n\n`, options: { color: '94A3B8', fontSize: 10 } },
-        { text: `الاسم / الفرع: `, options: { bold: true, color: 'FFFFFF', fontSize: 11 } },
-        { text: `${c.name}\n\n`, options: { bold: true, color: '38BDF8', fontSize: 11 } },
+        { text: `${c.title}\n\n`, options: { bold: true, color: 'FACC15', fontSize: 13 } },
+        { text: `${c.desc}\n\n\n`, options: { color: '94A3B8', fontSize: 10.5 } },
+        { text: `الاسم / الفرع: `, options: { bold: true, color: 'FFFFFF', fontSize: 11.5 } },
+        { text: `${c.name}\n\n\n`, options: { bold: true, color: '38BDF8', fontSize: 11.5 } },
         { text: c.sign, options: { color: '64748B', fontSize: 11 } }
       ], {
-        x: 0.85,
-        y: sy + 0.18,
-        w: 6.57,
-        h: 2.4,
+        x: sx + 0.25,
+        y: 1.9,
+        w: signW - 0.5,
+        h: signH - 0.4,
         align: 'right',
         valign: 'top',
         rtlMode: true
       });
+    });
+
+    finalSlide.addShape(pres.ShapeType.roundRect, {
+      x: 0.6,
+      y: 5.75,
+      w: 10.49,
+      h: 1.35,
+      rectRadius: 0.1,
+      fill: { color: '111D4A' },
+      line: { color: '38BDF8', width: 0.9 }
+    });
+
+    finalSlide.addText([
+      { text: `📌 توجيهات عامة لفريق المعرض: `, options: { bold: true, color: '38BDF8', fontSize: 11.5 } },
+      { text: `يُرجى الحفاظ على استمرارية ترتيب المقاسات، ضبط الإضاءة دورياً، والمحافظة على قصص الألوان المعتمدة (Color Stories) على كافة جدران العرض.`, options: { color: 'E2E8F0', fontSize: 10.5 } }
+    ], {
+      x: 0.85,
+      y: 5.75,
+      w: 9.99,
+      h: 1.35,
+      align: 'right',
+      valign: 'middle',
+      rtlMode: true
     });
 
     // حفظ وتنزيل
@@ -2266,24 +2251,11 @@ export async function exportAuditToPptxA4() {
 
     await pres.writeFile({ fileName });
 
-    showToast(`🎉 تم تحميل عرض PowerPoint مقاس A4 بنجاح: ${fileName}`, 'success');
+    showToast(`🎉 تم تحميل عرض PowerPoint مقاس A4 أفقي بنجاح: ${fileName}`, 'success');
   } catch (err) {
     console.error('exportAuditToPptxA4 error:', err);
-    showToast(`فشل تصدير ملف PowerPoint مقاس A4: ${err.message}`, 'error');
+    showToast(`فشل تصدير ملف PowerPoint مقاس A4 أفقي: ${err.message}`, 'error');
   }
-}
-
-/**
- * تنزيل الملف الذي تم توليده مسبقاً بواسطة بايثون
- */
-export function downloadPrebuiltA4Pptx() {
-  const link = document.createElement('a');
-  link.href = '/تقرير_تدقيق_VM_A4.pptx';
-  link.download = 'تقرير_تدقيق_VM_A4.pptx';
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  showToast('📥 جارٍ تنزيل ملف PowerPoint مقاس A4 المولد بواسطة بايثون...', 'success');
 }
 
 // تصدير الدوال إلى النطاق العام للمتصفح
@@ -2291,6 +2263,5 @@ if (typeof window !== 'undefined') {
   window.exportAuditToPptx = exportAuditToPptx;
   window.exportPptxReport = exportAuditToPptx;
   window.exportAuditToPptxA4 = exportAuditToPptxA4;
-  window.downloadPrebuiltA4Pptx = downloadPrebuiltA4Pptx;
 }
 

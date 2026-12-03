@@ -8,34 +8,61 @@
 
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
-import { currentAudit, getBrandingSettings, getSectionStatuses, getSectionSubOptions } from './store.js';
-import { showToast, renderPrintSections, syncBrandingUI, getDynamicJustifications, sanitizeCorporateText, getEffectiveVisitSummary, formatSummaryPointHtml, cleanSummaryPointText, isNegativeOrUnappliedFinding } from './renderers.js';
+import { currentAudit, getBrandingSettings, getSectionStatuses, getSectionSubOptions, saveAuditToStorage } from './store.js';
+import { showToast, renderPrintSections, syncBrandingUI, getDynamicJustifications, sanitizeCorporateText, getEffectiveVisitSummary, formatSummaryPointHtml, cleanSummaryPointText, isNegativeOrUnappliedFinding, escapeHtml, safeImgSrc } from './renderers.js';
 import { ALSHIAK_LOGO_BASE64 } from './logo.js';
 export { parseJustificationNotes } from './renderers.js';
+
+/**
+ * تقسيم قائمة نصوص (مثل ملخص الزيارة أو الملاحظات الميدانية) إلى صفحات A4 أفقية
+ * استناداً إلى عدد البنود والوزن الحرفي لمنع الاقتصاص أو التكدس
+ */
+function paginateTextItems(items, maxItemsPerPage = 10, maxCharsPerPage = 1100) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const pages = [];
+  let current = [];
+  let currentChars = 0;
+
+  for (const item of items) {
+    const itemLen = String(item || '').length + 60;
+    if (current.length > 0 && (current.length >= maxItemsPerPage || (currentChars + itemLen) > maxCharsPerPage)) {
+      pages.push(current);
+      current = [];
+      currentChars = 0;
+    }
+    current.push(item);
+    currentChars += itemLen;
+  }
+  if (current.length > 0) pages.push(current);
+  return pages;
+}
 
 /**
  * دالة مساعدة لتوليد HTML بطاقة القسم الميداني الموثق بتصميم مؤسسي متوازن وعالي الدقة
  * مع دعم شارات كبسولية موحدة، حساب ديناميكي للأبعاد لمنع الفراغات أو الاقتطاع، ومبررات مخصصة
  */
-function renderPdfSectionCardHtml(sec, globalIndex, isSingleOnPage = true, hasSignatures = false, hasSummary = false) {
+function renderPdfSectionCardHtml(sec, globalIndex, isSingleOnPage = true, hasSignatures = false, hasSummary = false, customJustifications = null, hasMoreJustifications = false) {
   const layout = sec.layoutType || 'comparison';
   const isDualStacked = (layout === 'dual_panorama' && sec.panoramaOrientation === 'stacked_vertical');
   const checklistCount = (sec.checklist && sec.checklist.length) || 0;
   const secStatuses = getSectionStatuses(sec);
   const hasAction = Boolean(secStatuses.includes('store_followup') || secStatuses.includes('management_action'));
-  const justificationsList = getDynamicJustifications(sec);
+  const allJustifications = getDynamicJustifications(sec);
+  const justificationsList = Array.isArray(customJustifications) ? customJustifications : allJustifications;
+  const totalNotesChars = justificationsList.reduce((acc, s) => acc + String(s || '').length, 0) + (sec.checklist || []).join('').length;
+  const isDenseContent = justificationsList.length >= 5 || checklistCount >= 5 || totalNotesChars >= 360 || hasAction;
+  const isUltraDenseContent = justificationsList.length >= 7 || checklistCount >= 7 || totalNotesChars >= 540;
 
   // حساب الأبعاد المحسوبة للعرض الأفقي A4 Landscape (ارتفاع الصفحة الكلي 794px)
-  // الصور تشغل ~70% من المساحة المتاحة مع object-fit: cover وإطارات أنيقة
   let imgHeight;
   let stackedImgHeight;
 
   if (hasSignatures) {
-    imgHeight = 330;
-    stackedImgHeight = 160;
+    imgHeight = isUltraDenseContent ? 225 : (isDenseContent ? 275 : 330);
+    stackedImgHeight = isUltraDenseContent ? 110 : (isDenseContent ? 132 : 160);
   } else {
-    imgHeight = 460;
-    stackedImgHeight = 230;
+    imgHeight = isUltraDenseContent ? 335 : (isDenseContent ? 395 : 460);
+    stackedImgHeight = isUltraDenseContent ? 162 : (isDenseContent ? 192 : 230);
   }
 
   // توليد شارات الحالة الملونة الموحدة متعددة التحديد مع الخيارات الفرعية الذكية
@@ -51,7 +78,7 @@ function renderPdfSectionCardHtml(sec, globalIndex, isSingleOnPage = true, hasSi
       const text = hasSub ? `تم المعالجة ميدانياً: ${subOptions.join('، ')}` : 'تم المعالجة ميدانياً';
       return `
         <span style="display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 2.5px 10px; border-radius: 9999px; font-size: 9.5px; font-weight: 800; line-height: 1.2; background: #f0fdf4; color: #15803d; border: 1.5px solid #86efac; white-space: nowrap; direction: rtl; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
-          <span>${text}</span>
+          <span>${escapeHtml(text)}</span>
           <span style="font-size: 8.5px;">✅</span>
         </span>
       `;
@@ -59,7 +86,7 @@ function renderPdfSectionCardHtml(sec, globalIndex, isSingleOnPage = true, hasSi
       const text = hasSub ? `متابعة الفرع: ${subOptions.join('، ')}` : 'متابعة الفرع';
       return `
         <span style="display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 2.5px 10px; border-radius: 9999px; font-size: 9.5px; font-weight: 800; line-height: 1.2; background: #fffbeb; color: #b45309; border: 1.5px solid #fde68a; white-space: nowrap; direction: rtl; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
-          <span>${text}</span>
+          <span>${escapeHtml(text)}</span>
           <span style="font-size: 8.5px;">⏳</span>
         </span>
       `;
@@ -67,7 +94,7 @@ function renderPdfSectionCardHtml(sec, globalIndex, isSingleOnPage = true, hasSi
       const text = hasSub ? `تتطلب صيانة/إدارة: ${subOptions.join('، ')}` : 'طلب صيانة / إدارة';
       return `
         <span style="display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 2.5px 10px; border-radius: 9999px; font-size: 9.5px; font-weight: 800; line-height: 1.2; background: #fef2f2; color: #b91c1c; border: 1.5px solid #fca5a5; white-space: nowrap; direction: rtl; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
-          <span>${text}</span>
+          <span>${escapeHtml(text)}</span>
           <span style="font-size: 8.5px;">⚠️</span>
         </span>
       `;
@@ -80,7 +107,7 @@ function renderPdfSectionCardHtml(sec, globalIndex, isSingleOnPage = true, hasSi
   // وسوم الأقسام ككبسولات موحدة متناسقة
   const tagsHtml = (sec.tags || []).map(t => `
     <span style="display: inline-flex; align-items: center; justify-content: center; padding: 2px 8px; border-radius: 9999px; font-size: 9px; font-weight: 700; line-height: 1.2; background: #f8fafc; color: #334155; border: 1.5px solid #cbd5e1; white-space: nowrap; box-shadow: 0 1px 2px rgba(0,0,0,0.02);">
-      ${t}
+      ${escapeHtml(t)}
     </span>
   `).join(' ');
 
@@ -98,10 +125,13 @@ function renderPdfSectionCardHtml(sec, globalIndex, isSingleOnPage = true, hasSi
   const panoStyle = getPdfImgStyle(sec.afterConfig || sec.beforeConfig);
 
   // ساحة الصور العريضة مع شارات عائمة مثبتة في زوايا الصور وإطارات فاخرة
+  const safeBeforeImg = escapeHtml(safeImgSrc(sec.beforeImg, ''));
+  const safeAfterImg = escapeHtml(safeImgSrc(sec.afterImg, ''));
+  const safePanoImg = escapeHtml(safeImgSrc(sec.afterImg || sec.beforeImg, ''));
   let imagesHtml = '';
 
   if (layout === 'dual_panorama') {
-    const customTitle = sec.panoramaTitle && sec.panoramaTitle.trim() ? sec.panoramaTitle.trim() : 'عرض بانورامي مزدوج (Dual Panorama View)';
+    const customTitle = escapeHtml(sec.panoramaTitle && sec.panoramaTitle.trim() ? sec.panoramaTitle.trim() : 'عرض بانورامي مزدوج (Dual Panorama View)');
     
     if (isDualStacked) {
       imagesHtml = `
@@ -111,10 +141,10 @@ function renderPdfSectionCardHtml(sec, globalIndex, isSingleOnPage = true, hasSi
             <span>${customTitle}</span>
           </div>
           <div style="width: 100%; height: ${stackedImgHeight}px; border-radius: 12px; overflow: hidden; position: relative; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(15, 23, 42, 0.08); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);">
-            <img src="${sec.beforeImg}" alt="Panorama View 1" style="${beforeStyle}" />
+            <img src="${safeBeforeImg}" alt="Panorama View 1" style="${beforeStyle}" />
           </div>
           <div style="width: 100%; height: ${stackedImgHeight}px; border-radius: 12px; overflow: hidden; position: relative; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(15, 23, 42, 0.08); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);">
-            <img src="${sec.afterImg}" alt="Panorama View 2" style="${afterStyle}" />
+            <img src="${safeAfterImg}" alt="Panorama View 2" style="${afterStyle}" />
           </div>
         </div>
       `;
@@ -126,16 +156,16 @@ function renderPdfSectionCardHtml(sec, globalIndex, isSingleOnPage = true, hasSi
             <span>${customTitle}</span>
           </div>
           <div style="width: 100%; height: ${imgHeight}px; border-radius: 12px; overflow: hidden; position: relative; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(15, 23, 42, 0.08); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);">
-            <img src="${sec.beforeImg}" alt="Panorama View 1" style="${beforeStyle}" />
+            <img src="${safeBeforeImg}" alt="Panorama View 1" style="${beforeStyle}" />
           </div>
           <div style="width: 100%; height: ${imgHeight}px; border-radius: 12px; overflow: hidden; position: relative; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(15, 23, 42, 0.08); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);">
-            <img src="${sec.afterImg}" alt="Panorama View 2" style="${afterStyle}" />
+            <img src="${safeAfterImg}" alt="Panorama View 2" style="${afterStyle}" />
           </div>
         </div>
       `;
     }
   } else if (layout === 'single_panorama') {
-    const customTitle = sec.panoramaTitle && sec.panoramaTitle.trim() ? sec.panoramaTitle.trim() : 'بانوراما شاملة (Panorama View)';
+    const customTitle = escapeHtml(sec.panoramaTitle && sec.panoramaTitle.trim() ? sec.panoramaTitle.trim() : 'بانوراما شاملة (Panorama View)');
     imagesHtml = `
       <div style="position: relative; width: 100%; margin: 4px 0; display: flex; align-items: center; justify-content: center;">
         <div style="position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 5; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 3px 16px; border-radius: 9999px; background: rgba(15, 23, 42, 0.90); color: #fde68a; border: 1.5px solid rgba(245, 158, 11, 0.8); font-size: 9.5px; font-weight: 800; line-height: 1.2; box-shadow: 0 2px 4px rgba(0,0,0,0.25); white-space: nowrap; direction: rtl; pointer-events: none; backdrop-filter: blur(6px);">
@@ -143,12 +173,12 @@ function renderPdfSectionCardHtml(sec, globalIndex, isSingleOnPage = true, hasSi
           <span>${customTitle}</span>
         </div>
         <div style="width: 100%; height: ${imgHeight}px; border-radius: 12px; overflow: hidden; position: relative; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(15, 23, 42, 0.08); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);">
-          <img src="${sec.afterImg || sec.beforeImg}" alt="${customTitle}" style="${panoStyle}" />
+          <img src="${safePanoImg}" alt="${customTitle}" style="${panoStyle}" />
         </div>
       </div>
     `;
   } else if (layout === 'stacked_panorama') {
-    const customTitle = sec.panoramaTitle && sec.panoramaTitle.trim() ? sec.panoramaTitle.trim() : null;
+    const customTitle = sec.panoramaTitle && sec.panoramaTitle.trim() ? escapeHtml(sec.panoramaTitle.trim()) : null;
     const optionalTitleHtml = customTitle ? `
       <div style="position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 5; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 2.5px 14px; border-radius: 9999px; background: rgba(15, 23, 42, 0.90); color: #fde68a; border: 1.5px solid rgba(245, 158, 11, 0.8); font-size: 9px; font-weight: 800; line-height: 1.2; box-shadow: 0 2px 4px rgba(0,0,0,0.25); white-space: nowrap; direction: rtl; pointer-events: none; backdrop-filter: blur(6px);">
         <span>${customTitle}</span>
@@ -162,14 +192,14 @@ function renderPdfSectionCardHtml(sec, globalIndex, isSingleOnPage = true, hasSi
           <div style="position: absolute; top: 10px; right: 10px; z-index: 5; padding: 2.5px 12px; border-radius: 9999px; background: rgba(136, 19, 55, 0.90); color: #ffffff; border: 1px solid rgba(239, 68, 68, 0.8); font-size: 9px; font-weight: 800; line-height: 1.2; box-shadow: 0 1px 3px rgba(0,0,0,0.2); white-space: nowrap; direction: ltr; backdrop-filter: blur(6px);">
             Before
           </div>
-          <img src="${sec.beforeImg}" alt="Before" style="${beforeStyle}" />
+          <img src="${safeBeforeImg}" alt="Before" style="${beforeStyle}" />
         </div>
         <!-- بعد -->
         <div style="width: 100%; height: ${stackedImgHeight}px; border-radius: 12px; overflow: hidden; position: relative; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(15, 23, 42, 0.08); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);">
           <div style="position: absolute; top: 10px; left: 10px; z-index: 5; padding: 2.5px 12px; border-radius: 9999px; background: rgba(6, 78, 59, 0.90); color: #ffffff; border: 1px solid rgba(16, 185, 129, 0.8); font-size: 9px; font-weight: 800; line-height: 1.2; box-shadow: 0 1px 3px rgba(0,0,0,0.2); white-space: nowrap; direction: ltr; backdrop-filter: blur(6px);">
             After
           </div>
-          <img src="${sec.afterImg}" alt="After" style="${afterStyle}" />
+          <img src="${safeAfterImg}" alt="After" style="${afterStyle}" />
         </div>
       </div>
     `;
@@ -182,7 +212,7 @@ function renderPdfSectionCardHtml(sec, globalIndex, isSingleOnPage = true, hasSi
           <div style="position: absolute; top: 10px; right: 10px; z-index: 5; padding: 3px 14px; border-radius: 9999px; background: rgba(136, 19, 55, 0.90); color: #ffffff; border: 1.5px solid rgba(244, 63, 94, 0.8); font-size: 9.5px; font-weight: 800; line-height: 1.2; box-shadow: 0 2px 4px rgba(0,0,0,0.25); white-space: nowrap; direction: ltr; pointer-events: none; backdrop-filter: blur(6px);">
             Before
           </div>
-          <img src="${sec.beforeImg}" alt="Before" style="${beforeStyle}" />
+          <img src="${safeBeforeImg}" alt="Before" style="${beforeStyle}" />
         </div>
 
         <!-- اليسار: بعد التنفيذ والتعديل مع شارة عائمة -->
@@ -190,7 +220,7 @@ function renderPdfSectionCardHtml(sec, globalIndex, isSingleOnPage = true, hasSi
           <div style="position: absolute; top: 10px; left: 10px; z-index: 5; padding: 3px 14px; border-radius: 9999px; background: rgba(6, 78, 59, 0.90); color: #ffffff; border: 1.5px solid rgba(16, 185, 129, 0.8); font-size: 9.5px; font-weight: 800; line-height: 1.2; box-shadow: 0 2px 4px rgba(0,0,0,0.25); white-space: nowrap; direction: ltr; pointer-events: none; backdrop-filter: blur(6px);">
             After
           </div>
-          <img src="${sec.afterImg}" alt="After" style="${afterStyle}" />
+          <img src="${safeAfterImg}" alt="After" style="${afterStyle}" />
         </div>
       </div>
     `;
@@ -206,7 +236,7 @@ function renderPdfSectionCardHtml(sec, globalIndex, isSingleOnPage = true, hasSi
             ${globalIndex}
           </span>
           <h4 style="margin: 0; font-size: 15px; font-weight: 900; color: #0f172a; letter-spacing: -0.2px;">
-            ${sec.title}
+            ${escapeHtml(sec.title)}
           </h4>
         </div>
         <!-- السطر الثاني: شريط مقسم يضم شارات الحالة على اليمين والوسوم على اليسار -->
@@ -242,14 +272,14 @@ function renderPdfSectionCardHtml(sec, globalIndex, isSingleOnPage = true, hasSi
                     return `
                       <span style="display: inline-flex; align-items: center; gap: 4px; background: #fff1f2; color: #9f1239; border: 1px solid #fecdd3; padding: 1.5px 7px; border-radius: 5px; font-size: 9px; font-weight: 700;">
                         <span style="display: inline-block; width: 6px; height: 6px; border-radius: 9999px; background: #e11d48; flex-shrink: 0;"></span>
-                        <span>عدم التزام بـ: ${c}</span>
+                        <span>عدم التزام بـ: ${escapeHtml(c)}</span>
                       </span>
                     `;
                   }
                   return `
                     <span style="display: inline-flex; align-items: center; gap: 3px; background: #fefce8; color: #713f12; border: 1px solid #fde047; padding: 1.5px 7px; border-radius: 5px; font-size: 9px; font-weight: 700;">
                       <span style="color: #ca8a04; font-weight: 900;">✓</span>
-                      <span>معيار مؤكد: ${c}</span>
+                      <span>معيار مؤكد: ${escapeHtml(c)}</span>
                     </span>
                   `;
                 }).join('')}
@@ -266,8 +296,8 @@ function renderPdfSectionCardHtml(sec, globalIndex, isSingleOnPage = true, hasSi
                 }
               </div>
               <div style="display: flex; justify-content: space-between; gap: 8px;">
-                <span>المسؤول: <strong style="text-decoration: underline;">${sec.actionAssignee || 'مدير المعرض'}</strong></span>
-                <span>تاريخ الإنجاز: <strong style="text-decoration: underline;">${sec.actionDueDate || 'خلال أسبوع'}</strong></span>
+                <span>المسؤول: <strong style="text-decoration: underline;">${escapeHtml(sec.actionAssignee || 'مدير المعرض')}</strong></span>
+                <span>تاريخ الإنجاز: <strong style="text-decoration: underline;">${escapeHtml(sec.actionDueDate || 'خلال أسبوع')}</strong></span>
               </div>
             </div>
           ` : ''}
@@ -280,16 +310,56 @@ function renderPdfSectionCardHtml(sec, globalIndex, isSingleOnPage = true, hasSi
             <span>تفاصيل ومبررات التعديل الميداني:</span>
           </div>
           <div style="display: flex; flex-direction: column; gap: 3px;">
-            ${justificationsList.map(item => `
-              <div style="display: flex; align-items: flex-start; gap: 6px; font-size: 10px; color: #1e293b; line-height: 1.35; text-align: right; direction: rtl;">
+            ${justificationsList.length === 0 ? `
+              <span style="font-size: 9.5px; color: #94a3b8; font-style: italic;">لا توجد ملاحظات تفصيلية مدونة لهذا القسم.</span>
+            ` : justificationsList.map(item => `
+              <div style="display: flex; align-items: flex-start; gap: 6px; font-size: ${isUltraDenseContent ? '9px' : '10px'}; color: #1e293b; line-height: 1.3; text-align: right; direction: rtl;">
                 <span style="display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; border-radius: 9999px; background: #0f172a; color: #facc15; font-size: 7.5px; font-weight: 900; line-height: 1; flex-shrink: 0; margin-top: 1px;">
                   ✔
                 </span>
-                <span style="flex: 1; font-weight: 600;">${item}</span>
+                <span style="flex: 1; font-weight: 600;">${escapeHtml(item)}</span>
               </div>
             `).join('')}
+            ${hasMoreJustifications ? `
+              <div style="font-size: 9px; font-weight: 800; color: #b45309; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 2px 8px; margin-top: 2px;">
+                ◀ تتمة الملاحظات والتفاصيل الميدانية لهذا القسم في الصفحة التالية...
+              </div>
+            ` : ''}
           </div>
         </div>
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * بطاقة تتمة الملاحظات الميدانية الطويلة للقسم في صفحة A4 أفقية مستقلة
+ */
+function renderPdfSectionContinuationHtml(sec, globalIndex, chunkItems, startIndex, statusBadgeHtml) {
+  return `
+    <div style="border: 1.5px solid #cbd5e1; border-radius: 12px; padding: 14px 18px; background: #ffffff; box-shadow: 0 1px 4px rgba(0,0,0,0.03); direction: rtl; box-sizing: border-box; width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: flex-start; gap: 10px; page-break-inside: avoid; break-inside: avoid;">
+      <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 1.5px solid #e2e8f0; padding-bottom: 8px; flex-wrap: wrap; gap: 8px;">
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span style="width: 24px; height: 24px; border-radius: 7px; background: #0f172a; color: #facc15; font-size: 11.5px; font-weight: 900; display: inline-flex; align-items: center; justify-content: center;">
+            ${globalIndex}
+          </span>
+          <h4 style="margin: 0; font-size: 15px; font-weight: 900; color: #0f172a;">
+            ${escapeHtml(sec.title)} — تتمة الملاحظات والمبررات الميدانية
+          </h4>
+        </div>
+        <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+          ${statusBadgeHtml || ''}
+        </div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 6px;">
+        ${chunkItems.map((item, idx) => `
+          <div style="display: flex; align-items: flex-start; gap: 8px; font-size: 11px; color: #1e293b; line-height: 1.45; text-align: right; direction: rtl; padding: 4px 8px; background: ${idx % 2 === 0 ? '#f8fafc' : '#ffffff'}; border-radius: 6px; border: 1px solid #f1f5f9;">
+            <span style="display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 9999px; background: #0f172a; color: #facc15; font-size: 8.5px; font-weight: 900; flex-shrink: 0; margin-top: 1px;">
+              ${startIndex + idx + 1}
+            </span>
+            <span style="flex: 1; font-weight: 600;">${escapeHtml(item)}</span>
+          </div>
+        `).join('')}
       </div>
     </div>
   `;
@@ -335,6 +405,14 @@ export async function exportAuditToPdf() {
     const cleanDate = currentAudit.auditDate || new Date().toISOString().split('T')[0];
     const totalSections = sections.length;
 
+    const escCompanyName = escapeHtml(companyName);
+    const escCompanySubtitle = escapeHtml(companySubtitle);
+    const escBranch = escapeHtml(cleanBranch);
+    const escAuditor = escapeHtml(cleanAuditor);
+    const escDate = escapeHtml(cleanDate);
+    const escFooterDisclaimer = escapeHtml(footerDisclaimer);
+    const safeOfficialLogo = escapeHtml(safeImgSrc(officialLogo, ALSHIAK_LOGO_BASE64));
+
     // مزامنة أي تحرير يدوي نشط في حقل الإدخال المباشر لملخص الزيارة قبل تجميع الـ PDF
     const liveSummaryInput = document.getElementById('report-visit-summary-input');
     if (liveSummaryInput && liveSummaryInput.value && liveSummaryInput.value.trim()) {
@@ -345,8 +423,48 @@ export async function exportAuditToPdf() {
     const visitSummaryPoints = getEffectiveVisitSummary(currentAudit);
     const hasVisitSummary = Boolean(visitSummaryPoints && visitSummaryPoints.length > 0);
 
-    // 2. تقسيم الأقسام: صفحة مخصصة ومستقلة لملخص الزيارة التنفيذي (إن وجد) وصفحة مستقلة لكل قسم موثق
-    const totalPages = hasVisitSummary ? (totalSections + 1) : totalSections;
+    // 2. تقسيم الصفحات بتدفق ديناميكي: ترقيم ملخص الزيارة + الأقسام مع ترحيل الملاحظات الطويلة لصفحات تتمة مستقلة
+    const pageDescriptors = [];
+    if (hasVisitSummary) {
+      const summaryChunks = paginateTextItems(visitSummaryPoints, 12, 1150);
+      let runningStart = 0;
+      summaryChunks.forEach((chunk, cIdx) => {
+        pageDescriptors.push({
+          type: 'summary',
+          items: chunk,
+          startIndex: runningStart,
+          chunkIdx: cIdx,
+          totalChunks: summaryChunks.length
+        });
+        runningStart += chunk.length;
+      });
+    }
+
+    sections.forEach((sec, secIdx) => {
+      const allJusts = getDynamicJustifications(sec);
+      const needsSplit = allJusts.length > 7 || allJusts.reduce((a, b) => a + String(b || '').length, 0) > 540;
+      if (!needsSplit) {
+        pageDescriptors.push({ type: 'section', sec, secIndex: secIdx, justSlice: allJusts, hasMore: false });
+      } else {
+        const firstSlice = allJusts.slice(0, 5);
+        const remaining = allJusts.slice(5);
+        pageDescriptors.push({ type: 'section', sec, secIndex: secIdx, justSlice: firstSlice, hasMore: remaining.length > 0 });
+        const contChunks = paginateTextItems(remaining, 14, 1300);
+        let offset = 5;
+        contChunks.forEach((chunk) => {
+          pageDescriptors.push({
+            type: 'section_cont',
+            sec,
+            secIndex: secIdx,
+            items: chunk,
+            startIndex: offset
+          });
+          offset += chunk.length;
+        });
+      }
+    });
+
+    const totalPages = pageDescriptors.length;
 
     // 3. إنشاء حاوية التقديم خارج الشاشة بنظام العرض الأفقي (1123px × 794px)
     renderRoot = document.createElement('div');
@@ -365,6 +483,7 @@ export async function exportAuditToPdf() {
 
     // 4. بناء كل صفحة A4 كعنصر مستقل تماماً بمقاس أفقي كامل (1123px × 794px) مع توسيط محكم
     for (let p = 0; p < totalPages; p++) {
+      const desc = pageDescriptors[p];
       const pageEl = document.createElement('div');
       pageEl.className = 'single-pdf-page';
       pageEl.style.cssText = `
@@ -387,9 +506,9 @@ export async function exportAuditToPdf() {
         break-after: ${p === totalPages - 1 ? 'auto' : 'page'};
       `;
 
-      const isExecutiveSummaryPage = Boolean(hasVisitSummary && p === 0);
-      const secIndex = hasVisitSummary ? (p - 1) : p;
-      const sec = isExecutiveSummaryPage ? null : sections[secIndex];
+      const isExecutiveSummaryPage = (desc.type === 'summary');
+      const secIndex = typeof desc.secIndex === 'number' ? desc.secIndex : 0;
+      const sec = desc.sec || null;
       const isFirstPage = (p === 0);
       const isLastPage = (p === totalPages - 1);
 
@@ -402,15 +521,15 @@ export async function exportAuditToPdf() {
             <!-- 1. الطرف الأيمن: كتلة الهوية واسم المعرض والمسمى الإداري -->
             <div style="display: flex; flex-direction: column; align-items: flex-start; text-align: right; min-width: 220px; flex-shrink: 0;" dir="rtl">
               <div style="display: inline-flex; align-items: center; gap: 5px; background: #0f172a; color: #facc15; font-size: 9.5px; font-weight: 900; padding: 2px 9px; border-radius: 9999px; border: 1.5px solid #1e293b; margin-bottom: 3px; box-shadow: 0 1px 2px rgba(0,0,0,0.1);">
-                <span style="color: #facc15;">${companyName}</span>
+                <span style="color: #facc15;">${escCompanyName}</span>
                 <span style="color: #64748b; font-weight: normal;">|</span>
                 <span style="color: #cbd5e1; font-weight: 700;">تدقيق أسبوعي</span>
               </div>
               <h2 style="margin: 0; font-size: 18px; font-weight: 900; color: #020617; letter-spacing: -0.3px; line-height: 1.2;">
-                ${cleanBranch}
+                ${escBranch}
               </h2>
               <p style="margin: 2px 0 0 0; font-size: 10px; color: #334155; font-weight: 700; line-height: 1.3;">
-                ${companySubtitle}
+                ${escCompanySubtitle}
               </p>
               <p style="margin: 1.5px 0 0 0; font-size: 8px; color: #64748b; font-weight: 500; letter-spacing: 0.3px; line-height: 1.2; direction: ltr; text-align: right;">
                 Visual Merchandising & Commercial Styling
@@ -419,22 +538,22 @@ export async function exportAuditToPdf() {
 
             <!-- 2. الوسط المطلق: الشعار الرسمي للشركة (توسيط كامل ونقي) -->
             <div style="flex: 1; display: flex; align-items: center; justify-content: center; padding: 0 12px; min-width: 0;">
-              <img src="${officialLogo}" alt="${companyName}" style="max-height: 52px; max-width: 210px; width: auto; height: auto; object-fit: contain; display: block;" />
+              <img src="${safeOfficialLogo}" alt="${escCompanyName}" style="max-height: 52px; max-width: 210px; width: auto; height: auto; object-fit: contain; display: block;" />
             </div>
 
             <!-- 3. الطرف الأيسر: بطاقة بيانات التقرير المجمعة بنقاء تام -->
             <div style="text-align: right; direction: rtl; font-size: 8.5px; line-height: 1.45; background: #f8fafc; padding: 6px 11px; border-radius: 9px; border: 1.5px solid #cbd5e1; min-width: 190px; flex-shrink: 0; display: flex; flex-direction: column; gap: 3px; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
               <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
                 <span style="color: #475569; font-weight: 700; white-space: nowrap;">اسم المعرض:</span>
-                <strong style="color: #020617; font-weight: 900; font-size: 9px;">${cleanBranch}</strong>
+                <strong style="color: #020617; font-weight: 900; font-size: 9px;">${escBranch}</strong>
               </div>
               <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
                 <span style="color: #475569; font-weight: 700; white-space: nowrap;">أخصائي الـ VM:</span>
-                <strong style="color: #020617; font-weight: 900; font-size: 9px;">${cleanAuditor}</strong>
+                <strong style="color: #020617; font-weight: 900; font-size: 9px;">${escAuditor}</strong>
               </div>
               <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
                 <span style="color: #475569; font-weight: 700; white-space: nowrap;">تاريخ التدقيق:</span>
-                <strong style="color: #020617; font-weight: 900; font-size: 9px;">${cleanDate}</strong>
+                <strong style="color: #020617; font-weight: 900; font-size: 9px;">${escDate}</strong>
               </div>
               <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
                 <span style="color: #475569; font-weight: 700; white-space: nowrap;">إجمالي الأقسام:</span>
@@ -450,15 +569,15 @@ export async function exportAuditToPdf() {
             <!-- 1. الطرف الأيمن: الترويسة المكدسة الموحدة -->
             <div style="display: flex; flex-direction: column; align-items: flex-start; text-align: right; min-width: 200px; flex-shrink: 0;" dir="rtl">
               <div style="display: inline-flex; align-items: center; gap: 4px; background: #0f172a; color: #facc15; font-size: 9px; font-weight: 900; padding: 1.5px 8px; border-radius: 9999px; border: 1.5px solid #1e293b; margin-bottom: 2px;">
-                <span style="color: #facc15;">${companyName}</span>
+                <span style="color: #facc15;">${escCompanyName}</span>
                 <span style="color: #64748b; font-weight: normal;">|</span>
                 <span style="color: #cbd5e1; font-weight: 700;">تدقيق أسبوعي</span>
               </div>
               <h2 style="margin: 0; font-size: 15px; font-weight: 900; color: #020617; line-height: 1.2;">
-                ${cleanBranch}
+                ${escBranch}
               </h2>
               <p style="margin: 1px 0 0 0; font-size: 9.5px; color: #334155; font-weight: 700;">
-                ${companySubtitle}
+                ${escCompanySubtitle}
               </p>
               <p style="margin: 0.5px 0 0 0; font-size: 7.5px; color: #64748b; font-weight: 500; letter-spacing: 0.25px; line-height: 1.1; direction: ltr; text-align: right;">
                 Visual Merchandising & Commercial Styling
@@ -467,22 +586,22 @@ export async function exportAuditToPdf() {
 
             <!-- 2. الوسط المطلق: الشعار الرسمي -->
             <div style="flex: 1; display: flex; align-items: center; justify-content: center; padding: 0 10px; min-width: 0;">
-              <img src="${officialLogo}" alt="${companyName}" style="max-height: 44px; max-width: 180px; width: auto; height: auto; object-fit: contain; display: block;" />
+              <img src="${safeOfficialLogo}" alt="${escCompanyName}" style="max-height: 44px; max-width: 180px; width: auto; height: auto; object-fit: contain; display: block;" />
             </div>
 
             <!-- 3. الطرف الأيسر: بطاقة بيانات التقرير العلوية -->
             <div style="text-align: right; direction: rtl; font-size: 8.5px; line-height: 1.45; background: #f8fafc; padding: 5px 11px; border-radius: 9px; border: 1.5px solid #cbd5e1; min-width: 190px; flex-shrink: 0; display: flex; flex-direction: column; gap: 2.5px; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
               <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
                 <span style="color: #475569; font-weight: 700; white-space: nowrap;">اسم المعرض:</span>
-                <strong style="color: #020617; font-weight: 900; font-size: 9px;">${cleanBranch}</strong>
+                <strong style="color: #020617; font-weight: 900; font-size: 9px;">${escBranch}</strong>
               </div>
               <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
                 <span style="color: #475569; font-weight: 700; white-space: nowrap;">أخصائي الـ VM:</span>
-                <strong style="color: #020617; font-weight: 900; font-size: 9px;">${cleanAuditor}</strong>
+                <strong style="color: #020617; font-weight: 900; font-size: 9px;">${escAuditor}</strong>
               </div>
               <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
                 <span style="color: #475569; font-weight: 700; white-space: nowrap;">تاريخ التدقيق:</span>
-                <strong style="color: #020617; font-weight: 900; font-size: 9px;">${cleanDate}</strong>
+                <strong style="color: #020617; font-weight: 900; font-size: 9px;">${escDate}</strong>
               </div>
               <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
                 <span style="color: #475569; font-weight: 700; white-space: nowrap;">القسم الموثق:</span>
@@ -493,27 +612,30 @@ export async function exportAuditToPdf() {
         `;
       }
 
-      // --- محتوى الصفحة الرئيسي: إما بطاقة ملخص الزيارة التنفيذي المستقلة، أو بطاقة القسم الموثق ---
+      // --- محتوى الصفحة الرئيسي: إما بطاقة ملخص الزيارة المرقم، أو بطاقة القسم، أو تتمة ملاحظات القسم ---
       let mainContentHtml = '';
       if (isExecutiveSummaryPage) {
-        // صفحة ملخص إنجازات وتعديلات الزيارة الميدانية المستقلة (Dedicated Executive Summary Page)
+        const chunkItems = desc.items || visitSummaryPoints;
+        const startNumber = desc.startIndex || 0;
+        const summarySubtitle = desc.totalChunks > 1 ? ` (الجزء ${desc.chunkIdx + 1} من ${desc.totalChunks})` : '';
+        const compactSummaryFont = chunkItems.length >= 10 ? '9.2px' : '10px';
         mainContentHtml = `
-          <div style="width: 100%; box-sizing: border-box; background: #ffffff; border: 1.5px solid #cbd5e1; border-top: 4px solid #0f172a; border-radius: 12px; padding: 16px 20px; margin: auto 0; height: auto; box-shadow: 0 1px 3px rgba(0,0,0,0.03); page-break-inside: avoid; break-inside: avoid;">
-            <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 1.5px solid #e2e8f0; padding-bottom: 6px; margin-bottom: 12px;">
+          <div style="width: 100%; box-sizing: border-box; background: #ffffff; border: 1.5px solid #cbd5e1; border-top: 4px solid #0f172a; border-radius: 12px; padding: 14px 18px; margin: auto 0; height: auto; box-shadow: 0 1px 3px rgba(0,0,0,0.03); page-break-inside: avoid; break-inside: avoid;">
+            <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 1.5px solid #e2e8f0; padding-bottom: 6px; margin-bottom: 10px;">
               <div style="display: flex; align-items: center; gap: 7px; font-weight: 900; font-size: 13px; color: #0f172a;">
                 <span style="display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; background: #0f172a; color: #facc15; font-size: 11px; font-weight: 900;">⭐</span>
-                <span>ملخص إنجازات وتعديلات الزيارة الميدانية (Field Visit Summary):</span>
+                <span>ملخص إنجازات وتعديلات الزيارة الميدانية (Field Visit Summary)${summarySubtitle}:</span>
               </div>
               <span style="display: inline-flex; align-items: center; gap: 5px; font-size: 9.5px; color: #15803d; font-weight: 800; background: #dcfce7; border: 1px solid #86efac; padding: 2.5px 9px; border-radius: 9999px;">
                 <span style="display: inline-block; width: 6px; height: 6px; border-radius: 9999px; background: #16a34a; flex-shrink: 0;"></span>
-                <span>${visitSummaryPoints.length} إنجازات موثقة</span>
+                <span>${visitSummaryPoints.length} بنود موثقة</span>
               </span>
             </div>
-            <div style="display: flex; flex-direction: column; gap: 4px;">
-              ${visitSummaryPoints.map((pt, ptIdx) => `
-                <div style="display: flex; align-items: flex-start; gap: 8px; font-size: 10px; color: #1e293b; line-height: 1.35; text-align: right; direction: rtl; padding: 2px 0; page-break-inside: avoid; break-inside: avoid;">
+            <div style="display: flex; flex-direction: column; gap: 3px;">
+              ${chunkItems.map((pt, ptIdx) => `
+                <div style="display: flex; align-items: flex-start; gap: 8px; font-size: ${compactSummaryFont}; color: #1e293b; line-height: 1.3; text-align: right; direction: rtl; padding: 2px 0; page-break-inside: avoid; break-inside: avoid;">
                   <span style="display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 9999px; background: #0f172a; color: #facc15; font-size: 8.5px; font-weight: 900; line-height: 1; flex-shrink: 0; margin-top: 1px;">
-                    ${ptIdx + 1}
+                    ${startNumber + ptIdx + 1}
                   </span>
                   <div style="flex: 1; text-align: right; direction: rtl;">${formatSummaryPointHtml(pt)}</div>
                 </div>
@@ -521,11 +643,16 @@ export async function exportAuditToPdf() {
             </div>
           </div>
         `;
-      } else {
-        // صفحة القسم الموثق المخصص والمحكوم بتوسيط تام وملء متناسق للمساحة
+      } else if (desc.type === 'section_cont') {
         mainContentHtml = `
           <div style="width: 100%; display: flex; flex-direction: column; justify-content: center; align-items: stretch; margin: auto 0; page-break-inside: avoid; break-inside: avoid;">
-            ${renderPdfSectionCardHtml(sec, secIndex + 1, true, isLastPage, false)}
+            ${renderPdfSectionContinuationHtml(sec, secIndex + 1, desc.items, desc.startIndex, '')}
+          </div>
+        `;
+      } else {
+        mainContentHtml = `
+          <div style="width: 100%; display: flex; flex-direction: column; justify-content: center; align-items: stretch; margin: auto 0; page-break-inside: avoid; break-inside: avoid;">
+            ${renderPdfSectionCardHtml(sec, secIndex + 1, true, isLastPage, false, desc.justSlice, desc.hasMore)}
           </div>
         `;
       }
@@ -557,8 +684,8 @@ export async function exportAuditToPdf() {
                 </div>
                 <div>
                   <div style="display: flex; justify-content: space-between; align-items: center; font-size: 8.5px; color: #334155; margin-bottom: 4px;">
-                    <span>الأخصائي: <strong style="color: #0f172a;">${cleanAuditor}</strong></span>
-                    <span>التاريخ: <strong style="color: #0f172a;">${cleanDate}</strong></span>
+                    <span>الأخصائي: <strong style="color: #0f172a;">${escAuditor}</strong></span>
+                    <span>التاريخ: <strong style="color: #0f172a;">${escDate}</strong></span>
                   </div>
                   <div style="height: 40px; border: 1.5px dashed #94a3b8; border-radius: 6px; background: #ffffff; display: flex; align-items: flex-end; justify-content: space-between; padding: 4px 8px; font-size: 8px; color: #94a3b8;">
                     <span>التوقيع الميداني / الرقمي</span>
@@ -580,7 +707,7 @@ export async function exportAuditToPdf() {
                 </div>
                 <div>
                   <div style="display: flex; justify-content: space-between; align-items: center; font-size: 8.5px; color: #334155; margin-bottom: 4px;">
-                    <span>المعرض: <strong style="color: #0f172a;">${cleanBranch}</strong></span>
+                    <span>المعرض: <strong style="color: #0f172a;">${escBranch}</strong></span>
                     <span>الصفة: <strong>مدير / مشرف المعرض</strong></span>
                   </div>
                   <div style="height: 40px; border: 1.5px dashed #94a3b8; border-radius: 6px; background: #ffffff; display: flex; align-items: center; justify-content: center; padding: 4px 8px; font-size: 8px; color: #94a3b8; text-align: center;">
@@ -596,14 +723,14 @@ export async function exportAuditToPdf() {
       // --- تذييل الصفحة النظيف مع عبارة الاعتماد القانونية الاختيارية ---
       const complianceFooterHtml = (isLastPage && showFooterCompliance && footerDisclaimer) ? `
         <div style="text-align: center; font-size: 8.5px; color: #64748b; font-weight: 600; padding-top: 5px; border-top: 1px dashed #cbd5e1; margin-top: 5px;">
-          ${footerDisclaimer}
+          ${escFooterDisclaimer}
         </div>
       ` : '';
 
       const footerHtml = `
         <div style="width: 100%; border-top: 1px solid #e2e8f0; padding-top: 7px; margin-top: 5px;">
           <div style="display: flex; align-items: center; justify-content: space-between; font-size: 9.5px; color: #94a3b8; width: 100%;">
-            <span>${companyName} • تقرير تدقيق العرض المرئي والتنسيق التجاري</span>
+            <span>${escCompanyName} • تقرير تدقيق العرض المرئي والتنسيق التجاري</span>
             <span>صفحة ${p + 1} من ${totalPages}</span>
           </div>
           ${complianceFooterHtml}
@@ -682,8 +809,8 @@ export async function exportAuditToPdf() {
  * =========================================================================
  * محرك تصدير تقرير الدورة الشهرية الشامل المجمع (Bulk Monthly Audit Cycle PDF Engine)
  * =========================================================================
- * يجمع عدة ملفات تدقيق سابقة مخزنة في LocalStorage ويولد تقريراً تنفيذياً شاملاً
- * بمقاس A4 عمودي دون أي اقتطاع للصور أو النصوص مع التوسيط الرأسي والأفقي المتزن
+ * يجمع عدة ملفات تدقيق سابقة مخزنة في المتصفح/الأرشيف ويولد تقريراً تنفيذياً شاملاً
+ * بمقاس A4 أفقي (Landscape - 297mm × 210mm) دون أي اقتطاع للصور أو النصوص
  */
 export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
   let targetIds = selectedAuditIds;
@@ -740,9 +867,10 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
         totalSections++;
         if (sec.beforeImg) totalPhotos++;
         if (sec.afterImg) totalPhotos++;
-        if (sec.status === 'store_followup') followupCount++;
-        else if (sec.status === 'management_action') actionCount++;
-        else resolvedCount++;
+        const secStatuses = getSectionStatuses(sec);
+        if (secStatuses.includes('store_followup')) followupCount++;
+        if (secStatuses.includes('management_action')) actionCount++;
+        if (secStatuses.length === 1 && secStatuses[0] === 'resolved') resolvedCount++;
       });
     });
 
@@ -752,6 +880,11 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
     const periodTitle = selectedAudits.length === 1 
       ? `تقرير تدقيق • ${selectedAudits[0].branchName}`
       : `دورة تدقيق شهري متكاملة (${earliestDate} إلى ${latestDate})`;
+    const escCompanyName = escapeHtml(companyName);
+    const escCompanySubtitle = escapeHtml(companySubtitle);
+    const escPeriodTitle = escapeHtml(periodTitle);
+    const escBranchesSummary = escapeHtml(Array.from(branchesSet).slice(0, 4).join('، '));
+    const safeBulkLogo = escapeHtml(safeImgSrc(branding.logoData, ALSHIAK_LOGO_BASE64));
 
     // إنشاء حاوية التقديم خارج الشاشة
     renderRoot = document.createElement('div');
@@ -794,8 +927,8 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
               <span>SX</span>
             </div>
             <div style="text-align: right;">
-              <h1 style="margin: 0; font-size: 19px; font-weight: 900; color: #0f172a;">${companyName}</h1>
-              <p style="margin: 2px 0 0 0; font-size: 10.5px; color: #334155; font-weight: 700;">${companySubtitle}</p>
+              <h1 style="margin: 0; font-size: 19px; font-weight: 900; color: #0f172a;">${escCompanyName}</h1>
+              <p style="margin: 2px 0 0 0; font-size: 10.5px; color: #334155; font-weight: 700;">${escCompanySubtitle}</p>
               <p style="margin: 1.5px 0 0 0; font-size: 8.5px; color: #64748b; font-weight: 500; letter-spacing: 0.3px; line-height: 1.2;">Visual Merchandising & Commercial Styling</p>
             </div>
           </div>
@@ -803,7 +936,7 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
           <!-- الوسط: الشعار الرسمي لشركة الشياكة (توسيط كامل ومتوازن) -->
           <div style="flex: 1; display: flex; align-items: center; justify-content: center; padding: 0 16px; min-width: 0;">
             <div style="display: flex; align-items: center; justify-content: center; height: 52px; max-width: 230px;">
-              <img src="${branding.logoData || ALSHIAK_LOGO_BASE64}" alt="الشياكة alShiaka" style="max-height: 50px; max-width: 220px; width: auto; height: auto; object-fit: contain; display: block;" />
+              <img src="${safeBulkLogo}" alt="${escCompanyName}" style="max-height: 50px; max-width: 220px; width: auto; height: auto; object-fit: contain; display: block;" />
             </div>
           </div>
 
@@ -827,7 +960,7 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
             تقرير دورة العرض المرئي الشهرية (Monthly VM Cycle Dossier)
           </h2>
           <p style="margin: 0; font-size: 12px; color: #cbd5e1;">
-            ${periodTitle} • يشمل المعارض: ${Array.from(branchesSet).slice(0, 4).join('، ')}${branchesSet.size > 4 ? ' وغيرها...' : ''}
+            ${escPeriodTitle} • يشمل المعارض: ${escBranchesSummary}${branchesSet.size > 4 ? ' وغيرها...' : ''}
           </p>
         </div>
 
@@ -872,16 +1005,19 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
               </tr>
             </thead>
             <tbody>
-              ${selectedAudits.map((aud, i) => {
+              ${selectedAudits.slice(0, 7).map((aud, i) => {
                 const sCount = (aud.sections || []).length;
-                const rCount = (aud.sections || []).filter(s => s.status === 'resolved' || !s.status).length;
+                const rCount = (aud.sections || []).filter(s => {
+                  const st = getSectionStatuses(s);
+                  return st.length === 1 && st[0] === 'resolved';
+                }).length;
                 const fCount = sCount - rCount;
                 return `
                   <tr style="border-bottom: 1px solid #e2e8f0; background: ${i % 2 === 0 ? '#ffffff' : '#f8fafc'};">
                     <td style="padding: 8px 10px; font-weight: bold; color: #64748b;">${i + 1}</td>
-                    <td style="padding: 8px 10px; font-weight: 800; color: #0f172a;">${aud.branchName || 'معرض غير محدد'}</td>
-                    <td style="padding: 8px 10px; color: #475569;">${aud.auditDate || '-'}</td>
-                    <td style="padding: 8px 10px; color: #0284c7; font-weight: 600;">${aud.auditorName || '-'}</td>
+                    <td style="padding: 8px 10px; font-weight: 800; color: #0f172a;">${escapeHtml(aud.branchName || 'معرض غير محدد')}</td>
+                    <td style="padding: 8px 10px; color: #475569;">${escapeHtml(aud.auditDate || '-')}</td>
+                    <td style="padding: 8px 10px; color: #0284c7; font-weight: 600;">${escapeHtml(aud.auditorName || '-')}</td>
                     <td style="padding: 8px 10px; font-weight: bold;">${sCount} أقسام</td>
                     <td style="padding: 8px 10px;">
                       <span style="display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 9.5px; font-weight: bold; background: ${fCount === 0 ? '#dcfce7' : '#fef3c7'}; color: ${fCount === 0 ? '#166534' : '#92400e'}; border: 1px solid ${fCount === 0 ? '#86efac' : '#fde68a'};">
@@ -904,7 +1040,7 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
 
       <!-- تذييل صفحة الغلاف النظيف -->
       <div style="border-top: 1px solid #e2e8f0; padding-top: 10px; display: flex; align-items: center; justify-content: space-between; font-size: 10px; color: #94a3b8;">
-        <span>${companyName} • تقرير الدورة الشهرية الشامل</span>
+        <span>${escCompanyName} • تقرير الدورة الشهرية الشامل</span>
         <span>صفحة 1</span>
       </div>
     `;
@@ -912,9 +1048,77 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
     renderRoot.appendChild(coverPage);
 
     // =========================================================================
-    // الصفحات اللاحقة: تقارير الأقسام التفصيلية لكل جولة مع شارات كبسولية وتوسيط متزن
+    // الصفحات اللاحقة: تكملة جدول الجولات إن زادت عن 7 + تقارير الأقسام مع ترحيل الملاحظات الطويلة
     // =========================================================================
     let pageNumber = 2;
+
+    if (selectedAudits.length > 7) {
+      const remainingAudits = selectedAudits.slice(7);
+      const extraChunks = paginateTextItems(remainingAudits, 10, 99999);
+      extraChunks.forEach((chunk, cIdx) => {
+        const tablePage = document.createElement('div');
+        tablePage.className = 'bulk-pdf-page';
+        tablePage.style.cssText = `
+          width: 1123px;
+          height: 794px;
+          box-sizing: border-box;
+          padding: 20px 30px;
+          background: #ffffff;
+          display: flex;
+          flex-direction: column;
+          justify-content: space-between;
+        `;
+        const startRow = 7 + cIdx * 10;
+        tablePage.innerHTML = `
+          <div>
+            <h3 style="margin: 0 0 12px 0; font-size: 15px; font-weight: 900; color: #0f172a; border-bottom: 2px solid #0f172a; padding-bottom: 8px;">
+              📋 تتمة سجل جولات التدقيق الميداني بالدورة:
+            </h3>
+            <table style="width: 100%; border-collapse: collapse; font-size: 11px; text-align: right;">
+              <thead>
+                <tr style="background: #f1f5f9; border-bottom: 2px solid #cbd5e1; color: #334155;">
+                  <th style="padding: 8px 10px; font-weight: 800;">#</th>
+                  <th style="padding: 8px 10px; font-weight: 800;">المعرض / الفرع</th>
+                  <th style="padding: 8px 10px; font-weight: 800;">التاريخ</th>
+                  <th style="padding: 8px 10px; font-weight: 800;">أخصائي الـ VM</th>
+                  <th style="padding: 8px 10px; font-weight: 800;">الأقسام</th>
+                  <th style="padding: 8px 10px; font-weight: 800;">حالة التنسيق</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${chunk.map((aud, i) => {
+                  const sCount = (aud.sections || []).length;
+                  const rCount = (aud.sections || []).filter(s => {
+                    const st = getSectionStatuses(s);
+                    return st.length === 1 && st[0] === 'resolved';
+                  }).length;
+                  const fCount = sCount - rCount;
+                  return `
+                    <tr style="border-bottom: 1px solid #e2e8f0; background: ${i % 2 === 0 ? '#ffffff' : '#f8fafc'};">
+                      <td style="padding: 8px 10px; font-weight: bold; color: #64748b;">${startRow + i + 1}</td>
+                      <td style="padding: 8px 10px; font-weight: 800; color: #0f172a;">${escapeHtml(aud.branchName || 'معرض غير محدد')}</td>
+                      <td style="padding: 8px 10px; color: #475569;">${escapeHtml(aud.auditDate || '-')}</td>
+                      <td style="padding: 8px 10px; color: #0284c7; font-weight: 600;">${escapeHtml(aud.auditorName || '-')}</td>
+                      <td style="padding: 8px 10px; font-weight: bold;">${sCount} أقسام</td>
+                      <td style="padding: 8px 10px;">
+                        <span style="display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 9.5px; font-weight: bold; background: ${fCount === 0 ? '#dcfce7' : '#fef3c7'}; color: ${fCount === 0 ? '#166534' : '#92400e'}; border: 1px solid ${fCount === 0 ? '#86efac' : '#fde68a'};">
+                          ${fCount === 0 ? 'مكتمل ومعتمد ✅' : `${fCount} متابعة ⏳`}
+                        </span>
+                      </td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+          <div style="border-top: 1px solid #e2e8f0; padding-top: 10px; display: flex; align-items: center; justify-content: space-between; font-size: 10px; color: #94a3b8;">
+            <span>${escCompanyName} • تقرير الدورة الشهرية الشامل</span>
+            <span>صفحة ${pageNumber++}</span>
+          </div>
+        `;
+        renderRoot.appendChild(tablePage);
+      });
+    }
 
     for (let audIdx = 0; audIdx < selectedAudits.length; audIdx++) {
       const aud = selectedAudits[audIdx];
@@ -922,9 +1126,13 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
 
       if (sections.length === 0) continue;
 
-      // كل قسم في جولات التدقيق الشهرية يخصص له صفحة مستقلة تماماً (One Section Per Page)
       for (let sIdx = 0; sIdx < sections.length; sIdx++) {
         const sec = sections[sIdx];
+        const allJusts = getDynamicJustifications(sec);
+        const needsSplit = allJusts.length > 7 || allJusts.reduce((a, b) => a + String(b || '').length, 0) > 540;
+        const firstSlice = needsSplit ? allJusts.slice(0, 5) : allJusts;
+        const remaining = needsSplit ? allJusts.slice(5) : [];
+
         const sectionPage = document.createElement('div');
         sectionPage.className = 'bulk-pdf-page';
         sectionPage.style.cssText = `
@@ -948,9 +1156,12 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
         const audBranch = sanitizeCorporateText(aud.branchName, 'معرض تجزئة معتمد');
         const audSpecialist = sanitizeCorporateText(aud.auditorName, 'أخصائي العرض المرئي');
         const audDate = aud.auditDate || '-';
+        const escAudBranch = escapeHtml(audBranch);
+        const escAudSpecialist = escapeHtml(audSpecialist);
+        const escAudDate = escapeHtml(audDate);
 
         sectionPage.innerHTML = `
-          <!-- هيدر الجولة الميدانية بالأعلى (نظيف وموحد عبر كافة الصفحات) -->
+          <!-- هيدر الجولة الميدانية بالأعلى -->
           <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 2.5px solid #0f172a; padding-bottom: 9px; margin-bottom: 10px; width: 100%;">
             <div style="display: flex; align-items: center; gap: 10px;">
               <span style="background: #0f172a; color: #facc15; font-size: 10.5px; font-weight: 900; padding: 3px 8px; border-radius: 6px;">
@@ -958,10 +1169,10 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
               </span>
               <div>
                 <h2 style="margin: 0; font-size: 15px; font-weight: 900; color: #0f172a;">
-                  ${audBranch}
+                  ${escAudBranch}
                 </h2>
                 <div style="font-size: 9.5px; color: #64748b; margin-top: 1px; font-weight: 600;">
-                  التاريخ: <strong>${audDate}</strong>  |  الأخصائي: <strong>${audSpecialist}</strong>
+                  التاريخ: <strong>${escAudDate}</strong>  |  الأخصائي: <strong>${escAudSpecialist}</strong>
                 </div>
               </div>
             </div>
@@ -970,21 +1181,50 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
             </div>
           </div>
 
-          <!-- بطاقة القسم الموثق المتمركزة رأسياً وأفقياً تماماً في منتصف الصفحة -->
           <div class="pdf-page-content-area" style="flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; width: 100%; min-height: 0; margin: auto 0;">
             <div style="width: 100%; display: flex; flex-direction: column; justify-content: center; align-items: stretch; margin: auto 0; page-break-inside: avoid; break-inside: avoid;">
-              ${renderPdfSectionCardHtml(sec, sIdx + 1, true, false)}
+              ${renderPdfSectionCardHtml(sec, sIdx + 1, true, false, false, firstSlice, remaining.length > 0)}
             </div>
           </div>
 
-          <!-- تذييل الصفحة النظيف -->
           <div style="border-top: 1px solid #e2e8f0; padding-top: 8px; margin-top: 6px; display: flex; align-items: center; justify-content: space-between; font-size: 10px; color: #94a3b8; width: 100%;">
-            <span>${audBranch}</span>
+            <span>${escAudBranch}</span>
             <span>صفحة ${pageNumber++}</span>
           </div>
         `;
 
         renderRoot.appendChild(sectionPage);
+
+        if (remaining.length > 0) {
+          const contChunks = paginateTextItems(remaining, 14, 1300);
+          let offset = 5;
+          contChunks.forEach(chunk => {
+            const contPage = document.createElement('div');
+            contPage.className = 'bulk-pdf-page';
+            contPage.style.cssText = sectionPage.style.cssText;
+            contPage.innerHTML = `
+              <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 2.5px solid #0f172a; padding-bottom: 9px; margin-bottom: 10px; width: 100%;">
+                <div style="display: flex; align-items: center; gap: 10px;">
+                  <span style="background: #0f172a; color: #facc15; font-size: 10.5px; font-weight: 900; padding: 3px 8px; border-radius: 6px;">الجولة #${audIdx + 1}</span>
+                  <div>
+                    <h2 style="margin: 0; font-size: 15px; font-weight: 900; color: #0f172a;">${escAudBranch}</h2>
+                    <div style="font-size: 9.5px; color: #64748b; margin-top: 1px; font-weight: 600;">تتمة ملاحظات القسم ${sIdx + 1}</div>
+                  </div>
+                </div>
+                <div style="text-align: left; font-size: 9.5px; font-weight: 800; color: #854d0e; background: #fef08a; border: 1px solid #facc15; padding: 2.5px 9px; border-radius: 6px;">القسم ${sIdx + 1} من ${sections.length}</div>
+              </div>
+              <div class="pdf-page-content-area" style="flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: stretch; width: 100%; min-height: 0; margin: auto 0;">
+                ${renderPdfSectionContinuationHtml(sec, sIdx + 1, chunk, offset, '')}
+              </div>
+              <div style="border-top: 1px solid #e2e8f0; padding-top: 8px; margin-top: 6px; display: flex; align-items: center; justify-content: space-between; font-size: 10px; color: #94a3b8; width: 100%;">
+                <span>${escAudBranch}</span>
+                <span>صفحة ${pageNumber++}</span>
+              </div>
+            `;
+            offset += chunk.length;
+            renderRoot.appendChild(contPage);
+          });
+        }
       }
     }
 
@@ -1069,7 +1309,7 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
 
       <!-- تذييل الصفحة الأخيرة -->
       <div style="border-top: 1px solid #e2e8f0; padding-top: 10px; display: flex; align-items: center; justify-content: space-between; font-size: 10px; color: #94a3b8;">
-        <span>${companyName} • ختام تقرير الدورة الشهرية</span>
+        <span>${escCompanyName} • ختام تقرير الدورة الشهرية</span>
         <span>صفحة ${pageNumber}</span>
       </div>
     `;

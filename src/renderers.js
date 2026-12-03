@@ -1,6 +1,6 @@
 /**
  * SAMX-VM UI Renderers Layer
- * Version: 1.7.6
+ * Version: 1.7.7
  * Architecture: Decoupled UI Rendering Routines + Smart Semantic Engine
  */
 
@@ -29,6 +29,72 @@ import {
 
 import { getActiveAuthSession } from './auth.js';
 import { autocorrectVmText } from './smartAuditor.js';
+
+/**
+ * تعقيم النصوص من محارف HTML الخطرة لمنع أي حقن نصوص برمجية (XSS)
+ */
+export function escapeHtml(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * التحقق من أمان روابط الصور (منع javascript: و data:image/svg+xml وأي بروتوكولات خطرة)
+ */
+export function safeImgSrc(url, fallback = '') {
+  if (!url || typeof url !== 'string') return fallback;
+  const trimmed = url.trim();
+  if (!trimmed) return fallback;
+
+  if (trimmed.startsWith('/')) {
+    if (trimmed.startsWith('//') || trimmed.includes('..') || /\.svg(\?|$)/i.test(trimmed)) {
+      return fallback;
+    }
+    return trimmed;
+  }
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    if (/\.svg(\?|$)/i.test(trimmed)) return fallback;
+    return trimmed;
+  }
+
+  if (/^data:image\/(png|jpeg|jpg|webp|gif);base64,[a-z0-9+/=\s]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+
+  if (/^blob:/i.test(trimmed)) {
+    return trimmed;
+  }
+
+  return fallback;
+}
+
+/**
+ * ترميز المعاملات النصية الممررة داخل معالجات onclick بأمان تام
+ */
+export function encodeJsArg(val) {
+  const s = String(val ?? '');
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '\\') out += '\\\\';
+    else if (ch === "'") out += '\\u0027';
+    else if (ch === '"') out += '\\u0022';
+    else if (ch === '\n') out += '\\n';
+    else if (ch === '\r') out += '\\r';
+    else if (ch === '\u2028') out += '\\u2028';
+    else if (ch === '\u2029') out += '\\u2029';
+    else if (ch === '<') out += '\\u003c';
+    else if (ch === '>') out += '\\u003e';
+    else if (ch === '&') out += '\\u0026';
+    else out += ch;
+  }
+  return out;
+}
 
 /**
  * دالة تعقيم وتطهير النصوص المؤسسية لمنع ظهور أي رموز أو نصوص طفيلية مثل sam أو undefined
@@ -93,7 +159,7 @@ export function parseJustificationNotes(notes) {
  */
 export function getDynamicJustifications(sec) {
   const rawNotes = (sec && sec.notes) ? sec.notes.trim() : '';
-  const isGenericBoilerplate = !rawNotes || 
+  const isGenericBoilerplate = !rawNotes ||
     rawNotes.includes('تم التنفيذ والتعديل الميداني وفق المعايير المعتمدة بدليل العرض والتنسيق التجاري') ||
     rawNotes.includes('التأكد من سلامة وتناسق واجهات العرض وتركيز الإضاءة وزوايا التوجيه');
 
@@ -105,85 +171,56 @@ export function getDynamicJustifications(sec) {
   }
 
   const result = [];
-  const checklist = Array.isArray(sec?.checklist) ? sec.checklist : [];
-  const title = (sec?.title || '').toLowerCase();
-
-  // 1. استخراج نقاط من المعايير المطبقة المحددة في القسم
-  if (checklist.length > 0) {
-    checklist.forEach(item => {
-      const lower = item.toLowerCase();
-      if ((lower.includes('لون') || lower.includes('color')) && result.length < 3) {
-        result.push('تطبيق قصة الألوان المعتمدة وإعادة تدفق التدرج اللوني لخلق انسيابية بصرية متناسقة.');
-      } else if ((lower.includes('مانيكان') || lower.includes('وقفة') || lower.includes('تثبيت')) && result.length < 3) {
-        result.push('تنسيق وتبديل أطقم المانيكانات وضبط زوايا التثبيت لعكس أحدث القطع الترويجية بالصدارة.');
-      } else if ((lower.includes('إضاءة') || lower.includes('سبوت') || lower.includes('light')) && result.length < 3) {
-        result.push('إعادة توجيه وزوايا كشافات الإضاءة وتركيز السبوت لايت مباشرة نحو المنتجات البطلة.');
-      } else if ((lower.includes('مقاس') || lower.includes('size')) && result.length < 3) {
-        result.push('إعادة ترتيب تسلسل المقاسات تصاعدياً وفرز الأكواد لضمان سلاسة وسرعة وصول العميل للمقاس المطلوب.');
-      } else if ((lower.includes('طي') || lower.includes('طاول') || lower.includes('fold') || lower.includes('ارتفاع')) && result.length < 3) {
-        result.push('تطبيق معيار الطي القياسي وتوحيد ارتفاعات أكوام الملابس وتناسقها البصري على طاولات العرض.');
-      } else if ((lower.includes('معاليق') || lower.includes('شماع') || lower.includes('hanger')) && result.length < 3) {
-        result.push('توحيد اتجاه ونوعية المعاليق وضبط مسافات التباعد القياسية لتحقيق سهولة التصفح.');
-      } else if ((lower.includes('سعر') || lower.includes('posm') || lower.includes('عرض') || lower.includes('لافت')) && result.length < 3) {
-        result.push('مراجعة وتحديث بطاقات الأسعار ولوحات الحملة الترويجية (POSM) وضمان وضوحها وتمركزها المعتمد.');
-      } else if ((lower.includes('نظاف') || lower.includes('تلميع') || lower.includes('فترين') || lower.includes('كوي')) && result.length < 3) {
-        result.push('العناية بنظافة وتلميع واجهات العرض وكوي القطع وتجهيزها خالية من أي تجاعيد أو شوائب.');
-      } else if ((lower.includes('نواقص') || lower.includes('تعبئة') || lower.includes('مخزون')) && result.length < 3) {
-        result.push('تعبئة النواقص وتوفير المقاسات الأساسية على الأرفف لتعزيز جاهزية المعرض البيعية.');
-      }
+  const rawActionNotes = (sec && (sec.actionNotes || sec.actionRequired)) ? String(sec.actionNotes || sec.actionRequired).trim() : '';
+  if (rawActionNotes) {
+    parseJustificationNotes(rawActionNotes).forEach(line => {
+      if (line) result.push(line);
     });
   }
 
-  // 2. إذا كانت النقاط أقل من 2، استكمالها بناءً على المسمى والقسم (Department Context)
-  if (result.length < 2) {
-    if (title.includes('واجه') || title.includes('مانيكان') || title.includes('window')) {
-      if (!result.some(r => r.includes('الواجهة'))) {
-        result.push('إعادة هندسة الواجهة الرئيسية وتوزيع نقاط الجذب البصري لإبراز فخامة العلامة التجارية.');
-      }
-      if (!result.some(r => r.includes('الإضاءة'))) {
-        result.push('ضبط زوايا الإضاءة الهالوجينية لتركيز النظر على التشكيلة الموسمية المعروضة.');
-      }
-    } else if (title.includes('أبيض') || title.includes('بيضاء') || title.includes('white')) {
-      result.push('فرز وتنسيق الثياب البيضاء وفق تسلسل المقاسات وتوحيد درجات البياض وخامات الأقمشة.');
-      result.push('ضبط اتساق المعاليق وكوي الياقات والصدور لضمان الظهور بأعلى معايير الأناقة الرسمية.');
-    } else if (title.includes('ملون') || title.includes('شباب') || title.includes('color')) {
-      result.push('ترتيب تشكيلة الثياب الملونة وفق قاعدة التدرج اللوني مع إبراز القصات العصرية في الواجهة.');
-      result.push('التحقق من اكتمال سلسلة المقاسات للقطع الأكثر طلباً ومطابقة لوحات الأسعار.');
-    } else if (title.includes('شماغ') || title.includes('غتر') || title.includes('مستلزم') || title.includes('headgear')) {
-      result.push('تنظيم وترتيب فترينات الأشمغة والغتر حسب الماركات الرسمية والمقاسات المعتمدة.');
-      result.push('تنسيق الإكسسوارات المرافقة (العقال والطواقي) وتلميع واجهات العرض الزجاجية.');
-    } else if (title.includes('عطر') || title.includes('نظار') || title.includes('perfume')) {
-      result.push('تنظيم منصات العطور والنظارات وتجهيز عبوات التجربة (Testers) ومرايا الفحص.');
-      result.push('ضبط الإضاءة الموجهة وإبراز التغليف الفاخر للمجموعات العطرية الحصرية.');
-    } else if (title.includes('حذاء') || title.includes('أحذية') || title.includes('footwear')) {
-      result.push('توجيه فردة الحذاء اليمنى بزاوية العرض المعتمدة وترتيب تسلسل الموديلات والألوان.');
-      result.push('التأكد من نظافة منصات العرض وتوفر المقاسات القياسية المخصصة للتجربة.');
-    } else if (title.includes('داخل') || title.includes('ولادي') || title.includes('kid') || title.includes('underwear')) {
-      result.push('ترتيب مقاسات القطنيات والملابس الداخلية وتوحيد واجهة العلب المغلفة على الرفوف.');
-      result.push('تنظيم قسم الأطفال حسب الفئات العمرية مع إبراز جداول المقاسات التوضيحية.');
-    } else if (title.includes('طاول') || title.includes('جندول') || title.includes('table') || title.includes('gondola')) {
-      result.push('تطبيق تقنية الطي الموحد وتنسيق الأكوام بارتفاعات متناغمة تعكس التوازن البصري.');
-      result.push('تثبيت حوامل الأسعار الأكريليكية بوضوح أمام كل كومة لعرض بيانات المنتج بدقة.');
-    } else if (title.includes('مستودع') || title.includes('مخزن') || title.includes('stock')) {
-      result.push('تصنيف وتنظيم ممرات المخزون الخلفي وترتيب الكراتين لتسهيل وتيرة السحب والتغذية.');
-      result.push('إخلاء ممرات الحركة وتأمين سهولة الوصول للمقاسات الحيوية لصالة العرض.');
+  const checklist = Array.isArray(sec?.checklist) ? sec.checklist : [];
+  checklist.forEach(item => {
+    const cleanItem = String(item || '').trim();
+    if (!cleanItem) return;
+    if (isNegativeOrUnappliedFinding(cleanItem, null)) {
+      result.push(`عدم التزام بـ: ${cleanItem}`);
     } else {
-      result.push('إعادة تنظيم وتنسيق المنتجات بالقسم وفق معايير الهوية التجارية وأدلة الـ VM المعتمدة.');
-      result.push('تحسين الرؤية البصرية للعميل وضمان سهولة التصفح والوصول المباشر للمنتجات.');
+      result.push(cleanItem);
+    }
+  });
+
+  const tags = Array.isArray(sec?.tags) ? sec.tags.map(t => String(t || '').trim()).filter(Boolean) : [];
+  if (result.length === 0 && tags.length > 0) {
+    result.push(tags.join('، '));
+  }
+
+  const statuses = getSectionStatuses(sec);
+  const resolvedSubs = statuses.includes('resolved')
+    ? getSectionSubOptions(sec, 'resolved').filter(s => s && s !== 'معالجة كاملة 100%' && s !== 'معالجة كاملة' && !s.includes('100%'))
+    : [];
+  if (resolvedSubs.length > 0) {
+    result.push(`تفاصيل المعالجة: ${resolvedSubs.join('، ')}`);
+  }
+
+  if (statuses.includes('store_followup')) {
+    const fSubs = getSectionSubOptions(sec, 'store_followup').filter(Boolean);
+    if (fSubs.length > 0) {
+      result.push(`متابعة الفرع: ${fSubs.join('، ')}`);
+    } else {
+      result.push(`تكليف إدارة المعرض (${sec.actionAssignee || 'مدير المعرض'}) بالمتابعة في الموعد المحدد (${sec.actionDueDate || 'خلال أسبوع'}).`);
     }
   }
 
-  // 3. إضافة بند متعلق بالإجراء أو التكليف
-  if (sec?.status === 'store_followup') {
-    result.push(`تكليف إدارة المعرض (${sec.actionAssignee || 'مدير المعرض'}) بمتابعة تنفيذ التوجيهات التشغيلية للقسم في الموعد المحدد.`);
-  } else if (sec?.status === 'management_action') {
-    result.push(`رفع طلب الصيانة والتدخل الإداري (${sec.actionAssignee || 'فريق الصيانة والتشغيل'}) لمعالجة الملاحظة فورياً.`);
-  } else if (result.length < 2) {
-    result.push('اكتمال التعديل الميداني الفوري وضبط معايير العرض.');
+  if (statuses.includes('management_action')) {
+    const mSubs = getSectionSubOptions(sec, 'management_action').filter(Boolean);
+    if (mSubs.length > 0) {
+      result.push(`طلب صيانة / إدارة: ${mSubs.join('، ')}`);
+    } else {
+      result.push(`رفع طلب الصيانة والتدخل الإداري (${sec.actionAssignee || 'فريق الصيانة والتشغيل'}) لمعالجة الملاحظة.`);
+    }
   }
 
-  const unique = Array.from(new Set(result));
-  return unique.slice(0, 3);
+  return Array.from(new Set(result));
 }
 
 /**
@@ -237,26 +274,28 @@ export function fixBrokenBidiText(str) {
 
 /**
  * عزل المقاطع الإنجليزية الكاملة والأقواس اللاتينية داخل عنصر واحد <bdi dir="ltr"> للعرض الآمن داخل سياق RTL
- * مع ضمان عدم تجزئة العبارات متعددة الكلمات إلى عدة وسوم bdi منفصلة
+ * مع تعقيم HTML بالكامل لمنع XSS دون إفساد وسم العزل ثنائي الاتجاه
  */
 export function wrapEnglishBidiHtml(str) {
   if (!str || typeof str !== 'string') return '';
-  const cleaned = fixBrokenBidiText(str);
+  const cleaned = fixBrokenBidiText(str).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '');
 
-  // 1. تغليف أي عبارة إنجليزية بين قوسين مثل (Cash Area) أو (Men’s Section) أو (POSM) ككتلة LTR واحدة
-  let html = cleaned.replace(/\(([A-Za-z][A-Za-z0-9\s&’'\-\/\.]*)\)/g, '<bdi dir="ltr">($1)</bdi>');
+  // 1. وضع علامات عزل مؤقتة (Sentinels) على المقاطع الإنجليزية قبل تعقيم HTML
+  let marked = cleaned.replace(/\(([A-Za-z][A-Za-z0-9\s&’'\-\/\.]*)\)/g, '\x01($1)\x02');
 
-  // 2. تغليف أي عبارة إنجليزية متصلة خارج وسوم <bdi> (كلمة متعددة الأحرف أو عدة كلمات إنجليزية متتالية)
-  const parts = html.split(/(<bdi\b[^>]*>.*?<\/bdi>)/gi);
-  html = parts.map(part => {
-    if (/^<bdi\b/i.test(part)) return part;
+  const parts = marked.split(/(\x01[^\x02]*\x02)/g);
+  marked = parts.map(part => {
+    if (part.startsWith('\x01') && part.endsWith('\x02')) return part;
     return part.replace(
       /(^|[\s،:])([A-Za-z]{2,}(?:[’'][A-Za-z]+)?(?:(?:\s+|\/|&)[A-Za-z0-9]+(?:[’'][A-Za-z]+)?)*)(?=[\s،:\.]|$)/g,
-      '$1<bdi dir="ltr">$2</bdi>'
+      '$1\x01$2\x02'
     );
   }).join('');
 
-  return html;
+  // 2. تعقيم النص بالكامل ثم تحويل علامات العزل إلى <bdi dir="ltr">
+  return escapeHtml(marked)
+    .replace(/\x01/g, '<bdi dir="ltr">')
+    .replace(/\x02/g, '</bdi>');
 }
 
 /**
@@ -442,14 +481,18 @@ export function analyzeSectionSemantics(section, idx = 0) {
     });
   }
 
-  // استكمال احتياطي من الوسوم أو المبررات إذا خلا السجل من النصوص
-  if (executedAchievements.length === 0 && pendingDirectives.length === 0) {
-    if (tags.length > 0) {
-      executedAchievements.push(tags.slice(0, 3).join('، '));
-    } else if (!isFollowup && !isAction) {
-      const justs = getDynamicJustifications(section);
-      if (justs.length > 0) executedAchievements.push(fixBrokenBidiText(justs[0]));
-    }
+  if (statuses.includes('resolved') && rawResolvedSubs.length > 0 && executedAchievements.length === 0) {
+    rawResolvedSubs.forEach(sub => {
+      const cleanSub = fixBrokenBidiText(sub);
+      if (cleanSub && !executedAchievements.includes(cleanSub)) {
+        executedAchievements.push(cleanSub);
+      }
+    });
+  }
+
+  // استكمال احتياطي من الوسوم الموثقة فقط دون اختلاق عبارات غير موجودة في بيانات القسم
+  if (executedAchievements.length === 0 && pendingDirectives.length === 0 && tags.length > 0) {
+    executedAchievements.push(tags.slice(0, 3).join('، '));
   }
 
   if ((isFollowup || isAction) && pendingDirectives.length === 0) {
@@ -564,12 +607,12 @@ export function analyzeSectionSemantics(section, idx = 0) {
  */
 export function formatArabicVmAction(actionSnippet, section = null) {
   if (!actionSnippet || typeof actionSnippet !== 'string') {
-    return 'تم إنجاز التطوير الميداني — إعادة ترتيب وتنسيق المعروضات وفق معايير الهوية البصرية';
+    return '';
   }
 
   // 1. تطبيق التدقيق اللغوي التلقائي وتصحيح الأخطاء الشائعة
-  let text = (typeof autocorrectVmText === 'function') 
-    ? autocorrectVmText(actionSnippet) 
+  let text = (typeof autocorrectVmText === 'function')
+    ? autocorrectVmText(actionSnippet)
     : actionSnippet;
   text = fixBrokenBidiText(text);
 
@@ -583,7 +626,7 @@ export function formatArabicVmAction(actionSnippet, section = null) {
     .trim();
 
   if (!text) {
-    return 'تم إنجاز التطوير الميداني — إعادة ترتيب وتنسيق المعروضات وفق معايير الهوية البصرية';
+    return '';
   }
 
   // 2. مرشح النوايا الذكي (Context-Aware Intent Filter)
@@ -914,10 +957,7 @@ export function aggregateVisitAchievements(audit = null) {
   const sections = (activeAudit && Array.isArray(activeAudit.sections)) ? activeAudit.sections : [];
 
   if (sections.length === 0) {
-    return [
-      'الواجهات ونقاط الجذب: تم إنجاز التطوير الميداني — مراجعة جاهزية الواجهات الرئيسية وتطبيق معايير الهوية البصرية المعتمدة.',
-      'التنسيق التجاري: تم إنجاز التطوير الميداني — توحيد فئات العرض وضبط اتساق وتوزيع نقاط الجذب وفق الأدلة المعتمدة.'
-    ];
+    return [];
   }
 
   const points = [];
@@ -935,18 +975,21 @@ export function aggregateVisitAchievements(audit = null) {
     const dueClause = sem.dueDate ? ` (الموعد: ${sem.dueDate})` : '';
 
     if (sem.nature === 'achievement') {
-      // قاعدة أ: قسم إنجاز صرف (Pure Achievement)
-      let achBody = formatArabicVmAction(sem.primaryAchievement || 'تنسيق وترتيب المعروضات وفق معايير الهوية', null);
-      if (sem.resolvedSubs.length > 0 && sem.isOnlyResolved) {
+      // قاعدة أ: قسم إنجاز صرف بناءً على البيانات الموثقة فقط
+      let achBody = sem.primaryAchievement ? formatArabicVmAction(sem.primaryAchievement, null) : '';
+      if (!achBody && sem.resolvedSubs.length > 0 && sem.isOnlyResolved) {
+        achBody = `تم التوثيق الميداني (${sem.resolvedSubs.join('، ')})`;
+      } else if (achBody && sem.resolvedSubs.length > 0 && sem.isOnlyResolved) {
         achBody += ` (${sem.resolvedSubs.join('، ')})`;
       }
+      if (!achBody) return;
       points.push(cleanSummaryPointText(`${sem.cleanTitle}: ${achBody}.`));
       return;
     }
 
     if (sem.nature === 'dual') {
       // قاعدة ب: قسم ثنائي الطبيعة (Dual-Nature: إنجاز منفذ + تكليف متابعة)
-      const achBody = formatArabicVmAction(sem.primaryAchievement, null);
+      const achBody = sem.primaryAchievement ? formatArabicVmAction(sem.primaryAchievement, null) : '';
 
       let rawDirective = sem.primaryPending || 'متابعة المعايير اليومية والتشغيلية';
       const isGeneric = genericDirectivePatterns.some(p => rawDirective.includes(p));
@@ -959,7 +1002,9 @@ export function aggregateVisitAchievements(audit = null) {
       }
 
       const directiveLabel = sem.isAction ? 'طلب صيانة/إدارة' : 'تكليف متابعة';
-      const fullDual = `${sem.cleanTitle}: ${achBody}. | ${directiveLabel} لـ (${sem.assignee}): ${rawDirective}${dueClause}.`;
+      const fullDual = achBody
+        ? `${sem.cleanTitle}: ${achBody}. | ${directiveLabel} لـ (${sem.assignee}): ${rawDirective}${dueClause}.`
+        : `${sem.cleanTitle}: ${directiveLabel} لـ (${sem.assignee}): ${rawDirective}${dueClause}.`;
       points.push(cleanSummaryPointText(fullDual));
       return;
     }
@@ -1052,7 +1097,7 @@ function renderSingleStatusBadge(statusKey, sec = null, isPrint = false) {
 
   const css = isPrint ? cfg.printBadgeClass : cfg.badgeClass;
   return `<span class="${css} text-[10px] md:text-[11px] px-3 py-1 rounded-full inline-flex items-center gap-1.5 shrink-0 shadow-sm font-bold select-none" dir="rtl">
-    <span>${displayText}</span>
+    <span>${escapeHtml(displayText)}</span>
   </span>`;
 }
 
@@ -1075,7 +1120,7 @@ export function showToast(message, type = 'info') {
   toast.className = `border ${borderCol} px-4 py-2 rounded-full text-xs font-bold shadow-2xl flex items-center gap-2 pointer-events-auto backdrop-blur-md transition-all duration-300 transform animate-in slide-in-from-top-2`;
   toast.innerHTML = `
     <i data-lucide="${icon}" class="w-4 h-4 shrink-0 text-emerald-400"></i>
-    <span class="tracking-wide">${message}</span>
+    <span class="tracking-wide">${escapeHtml(message)}</span>
   `;
 
   container.appendChild(toast);
@@ -1128,7 +1173,7 @@ export function showModalInlineFeedback(text, type = 'success') {
   feedback.className = `p-2.5 my-2 border ${bgClass} text-xs font-bold rounded-xl text-center shadow-lg transition-all duration-300 flex items-center justify-center gap-2`;
   feedback.innerHTML = `
     <i data-lucide="${iconName}" class="w-4 h-4 shrink-0 ${type === 'loading' ? 'animate-spin' : ''}"></i>
-    <span>${text}</span>
+    <span>${escapeHtml(text)}</span>
   `;
   feedback.style.display = 'flex';
   feedback.style.opacity = '1';
@@ -1272,12 +1317,13 @@ export function syncBrandingUI() {
   // 3. الشعار الرسمي الموسط في الترويسة
   const printLogoImg = document.getElementById('print-header-logo-img');
   const logoContainer = document.getElementById('print-header-logo-container');
+  const safeLogoUrl = safeImgSrc(branding.logoData, '/assets/alshiak_logo_2x.png');
   if (printLogoImg) {
-    printLogoImg.src = branding.logoData || '/assets/alshiak_logo_2x.png';
+    printLogoImg.src = safeLogoUrl;
     printLogoImg.alt = branding.companyName || 'الشعار الرسمي';
   } else if (logoContainer) {
     logoContainer.innerHTML = `
-      <img id="print-header-logo-img" src="${branding.logoData || '/assets/alshiak_logo_2x.png'}" alt="${branding.companyName || 'الشعار الرسمي'}" class="max-h-12 max-w-[210px] w-auto h-auto object-contain drop-shadow-sm" />
+      <img id="print-header-logo-img" src="${escapeHtml(safeLogoUrl)}" alt="${escapeHtml(branding.companyName || 'الشعار الرسمي')}" class="max-h-12 max-w-[210px] w-auto h-auto object-contain drop-shadow-sm" />
     `;
   }
 
@@ -1358,12 +1404,18 @@ export function renderVisitSummary() {
     lineHeight = '1.35';
     rowGap = '2.5mm';
     badgeSize = 'w-3.5 h-3.5 text-[9px]';
-  } else {
-    // أكثر من 10 أقسام (حتى 15 قسماً)
+  } else if (count <= 13) {
+    // من 11 إلى 13 نقطة
     fontSize = '9.8px';
     lineHeight = '1.25';
     rowGap = '1.8mm';
     badgeSize = 'w-3 h-3 text-[8px]';
+  } else {
+    // 14 نقطة فأكثر: تقليص مدمج متدرج لاحتواء النقاط بوضوح دون قص
+    fontSize = '9px';
+    lineHeight = '1.18';
+    rowGap = '1.1mm';
+    badgeSize = 'w-3 h-3 text-[7.5px]';
   }
 
   container.style.gap = rowGap;
@@ -1401,8 +1453,9 @@ export function updateBrandingLivePreview(tempOverrides = null) {
   }
 
   if (previewLogo) {
-    if (branding.logoData) {
-      previewLogo.innerHTML = `<img src="${branding.logoData}" alt="شعار الشركة" class="max-h-12 max-w-[130px] w-auto h-auto object-contain rounded" />`;
+    const safePreviewUrl = safeImgSrc(branding.logoData, '');
+    if (safePreviewUrl) {
+      previewLogo.innerHTML = `<img src="${escapeHtml(safePreviewUrl)}" alt="شعار الشركة" class="max-h-12 max-w-[130px] w-auto h-auto object-contain rounded" />`;
     } else {
       previewLogo.innerHTML = `
         <div class="w-10 h-10 rounded-lg bg-slate-900 text-amber-400 border border-amber-500/40 flex items-center justify-center font-black text-sm">
@@ -1432,7 +1485,7 @@ export function populateBranchSelect() {
 
   if (branches.length === 0) {
     if (currentAudit.branchName) {
-      branchSelect.innerHTML = `<option value="${currentAudit.branchName}" selected>${currentAudit.branchName}</option>`;
+      branchSelect.innerHTML = `<option value="${escapeHtml(currentAudit.branchName)}" selected>${escapeHtml(currentAudit.branchName)}</option>`;
     } else {
       branchSelect.innerHTML = '<option value="">-- لا توجد فروع متاحة --</option>';
     }
@@ -1457,7 +1510,7 @@ export function populateBranchSelect() {
     const name = typeof b === 'string' ? b : (b.name || '');
     const id = typeof b === 'object' && b.id ? b.id : '';
     const selected = (name === currentAudit.branchName) ? 'selected' : '';
-    html += `<option value="${name}" data-id="${id}" ${selected}>${name}</option>`;
+    html += `<option value="${escapeHtml(name)}" data-id="${escapeHtml(id)}" ${selected}>${escapeHtml(name)}</option>`;
   });
 
   branchSelect.innerHTML = html;
@@ -1474,7 +1527,7 @@ export function populateSpecialistSelect() {
   if (activeUser && activeUser.role === 'specialist') {
     const spName = activeUser.displayName || activeUser.username;
     currentAudit.auditorName = spName;
-    specialistSelect.innerHTML = `<option value="${spName}" selected>${spName}</option>`;
+    specialistSelect.innerHTML = `<option value="${escapeHtml(spName)}" selected>${escapeHtml(spName)}</option>`;
     specialistSelect.value = spName;
     specialistSelect.disabled = true;
     return;
@@ -1493,7 +1546,7 @@ export function populateSpecialistSelect() {
 
   if (fullList.length === 0) {
     if (currentAudit.auditorName) {
-      specialistSelect.innerHTML = `<option value="${currentAudit.auditorName}" selected>${currentAudit.auditorName}</option>`;
+      specialistSelect.innerHTML = `<option value="${escapeHtml(currentAudit.auditorName)}" selected>${escapeHtml(currentAudit.auditorName)}</option>`;
     } else {
       specialistSelect.innerHTML = '<option value="">-- أضف أخصائياً من زر (⚙️ إدارة الأخصائيين) --</option>';
     }
@@ -1505,7 +1558,7 @@ export function populateSpecialistSelect() {
     const name = typeof s === 'string' ? s : (s.name || '');
     const id = typeof s === 'object' && s.id ? s.id : '';
     const selected = (name === currentAudit.auditorName) ? 'selected' : '';
-    html += `<option value="${name}" data-id="${id}" ${selected}>${name}</option>`;
+    html += `<option value="${escapeHtml(name)}" data-id="${escapeHtml(id)}" ${selected}>${escapeHtml(name)}</option>`;
   });
 
   specialistSelect.innerHTML = html;
@@ -1579,12 +1632,12 @@ export function renderModalList(targetTab = null) {
                   <i data-lucide="store" class="w-3.5 h-3.5"></i>
                 </div>
                 <div class="min-w-0 flex items-center gap-1.5 flex-wrap">
-                  <span class="text-xs text-slate-100 truncate ${isCurrent ? 'font-bold text-gold-400' : 'font-medium'}">${name}</span>
-                  ${id ? `<span class="text-[9px] font-mono text-slate-500 bg-corp-900 px-1 py-0.2 rounded border border-corp-800" title="معرف D1">${id}</span>` : ''}
+                  <span class="text-xs text-slate-100 truncate ${isCurrent ? 'font-bold text-gold-400' : 'font-medium'}">${escapeHtml(name)}</span>
+                  ${id ? `<span class="text-[9px] font-mono text-slate-500 bg-corp-900 px-1 py-0.2 rounded border border-corp-800" title="معرف D1">${escapeHtml(id)}</span>` : ''}
                 </div>
                 ${isCurrent ? `<span class="bg-gold-500/20 text-gold-400 border border-gold-500/30 text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-gold-400"></span>المعرض المحدد</span>` : ''}
               </div>
-              <button type="button" onclick="deleteEntity('branches', '${id}')" class="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition active:scale-90 cursor-pointer" title="حذف الفرع">
+              <button type="button" onclick="deleteEntity('branches', '${encodeJsArg(id)}')" class="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition active:scale-90 cursor-pointer" title="حذف الفرع">
                 <i data-lucide="trash-2" class="w-4 h-4"></i>
               </button>
             </div>
@@ -1617,12 +1670,12 @@ export function renderModalList(targetTab = null) {
                   <i data-lucide="user-check" class="w-3.5 h-3.5"></i>
                 </div>
                 <div class="min-w-0 flex items-center gap-1.5 flex-wrap">
-                  <span class="text-xs text-slate-100 truncate ${isCurrent ? 'font-bold text-emerald-400' : 'font-medium'}">${name}</span>
-                  ${id ? `<span class="text-[9px] font-mono text-slate-500 bg-corp-900 px-1 py-0.2 rounded border border-corp-800" title="معرف D1">${id}</span>` : ''}
+                  <span class="text-xs text-slate-100 truncate ${isCurrent ? 'font-bold text-emerald-400' : 'font-medium'}">${escapeHtml(name)}</span>
+                  ${id ? `<span class="text-[9px] font-mono text-slate-500 bg-corp-900 px-1 py-0.2 rounded border border-corp-800" title="معرف D1">${escapeHtml(id)}</span>` : ''}
                 </div>
                 ${isCurrent ? `<span class="bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>المسؤول النشط</span>` : ''}
               </div>
-              <button type="button" onclick="deleteEntity('specialists', '${id}')" class="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition active:scale-90 cursor-pointer" title="حذف الأخصائي">
+              <button type="button" onclick="deleteEntity('specialists', '${encodeJsArg(id)}')" class="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition active:scale-90 cursor-pointer" title="حذف الأخصائي">
                 <i data-lucide="trash-2" class="w-4 h-4"></i>
               </button>
             </div>
@@ -1656,12 +1709,12 @@ export function renderModalList(targetTab = null) {
               <div class="flex items-center gap-2 min-w-0">
                 <i data-lucide="${iconName}" class="w-3.5 h-3.5 ${iconColor} shrink-0"></i>
                 <div class="min-w-0 flex items-center gap-1.5 flex-wrap">
-                  <span class="text-xs text-slate-200 truncate ${isCurrent ? 'font-bold text-gold-300' : ''}">${name}</span>
-                  ${id ? `<span class="text-[9px] font-mono text-slate-500 bg-corp-900 px-1 py-0.2 rounded border border-corp-800">${id}</span>` : ''}
+                  <span class="text-xs text-slate-200 truncate ${isCurrent ? 'font-bold text-gold-300' : ''}">${escapeHtml(name)}</span>
+                  ${id ? `<span class="text-[9px] font-mono text-slate-500 bg-corp-900 px-1 py-0.2 rounded border border-corp-800">${escapeHtml(id)}</span>` : ''}
                 </div>
                 ${isCurrent ? `<span class="${activeBadgeClass} text-[10px] font-bold px-1.5 py-0.5 rounded border">${activeBadgeText}</span>` : ''}
               </div>
-              <button type="button" onclick="deleteEntity('${activeTab}', '${id || index}')" class="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition" title="حذف">
+              <button type="button" onclick="deleteEntity('${encodeJsArg(activeTab)}', '${encodeJsArg(id || index)}')" class="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition" title="حذف">
                 <i data-lucide="trash-2" class="w-4 h-4"></i>
               </button>
             </div>
@@ -1719,12 +1772,12 @@ export function renderInlineDrawerList() {
           <div class="flex items-center gap-2 min-w-0">
             <i data-lucide="${iconName}" class="w-3.5 h-3.5 ${iconColor} shrink-0"></i>
             <div class="min-w-0 flex items-center gap-1.5 flex-wrap">
-              <span class="text-xs text-slate-200 truncate ${isCurrent ? 'font-bold text-gold-300' : ''}">${name}</span>
-              ${id ? `<span class="text-[9px] font-mono text-slate-500 bg-corp-950 px-1 py-0.2 rounded border border-corp-800">${id}</span>` : ''}
+              <span class="text-xs text-slate-200 truncate ${isCurrent ? 'font-bold text-gold-300' : ''}">${escapeHtml(name)}</span>
+              ${id ? `<span class="text-[9px] font-mono text-slate-500 bg-corp-950 px-1 py-0.2 rounded border border-corp-800">${escapeHtml(id)}</span>` : ''}
             </div>
             ${isCurrent ? `<span class="${activeBadgeClass} text-[10px] font-bold px-1.5 py-0.2 rounded border">${activeBadgeText}</span>` : ''}
           </div>
-          <button type="button" onclick="deleteInlineEntity('${modalState.currentDrawerTab}', '${id || index}')" class="p-1 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition cursor-pointer" title="حذف">
+          <button type="button" onclick="deleteInlineEntity('${encodeJsArg(modalState.currentDrawerTab)}', '${encodeJsArg(id || index)}')" class="p-1 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition cursor-pointer" title="حذف">
             <i data-lucide="trash-2" class="w-4 h-4"></i>
           </button>
         </div>
@@ -1750,7 +1803,7 @@ export function populateSectionTypeSelect(selectedVal = null) {
   let html = '';
   sections.forEach(sec => {
     const isSelected = (sec === currentVal);
-    html += `<option value="${sec.replace(/"/g, '&quot;')}" ${isSelected ? 'selected' : ''}>${sec}</option>`;
+    html += `<option value="${escapeHtml(sec)}" ${isSelected ? 'selected' : ''}>${escapeHtml(sec)}</option>`;
   });
   html += `<option value="__custom_section__" ${currentVal === '__custom_section__' ? 'selected' : ''}>+ تصنيف أو زاوية مخصصة...</option>`;
 
@@ -1782,8 +1835,8 @@ export function renderCategoryChecklist(categoryName) {
 
   container.innerHTML = standards.map((std, idx) => {
     const isChecked = modalState.activeModalChecklist.includes(std);
-    const escapedStd = std.replace(/'/g, "\\'").replace(/"/g, '&quot;');
-    const escapedCat = effectiveCategory.replace(/'/g, "\\'").replace(/"/g, '&quot;');
+    const jsStd = encodeJsArg(std);
+    const jsCat = encodeJsArg(effectiveCategory);
 
     return `
       <div class="group relative rounded-xl text-[11px] font-semibold border transition flex items-center justify-between gap-1.5 p-1.5 ${
@@ -1791,19 +1844,19 @@ export function renderCategoryChecklist(categoryName) {
           ? 'bg-gold-500/15 border-gold-400 text-gold-300 ring-1 ring-gold-500 shadow-sm'
           : 'bg-corp-900 border-corp-800 text-slate-300 hover:border-corp-700'
       }">
-        <button type="button" onclick="toggleChecklistItem('${escapedStd}')" class="flex-1 text-right flex items-start gap-2 min-w-0 py-0.5">
+        <button type="button" onclick="toggleChecklistItem('${jsStd}')" class="flex-1 text-right flex items-start gap-2 min-w-0 py-0.5">
           <span class="w-4 h-4 rounded-md flex items-center justify-center shrink-0 mt-0.5 border ${
             isChecked
               ? 'bg-gold-500 text-slate-950 border-gold-400 font-black text-xs'
               : 'border-corp-700 bg-corp-950 text-transparent'
           }">✓</span>
-          <span class="leading-snug break-words">${std}</span>
+          <span class="leading-snug break-words">${escapeHtml(std)}</span>
         </button>
         <div class="flex items-center gap-0.5 shrink-0 pr-1">
-          <button type="button" onclick="openEditStandardModal('${escapedCat}', '${escapedStd}')" class="p-1 text-slate-400 hover:text-gold-400 hover:bg-gold-500/10 rounded-lg transition" title="تعديل نص المعيار">
+          <button type="button" onclick="openEditStandardModal('${jsCat}', '${jsStd}')" class="p-1 text-slate-400 hover:text-gold-400 hover:bg-gold-500/10 rounded-lg transition" title="تعديل نص المعيار">
             <i data-lucide="pencil" class="w-3 h-3"></i>
           </button>
-          <button type="button" onclick="confirmDeleteStandard('${escapedCat}', '${escapedStd}')" class="p-1 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition" title="حذف المعيار">
+          <button type="button" onclick="confirmDeleteStandard('${jsCat}', '${jsStd}')" class="p-1 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition" title="حذف المعيار">
             <i data-lucide="trash-2" class="w-3 h-3"></i>
           </button>
         </div>
@@ -1844,24 +1897,24 @@ export function renderSectionManager() {
       sectionsListContainer.innerHTML = sections.map(sec => {
         const isSelected = (sec === currentSection);
         const standards = getSectionStandards(sec);
-        const escapedSec = sec.replace(/'/g, "\\'").replace(/"/g, '&quot;');
+        const jsSec = encodeJsArg(sec);
 
         return `
           <div class="px-3 py-2.5 rounded-xl border flex items-center justify-between gap-2 transition cursor-pointer ${
             isSelected 
               ? 'bg-gold-500/15 border-gold-500/60 text-gold-300 font-bold shadow-sm'
               : 'bg-corp-950/80 border-corp-800 text-slate-200 hover:border-corp-700'
-          }" onclick="selectManagerSection('${escapedSec}')">
+          }" onclick="selectManagerSection('${jsSec}')">
             <div class="min-w-0 flex-1 flex items-center gap-2">
               <i data-lucide="layout-grid" class="w-3.5 h-3.5 ${isSelected ? 'text-gold-400' : 'text-slate-500'} shrink-0"></i>
-              <span class="text-xs truncate">${sec}</span>
+              <span class="text-xs truncate">${escapeHtml(sec)}</span>
               <span class="text-[10px] font-bold px-1.5 py-0.2 rounded-full ${isSelected ? 'bg-gold-500/20 text-gold-300' : 'bg-corp-850 text-slate-400'}">${standards.length}</span>
             </div>
             <div class="flex items-center gap-1 shrink-0" onclick="event.stopPropagation();">
-              <button type="button" onclick="promptRenameSection('${escapedSec}')" class="p-1 text-slate-400 hover:text-gold-400 hover:bg-gold-500/10 rounded-lg transition" title="تعديل اسم القسم">
+              <button type="button" onclick="promptRenameSection('${jsSec}')" class="p-1 text-slate-400 hover:text-gold-400 hover:bg-gold-500/10 rounded-lg transition" title="تعديل اسم القسم">
                 <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
               </button>
-              <button type="button" onclick="confirmDeleteStoreSection('${escapedSec}')" class="p-1 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition" title="حذف القسم">
+              <button type="button" onclick="confirmDeleteStoreSection('${jsSec}')" class="p-1 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition" title="حذف القسم">
                 <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
               </button>
             </div>
@@ -1883,24 +1936,24 @@ export function renderSectionManager() {
       if (standards.length === 0) {
         standardsListContainer.innerHTML = `
           <div class="p-6 text-center text-xs text-slate-400 border border-dashed border-corp-800 rounded-xl bg-corp-950/40">
-            <span>لا توجد معايير مسجلة لقسم "${currentSection}". اكتب معياراً في الحقل أعلاه وأضفه.</span>
+            <span>لا توجد معايير مسجلة لقسم "${escapeHtml(currentSection)}". اكتب معياراً في الحقل أعلاه وأضفه.</span>
           </div>
         `;
       } else {
         standardsListContainer.innerHTML = standards.map((std, idx) => {
-          const escapedStd = std.replace(/'/g, "\\'").replace(/"/g, '&quot;');
-          const escapedSec = currentSection.replace(/'/g, "\\'").replace(/"/g, '&quot;');
+          const jsStd = encodeJsArg(std);
+          const jsSec = encodeJsArg(currentSection);
           return `
             <div class="px-3 py-2 bg-corp-950/90 border border-corp-800 rounded-xl flex items-center justify-between gap-2 hover:border-corp-700 transition">
               <div class="flex items-start gap-2 min-w-0 flex-1">
                 <span class="w-4 h-4 rounded bg-corp-850 text-gold-400 text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">#${idx + 1}</span>
-                <span class="text-xs text-slate-200 leading-snug break-words">${std}</span>
+                <span class="text-xs text-slate-200 leading-snug break-words">${escapeHtml(std)}</span>
               </div>
               <div class="flex items-center gap-1 shrink-0">
-                <button type="button" onclick="openEditStandardModal('${escapedSec}', '${escapedStd}')" class="p-1 text-slate-400 hover:text-gold-400 hover:bg-gold-500/10 rounded-lg transition" title="تعديل المعيار">
+                <button type="button" onclick="openEditStandardModal('${jsSec}', '${jsStd}')" class="p-1 text-slate-400 hover:text-gold-400 hover:bg-gold-500/10 rounded-lg transition" title="تعديل المعيار">
                   <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
                 </button>
-                <button type="button" onclick="confirmDeleteStandard('${escapedSec}', '${escapedStd}')" class="p-1 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition" title="حذف المعيار">
+                <button type="button" onclick="confirmDeleteStandard('${jsSec}', '${jsStd}')" class="p-1 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition" title="حذف المعيار">
                   <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                 </button>
               </div>
@@ -2079,16 +2132,25 @@ export function renderAuditCards(customSections = null) {
     const tagsHtml = (sec.tags || []).map(t => `
       <span class="bg-corp-900 border border-corp-700/80 text-gold-400 text-[11px] px-2.5 py-1 rounded-full font-medium inline-flex items-center gap-1 shadow-xs">
         <i data-lucide="tag" class="w-3 h-3 text-gold-500"></i>
-        <span>${t}</span>
+        <span>${escapeHtml(t)}</span>
       </span>
     `).join('');
 
     const statusBadgeHtml = getStatusBadgeHtml(sec);
-    const hasBoth = sec.beforeImg && sec.afterImg && !sec.beforeImg.includes('placehold.co') && !sec.afterImg.includes('placehold.co');
+    const safeBefore = safeImgSrc(sec.beforeImg, '');
+    const safeAfter = safeImgSrc(sec.afterImg, '');
+    const hasBoth = safeBefore && safeAfter && !safeBefore.includes('placehold.co') && !safeAfter.includes('placehold.co');
     const isSlider = hasBoth && modalState.cardViewModes[sec.id] === 'slider';
     const beforeStyle = getImageTransformStyle(sec.beforeConfig);
     const afterStyle = getImageTransformStyle(sec.afterConfig);
     const panoStyle = getImageTransformStyle(sec.afterConfig || sec.beforeConfig);
+    const jsSecId = encodeJsArg(sec.id);
+    const jsTitle = encodeJsArg(sec.title);
+    const escBefore = escapeHtml(safeBefore);
+    const escAfter = escapeHtml(safeAfter);
+    const jsBefore = encodeJsArg(safeBefore);
+    const jsAfter = encodeJsArg(safeAfter);
+    const jsPano = encodeJsArg(safeAfter || safeBefore);
 
     card.innerHTML = `
       <!-- 1. ترويسة بطاقة القسم: توسيط الرقم والاسم في منتصف السطر مع حفظ توازن الأزرار -->
@@ -2096,7 +2158,7 @@ export function renderAuditCards(customSections = null) {
         <div class="hidden sm:flex w-24"></div>
         <div class="flex items-center justify-center gap-2.5 mx-auto text-center">
           <span class="w-7 h-7 rounded-lg bg-corp-800 text-gold-400 font-black text-xs flex items-center justify-center border border-corp-700 shadow-sm">#${idx + 1}</span>
-          <h3 class="font-black text-sm md:text-base text-white tracking-tight text-center">${sec.title}</h3>
+          <h3 class="font-black text-sm md:text-base text-white tracking-tight text-center">${escapeHtml(sec.title)}</h3>
         </div>
         <div class="flex items-center gap-1.5 shrink-0">
           <button onclick="moveSection(${idx}, -1)" ${idx === 0 ? 'disabled class="opacity-30 p-1.5"' : 'class="text-slate-400 hover:text-white p-1.5 hover:bg-corp-800 rounded-lg"'} title="نقل لأعلى">
@@ -2105,10 +2167,10 @@ export function renderAuditCards(customSections = null) {
           <button onclick="moveSection(${idx}, 1)" ${idx === currentAudit.sections.length - 1 ? 'disabled class="opacity-30 p-1.5"' : 'class="text-slate-400 hover:text-white p-1.5 hover:bg-corp-800 rounded-lg"'} title="نقل لأسفل">
             <i data-lucide="arrow-down" class="w-4 h-4"></i>
           </button>
-          <button onclick="editSectionEntry('${sec.id}')" class="text-slate-300 hover:text-gold-400 p-1.5 hover:bg-corp-800 rounded-lg" title="تعديل">
+          <button onclick="editSectionEntry('${jsSecId}')" class="text-slate-300 hover:text-gold-400 p-1.5 hover:bg-corp-800 rounded-lg" title="تعديل">
             <i data-lucide="edit-3" class="w-4 h-4"></i>
           </button>
-          <button onclick="deleteSectionEntry('${sec.id}')" class="text-rose-400 hover:text-rose-300 p-1.5 hover:bg-rose-950/40 rounded-lg" title="حذف">
+          <button onclick="deleteSectionEntry('${jsSecId}')" class="text-rose-400 hover:text-rose-300 p-1.5 hover:bg-rose-950/40 rounded-lg" title="حذف">
             <i data-lucide="trash-2" class="w-4 h-4"></i>
           </button>
         </div>
@@ -2123,13 +2185,13 @@ export function renderAuditCards(customSections = null) {
       <!-- شريط التحكم بنمط العرض والتأشير -->
       <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
         ${hasBoth ? `
-          <button type="button" onclick="toggleCardViewMode('${sec.id}')" class="text-[11px] px-2.5 py-1 rounded-lg border flex items-center gap-1.5 font-bold transition ${isSlider ? 'bg-gold-500 text-slate-950 border-gold-400 shadow' : 'bg-corp-950 text-slate-400 border-corp-800 hover:text-white'}">
+          <button type="button" onclick="toggleCardViewMode('${jsSecId}')" class="text-[11px] px-2.5 py-1 rounded-lg border flex items-center gap-1.5 font-bold transition ${isSlider ? 'bg-gold-500 text-slate-950 border-gold-400 shadow' : 'bg-corp-950 text-slate-400 border-corp-800 hover:text-white'}">
             <i data-lucide="${isSlider ? 'layout-grid' : 'columns'}" class="w-3.5 h-3.5"></i>
             <span>${isSlider ? 'عرض جنباً إلى جنب' : 'مقارنة منزلقة تفاعلية ↔'}</span>
           </button>
         ` : '<div></div>'}
         
-        <button type="button" onclick="openAnnotatorForSection('${sec.id}')" class="text-[11px] px-2.5 py-1 rounded-lg border border-rose-500/40 bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 flex items-center gap-1.5 font-bold transition active:scale-95">
+        <button type="button" onclick="openAnnotatorForSection('${jsSecId}')" class="text-[11px] px-2.5 py-1 rounded-lg border border-rose-500/40 bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 flex items-center gap-1.5 font-bold transition active:scale-95">
           <i data-lucide="pen-tool" class="w-3.5 h-3.5 text-rose-400"></i>
           <span>أشر على صورة قبل</span>
         </button>
@@ -2137,25 +2199,25 @@ export function renderAuditCards(customSections = null) {
 
       <!-- عرض الصور: وفق نمط التخطيط (بانوراما عريضة / بانوراما مكدسة / مقارنة جانبية) -->
       ${isSlider ? `
-        <div class="relative w-full aspect-video rounded-xl overflow-hidden select-none bg-corp-950 border border-corp-800 mb-3 shadow-inner" id="slider-box-${sec.id}">
-          <img src="${sec.afterImg}" class="absolute inset-0 w-full h-full object-cover pointer-events-none">
+        <div class="relative w-full aspect-video rounded-xl overflow-hidden select-none bg-corp-950 border border-corp-800 mb-3 shadow-inner" id="slider-box-${escapeHtml(sec.id)}">
+          <img src="${escAfter}" class="absolute inset-0 w-full h-full object-cover pointer-events-none">
           <div class="absolute top-2 left-1/2 -translate-x-1/2 z-10 pointer-events-none flex items-center justify-center px-3 py-0.5 rounded-full bg-[#064e3b]/90 text-emerald-200 border border-emerald-500/50 shadow text-[10px] font-bold select-none" dir="ltr">
             <span>After</span>
           </div>
 
-          <img id="slider-before-img-${sec.id}" src="${sec.beforeImg}" class="absolute inset-0 w-full h-full object-cover pointer-events-none z-10" style="clip-path: polygon(0 0, 50% 0, 50% 100%, 0 100%);">
+          <img id="slider-before-img-${escapeHtml(sec.id)}" src="${escBefore}" class="absolute inset-0 w-full h-full object-cover pointer-events-none z-10" style="clip-path: polygon(0 0, 50% 0, 50% 100%, 0 100%);">
           <div class="absolute top-2 right-4 z-20 pointer-events-none flex items-center justify-center px-3 py-0.5 rounded-full bg-[#881337]/90 text-rose-200 border border-rose-500/50 shadow text-[10px] font-bold select-none" dir="ltr">
             <span>Before</span>
           </div>
 
-          <div id="slider-handle-${sec.id}" class="absolute top-0 bottom-0 pointer-events-none z-20 flex items-center justify-center -translate-x-1/2" style="left: 50%;">
+          <div id="slider-handle-${escapeHtml(sec.id)}" class="absolute top-0 bottom-0 pointer-events-none z-20 flex items-center justify-center -translate-x-1/2" style="left: 50%;">
             <div class="w-0.5 h-full bg-gold-400 shadow-xl"></div>
             <div class="absolute w-8 h-8 bg-gold-500 text-slate-950 rounded-full shadow-2xl flex items-center justify-center border-2 border-slate-900 font-black text-xs">
               ↔
             </div>
           </div>
 
-          <input type="range" min="0" max="100" value="50" oninput="updateSliderPosition('${sec.id}', this.value)" class="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize z-30" style="margin: 0; padding: 0;">
+          <input type="range" min="0" max="100" value="50" oninput="updateSliderPosition('${jsSecId}', this.value)" class="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize z-30" style="margin: 0; padding: 0;">
         </div>
       ` : (sec.layoutType === 'dual_panorama' ? `
         <!-- عرض بانوراما مزدوجة مرنة (خيارات: متجانبتان أفقياً أو فوق بعضهما عمودياً) -->
@@ -2163,20 +2225,20 @@ export function renderAuditCards(customSections = null) {
           <div class="flex justify-center w-full mb-1.5">
             <div class="inline-flex items-center justify-center px-4 py-1 rounded-full bg-slate-900 text-amber-300 border border-amber-500 shadow-md text-xs font-black tracking-wide select-none" dir="rtl">
               <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse mr-1"></span>
-              <span>${sec.panoramaTitle ? sec.panoramaTitle : 'عرض بانورامي مزدوج (Dual Panorama View)'}</span>
+              <span>${sec.panoramaTitle ? escapeHtml(sec.panoramaTitle) : 'عرض بانورامي مزدوج (Dual Panorama View)'}</span>
             </div>
           </div>
           ${sec.panoramaOrientation === 'stacked_vertical' ? `
             <div class="space-y-3">
-              <div class="relative rounded-2xl overflow-hidden border border-amber-500/40 bg-corp-950 aspect-[21/9] sm:aspect-[16/7] w-full group cursor-pointer shadow-md" onclick="openLightbox('${sec.beforeImg}', '${sec.title} - Panorama 1')">
-                <img src="${sec.beforeImg || 'https://placehold.co/1200x500/0f172a/94a3b8?text=Panorama+1'}" style="${beforeStyle}" class="w-full h-full object-cover transition duration-300">
+              <div class="relative rounded-2xl overflow-hidden border border-amber-500/40 bg-corp-950 aspect-[21/9] sm:aspect-[16/7] w-full group cursor-pointer shadow-md" onclick="openLightbox('${jsBefore}', '${jsTitle} - Panorama 1')">
+                <img src="${escBefore || 'https://placehold.co/1200x500/0f172a/94a3b8?text=Panorama+1'}" style="${beforeStyle}" class="w-full h-full object-cover transition duration-300">
                 <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-semibold gap-1">
                   <i data-lucide="zoom-in" class="w-4 h-4"></i>
                   <span>تكبير بانوراما 1</span>
                 </div>
               </div>
-              <div class="relative rounded-2xl overflow-hidden border border-amber-500/40 bg-corp-950 aspect-[21/9] sm:aspect-[16/7] w-full group cursor-pointer shadow-md" onclick="openLightbox('${sec.afterImg}', '${sec.title} - Panorama 2')">
-                <img src="${sec.afterImg || 'https://placehold.co/1200x500/0f172a/94a3b8?text=Panorama+2'}" style="${afterStyle}" class="w-full h-full object-cover transition duration-300">
+              <div class="relative rounded-2xl overflow-hidden border border-amber-500/40 bg-corp-950 aspect-[21/9] sm:aspect-[16/7] w-full group cursor-pointer shadow-md" onclick="openLightbox('${jsAfter}', '${jsTitle} - Panorama 2')">
+                <img src="${escAfter || 'https://placehold.co/1200x500/0f172a/94a3b8?text=Panorama+2'}" style="${afterStyle}" class="w-full h-full object-cover transition duration-300">
                 <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-semibold gap-1">
                   <i data-lucide="zoom-in" class="w-4 h-4"></i>
                   <span>تكبير بانوراما 2</span>
@@ -2185,15 +2247,15 @@ export function renderAuditCards(customSections = null) {
             </div>
           ` : `
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div class="relative rounded-2xl overflow-hidden border border-amber-500/40 bg-corp-950 aspect-[16/9] w-full group cursor-pointer shadow-md" onclick="openLightbox('${sec.beforeImg}', '${sec.title} - Panorama 1')">
-                <img src="${sec.beforeImg || 'https://placehold.co/1200x675/0f172a/94a3b8?text=Panorama+1'}" style="${beforeStyle}" class="w-full h-full object-cover transition duration-300">
+              <div class="relative rounded-2xl overflow-hidden border border-amber-500/40 bg-corp-950 aspect-[16/9] w-full group cursor-pointer shadow-md" onclick="openLightbox('${jsBefore}', '${jsTitle} - Panorama 1')">
+                <img src="${escBefore || 'https://placehold.co/1200x675/0f172a/94a3b8?text=Panorama+1'}" style="${beforeStyle}" class="w-full h-full object-cover transition duration-300">
                 <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-semibold gap-1">
                   <i data-lucide="zoom-in" class="w-4 h-4"></i>
                   <span>تكبير بانوراما 1</span>
                 </div>
               </div>
-              <div class="relative rounded-2xl overflow-hidden border border-amber-500/40 bg-corp-950 aspect-[16/9] w-full group cursor-pointer shadow-md" onclick="openLightbox('${sec.afterImg}', '${sec.title} - Panorama 2')">
-                <img src="${sec.afterImg || 'https://placehold.co/1200x675/0f172a/94a3b8?text=Panorama+2'}" style="${afterStyle}" class="w-full h-full object-cover transition duration-300">
+              <div class="relative rounded-2xl overflow-hidden border border-amber-500/40 bg-corp-950 aspect-[16/9] w-full group cursor-pointer shadow-md" onclick="openLightbox('${jsAfter}', '${jsTitle} - Panorama 2')">
+                <img src="${escAfter || 'https://placehold.co/1200x675/0f172a/94a3b8?text=Panorama+2'}" style="${afterStyle}" class="w-full h-full object-cover transition duration-300">
                 <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-semibold gap-1">
                   <i data-lucide="zoom-in" class="w-4 h-4"></i>
                   <span>تكبير بانوراما 2</span>
@@ -2208,11 +2270,11 @@ export function renderAuditCards(customSections = null) {
           <div class="flex justify-center w-full mb-1.5">
             <div class="inline-flex items-center justify-center px-4 py-1 rounded-full bg-slate-900 text-amber-300 border border-amber-500 shadow-md text-xs font-black tracking-wide select-none" dir="rtl">
               <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse mr-1"></span>
-              <span>${sec.panoramaTitle ? sec.panoramaTitle : 'نظرة بانورامية شاملة (Panorama View)'}</span>
+              <span>${sec.panoramaTitle ? escapeHtml(sec.panoramaTitle) : 'نظرة بانورامية شاملة (Panorama View)'}</span>
             </div>
           </div>
-          <div class="relative rounded-2xl overflow-hidden border border-amber-500/40 bg-corp-950 aspect-[21/9] sm:aspect-[16/7] w-full group cursor-pointer shadow-md" onclick="openLightbox('${sec.afterImg || sec.beforeImg}', '${sec.title} - Panorama')">
-            <img src="${sec.afterImg || sec.beforeImg || 'https://placehold.co/1200x500/0f172a/94a3b8?text=No+Panorama+Image'}" style="${panoStyle}" class="w-full h-full object-cover transition duration-300">
+          <div class="relative rounded-2xl overflow-hidden border border-amber-500/40 bg-corp-950 aspect-[21/9] sm:aspect-[16/7] w-full group cursor-pointer shadow-md" onclick="openLightbox('${jsPano}', '${jsTitle} - Panorama')">
+            <img src="${escAfter || escBefore || 'https://placehold.co/1200x500/0f172a/94a3b8?text=No+Panorama+Image'}" style="${panoStyle}" class="w-full h-full object-cover transition duration-300">
             <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-semibold gap-1">
               <i data-lucide="zoom-in" class="w-4 h-4"></i>
               <span>تكبير البانوراما</span>
@@ -2225,7 +2287,7 @@ export function renderAuditCards(customSections = null) {
           ${sec.panoramaTitle ? `
             <div class="flex justify-center w-full mb-1">
               <div class="inline-flex items-center justify-center px-4 py-1 rounded-full bg-slate-900 text-amber-300 border border-amber-500 shadow-md text-xs font-black tracking-wide select-none" dir="rtl">
-                <span>${sec.panoramaTitle}</span>
+                <span>${escapeHtml(sec.panoramaTitle)}</span>
               </div>
             </div>
           ` : ''}
@@ -2235,8 +2297,8 @@ export function renderAuditCards(customSections = null) {
                 <span>Before</span>
               </div>
             </div>
-            <div class="relative rounded-2xl overflow-hidden border border-rose-500/40 bg-corp-950 aspect-[21/9] sm:aspect-[16/7] w-full group cursor-pointer shadow-md" onclick="openLightbox('${sec.beforeImg}', '${sec.title} - Before')">
-              <img src="${sec.beforeImg || 'https://placehold.co/1200x500/0f172a/94a3b8?text=No+Image'}" style="${beforeStyle}" class="w-full h-full object-cover transition duration-300">
+            <div class="relative rounded-2xl overflow-hidden border border-rose-500/40 bg-corp-950 aspect-[21/9] sm:aspect-[16/7] w-full group cursor-pointer shadow-md" onclick="openLightbox('${jsBefore}', '${jsTitle} - Before')">
+              <img src="${escBefore || 'https://placehold.co/1200x500/0f172a/94a3b8?text=No+Image'}" style="${beforeStyle}" class="w-full h-full object-cover transition duration-300">
               <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-semibold gap-1">
                 <i data-lucide="zoom-in" class="w-4 h-4"></i>
                 <span>تكبير الصورة</span>
@@ -2249,8 +2311,8 @@ export function renderAuditCards(customSections = null) {
                 <span>After</span>
               </div>
             </div>
-            <div class="relative rounded-2xl overflow-hidden border border-emerald-500/40 bg-corp-950 aspect-[21/9] sm:aspect-[16/7] w-full group cursor-pointer shadow-md" onclick="openLightbox('${sec.afterImg}', '${sec.title} - After')">
-              <img src="${sec.afterImg || 'https://placehold.co/1200x500/0f172a/94a3b8?text=No+Image'}" style="${afterStyle}" class="w-full h-full object-cover transition duration-300">
+            <div class="relative rounded-2xl overflow-hidden border border-emerald-500/40 bg-corp-950 aspect-[21/9] sm:aspect-[16/7] w-full group cursor-pointer shadow-md" onclick="openLightbox('${jsAfter}', '${jsTitle} - After')">
+              <img src="${escAfter || 'https://placehold.co/1200x500/0f172a/94a3b8?text=No+Image'}" style="${afterStyle}" class="w-full h-full object-cover transition duration-300">
               <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-semibold gap-1">
                 <i data-lucide="zoom-in" class="w-4 h-4"></i>
                 <span>تكبير الصورة</span>
@@ -2268,8 +2330,8 @@ export function renderAuditCards(customSections = null) {
                 <span>Before</span>
               </div>
             </div>
-            <div class="relative rounded-2xl overflow-hidden border border-rose-500/40 bg-corp-950 aspect-[16/10] sm:aspect-[4/3] group cursor-pointer shadow-md" onclick="openLightbox('${sec.beforeImg}', '${sec.title} - Before')">
-              <img src="${sec.beforeImg || 'https://placehold.co/600x400/0f172a/94a3b8?text=No+Image'}" style="${beforeStyle}" class="w-full h-full object-cover transition duration-300">
+            <div class="relative rounded-2xl overflow-hidden border border-rose-500/40 bg-corp-950 aspect-[16/10] sm:aspect-[4/3] group cursor-pointer shadow-md" onclick="openLightbox('${jsBefore}', '${jsTitle} - Before')">
+              <img src="${escBefore || 'https://placehold.co/600x400/0f172a/94a3b8?text=No+Image'}" style="${beforeStyle}" class="w-full h-full object-cover transition duration-300">
               <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-semibold gap-1">
                 <i data-lucide="zoom-in" class="w-4 h-4"></i>
                 <span>تكبير الصورة</span>
@@ -2284,8 +2346,8 @@ export function renderAuditCards(customSections = null) {
                 <span>After</span>
               </div>
             </div>
-            <div class="relative rounded-2xl overflow-hidden border border-emerald-500/40 bg-corp-950 aspect-[16/10] sm:aspect-[4/3] group cursor-pointer shadow-md" onclick="openLightbox('${sec.afterImg}', '${sec.title} - After')">
-              <img src="${sec.afterImg || 'https://placehold.co/600x400/0f172a/94a3b8?text=No+Image'}" style="${afterStyle}" class="w-full h-full object-cover transition duration-300">
+            <div class="relative rounded-2xl overflow-hidden border border-emerald-500/40 bg-corp-950 aspect-[16/10] sm:aspect-[4/3] group cursor-pointer shadow-md" onclick="openLightbox('${jsAfter}', '${jsTitle} - After')">
+              <img src="${escAfter || 'https://placehold.co/600x400/0f172a/94a3b8?text=No+Image'}" style="${afterStyle}" class="w-full h-full object-cover transition duration-300">
               <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-semibold gap-1">
                 <i data-lucide="zoom-in" class="w-4 h-4"></i>
                 <span>تكبير الصورة</span>
@@ -2309,14 +2371,14 @@ export function renderAuditCards(customSections = null) {
                 return `
                   <span class="bg-rose-500/10 text-rose-300 border border-rose-500/30 text-[10px] px-2 py-0.5 rounded-md flex items-center gap-1 font-medium">
                     <span class="inline-block w-1.5 h-1.5 rounded-full bg-rose-400 shrink-0"></span>
-                    <span>عدم التزام بـ: ${c}</span>
+                    <span>عدم التزام بـ: ${escapeHtml(c)}</span>
                   </span>
                 `;
               }
               return `
                 <span class="bg-gold-500/10 text-gold-300 border border-gold-500/20 text-[10px] px-2 py-0.5 rounded-md flex items-center gap-1 font-medium">
                   <span class="text-gold-400 font-bold">✓</span>
-                  <span>معيار مؤكد: ${c}</span>
+                  <span>معيار مؤكد: ${escapeHtml(c)}</span>
                 </span>
               `;
             }).join('')}
@@ -2325,33 +2387,42 @@ export function renderAuditCards(customSections = null) {
       ` : ''}
 
       <!-- صندوق متابعة وتكليف الإجراء والمهمة -->
-      ${(sec.status === 'store_followup' || sec.status === 'management_action') ? `
+      ${(() => {
+        const cStatuses = getSectionStatuses(sec);
+        const hasFollowup = cStatuses.includes('store_followup');
+        const hasMgmt = cStatuses.includes('management_action');
+        if (!hasFollowup && !hasMgmt) return '';
+        const boxTitle = (hasMgmt && hasFollowup)
+          ? 'مهمة متابعة للفرع + طلب صيانة / تدخل إداري'
+          : (hasMgmt ? 'طلب إجراء صيانة / تدخل إداري' : 'مهمة متابعة ملزمة للفرع');
+        return `
         <div class="mb-3.5 p-3 rounded-2xl border ${
-          sec.status === 'store_followup' 
-            ? 'bg-amber-950/40 border-amber-500/50 text-amber-200' 
-            : 'bg-rose-950/40 border-rose-500/50 text-rose-200'
+          hasMgmt
+            ? 'bg-rose-950/40 border-rose-500/50 text-rose-200'
+            : 'bg-amber-950/40 border-amber-500/50 text-amber-200'
         } text-xs shadow-md">
           <div class="flex items-center justify-between flex-wrap gap-2 pb-2 mb-2 border-b border-corp-800/80">
-            <span class="font-black flex items-center gap-1.5 ${sec.status === 'store_followup' ? 'text-amber-400' : 'text-rose-400'}">
-              <i data-lucide="${sec.status === 'store_followup' ? 'clock' : 'alert-triangle'}" class="w-4 h-4"></i>
-              <span>${sec.status === 'store_followup' ? 'مهمة متابعة ملزمة للفرع' : 'طلب إجراء صيانة / تدخل إداري'}</span>
+            <span class="font-black flex items-center gap-1.5 ${hasMgmt ? 'text-rose-400' : 'text-amber-400'}">
+              <i data-lucide="${hasMgmt ? 'alert-triangle' : 'clock'}" class="w-4 h-4"></i>
+              <span>${boxTitle}</span>
             </span>
-            <span class="text-[10px] px-2 py-0.5 rounded-full font-bold ${sec.status === 'store_followup' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40' : 'bg-rose-500/20 text-rose-300 border border-rose-500/40'}">
+            <span class="text-[10px] px-2 py-0.5 rounded-full font-bold ${hasMgmt ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40' : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'}">
               قيد المتابعة
             </span>
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
             <div class="flex items-center gap-1.5">
               <span class="text-slate-400 font-medium">👤 المسؤول عن التنفيذ:</span>
-              <span class="font-bold text-white bg-corp-950 px-2 py-0.5 rounded-lg border border-corp-800">${sec.actionAssignee || 'مدير المعرض'}</span>
+              <span class="font-bold text-white bg-corp-950 px-2 py-0.5 rounded-lg border border-corp-800">${escapeHtml(sec.actionAssignee || 'مدير المعرض')}</span>
             </div>
             <div class="flex items-center gap-1.5">
               <span class="text-slate-400 font-medium">📅 تاريخ الإنجاز المستهدف:</span>
-              <span class="font-bold text-gold-400 bg-corp-950 px-2 py-0.5 rounded-lg border border-corp-800">${sec.actionDueDate || 'خلال أسبوع'}</span>
+              <span class="font-bold text-gold-400 bg-corp-950 px-2 py-0.5 rounded-lg border border-corp-800">${escapeHtml(sec.actionDueDate || 'خلال أسبوع')}</span>
             </div>
           </div>
         </div>
-      ` : ''}
+      `;
+      })()}
 
 
       <!-- تفاصيل ومبررات التعديل الميداني كقائمة رأسية متسلسلة -->
@@ -2361,12 +2432,18 @@ export function renderAuditCards(customSections = null) {
           <span>الملاحظات والمبررات الميدانية:</span>
         </div>
         <div class="flex flex-col gap-1.5">
-          ${parseJustificationNotes(sec.notes).map(item => `
-            <div class="flex items-start gap-2 text-[11px] leading-relaxed">
-              <span class="w-3.5 h-3.5 rounded-full bg-gold-500/20 text-gold-400 border border-gold-500/40 flex items-center justify-center text-[8px] font-black shrink-0 mt-0.5">✔</span>
-              <span class="font-normal text-slate-200">${item}</span>
-            </div>
-          `).join('')}
+          ${(() => {
+            const notesList = parseJustificationNotes(sec.notes);
+            if (notesList.length === 0) {
+              return `<span class="text-[11px] text-slate-400 italic">لا توجد ملاحظات مدونة</span>`;
+            }
+            return notesList.map(item => `
+              <div class="flex items-start gap-2 text-[11px] leading-relaxed">
+                <span class="w-3.5 h-3.5 rounded-full bg-gold-500/20 text-gold-400 border border-gold-500/40 flex items-center justify-center text-[8px] font-black shrink-0 mt-0.5">✔</span>
+                <span class="font-normal text-slate-200">${escapeHtml(item)}</span>
+              </div>
+            `).join('');
+          })()}
         </div>
       </div>
     `;
@@ -2403,16 +2480,34 @@ export function renderPrintSections(customSections = null) {
     
     const tagsBadge = (sec.tags || []).map(t => `
       <span class="bg-white text-slate-800 border border-slate-300 text-[10px] px-2.5 py-0.5 rounded-full font-bold shadow-xs">
-        ${t}
+        ${escapeHtml(t)}
       </span>
     `).join(' ');
 
     const beforeStyle = getImageTransformStyle(sec.beforeConfig);
     const afterStyle = getImageTransformStyle(sec.afterConfig);
     const panoStyle = getImageTransformStyle(sec.afterConfig || sec.beforeConfig);
+    const escPrintBefore = escapeHtml(safeImgSrc(sec.beforeImg, ''));
+    const escPrintAfter = escapeHtml(safeImgSrc(sec.afterImg, ''));
+    const escPrintPano = escapeHtml(safeImgSrc(sec.afterImg || sec.beforeImg, ''));
 
     const isStackedMode = (sec.layoutType === 'stacked_panorama') || 
                           (sec.layoutType === 'dual_panorama' && sec.panoramaOrientation === 'stacked_vertical');
+    const justs = getDynamicJustifications(sec);
+    const checklistCount = (sec.checklist && sec.checklist.length) || 0;
+    const totalNotesChars = justs.reduce((sum, line) => sum + (line ? line.length : 0), 0) + (sec.checklist || []).join('').length;
+    const isUltraDense = justs.length >= 10 || checklistCount >= 8 || totalNotesChars >= 680;
+    const isDense = !isUltraDense && (justs.length >= 6 || checklistCount >= 5 || totalNotesChars >= 380);
+
+    const sideImgMaxH = isUltraDense ? '66mm' : (isDense ? '82mm' : '105mm');
+    const sideImgClass = isUltraDense ? 'print-img-side-by-side-ultra' : (isDense ? 'print-img-side-by-side-dense' : 'print-img-side-by-side');
+    const stackImgMaxH = isUltraDense ? '32mm' : (isDense ? '40mm' : '50mm');
+    const stackImgClass = isUltraDense ? 'print-img-stacked-ultra' : (isDense ? 'print-img-stacked-dense' : 'print-img-stacked');
+    const bottomGapClass = isUltraDense ? 'gap-[6mm] pt-[2mm] text-[9.5px]' : (isDense ? 'gap-[9mm] pt-[3mm] text-[10px]' : 'gap-[14mm] pt-[4mm] text-[11px]');
+    const justTextSize = isUltraDense ? 'text-[8.8px] leading-tight' : (isDense ? 'text-[9.3px] leading-snug' : 'text-[10px] leading-snug');
+    const chipTextSize = isUltraDense ? 'text-[8.2px] px-1 py-0.2' : 'text-[9px] px-1.5 py-0.5';
+
+    item.className = `print-page-section print-card print-break-inside-avoid border border-slate-200 rounded-xl ${isUltraDense ? 'p-2.5' : (isDense ? 'p-3' : 'p-4')} bg-white shadow-sm flex flex-col justify-between`;
 
     item.innerHTML = `
       <!-- 1. ترويسة القسم المكونة من سطرين متناسقين -->
@@ -2420,10 +2515,10 @@ export function renderPrintSections(customSections = null) {
         <!-- السطر الأول: رقم القسم واسمه موسطان في الأعلى -->
         <div class="flex items-center justify-center gap-2 mb-1 w-full text-center">
           <span class="w-6 h-6 rounded-lg bg-slate-900 text-amber-400 text-xs font-black flex items-center justify-center shrink-0 shadow-xs">${idx + 1}</span>
-          <h4 class="font-black text-slate-900 text-base md:text-lg tracking-tight m-0 text-center">${sec.title}</h4>
+          <h4 class="font-black text-slate-900 text-base md:text-lg tracking-tight m-0 text-center">${escapeHtml(sec.title)}</h4>
         </div>
         <!-- السطر الثاني: شريط مقسم يضم شارات الحالة على اليمين والوسوم على اليسار -->
-        <div class="flex items-center justify-between flex-wrap gap-2 pb-[4mm] border-b border-slate-100 w-full" dir="rtl">
+        <div class="flex items-center justify-between flex-wrap gap-2 ${isUltraDense ? 'pb-[2mm]' : 'pb-[4mm]'} border-b border-slate-100 w-full" dir="rtl">
           <div class="flex items-center gap-1.5 flex-wrap">
             ${getStatusBadgeHtml(sec, true)}
           </div>
@@ -2433,20 +2528,19 @@ export function renderPrintSections(customSections = null) {
         </div>
       </div>
 
-      <!-- 2. ساحة الصور الطبيعية بدون أي قص (True Uncropped Natural Images - contain + auto aspect ratio) -->
+      <!-- 2. ساحة الصور الطبيعية بدون أي قص نهائياً وحسب نمط العرض وكثافة الملاحظات -->
       ${isStackedMode ? `
-        <!-- وضع البانوراما المكدسة رأسياً (صفين فوق بعضهما) بحد أقصى 50mm للصورة لمنع أي تداخل -->
-        <div class="flex flex-col gap-[6mm] w-full items-center justify-center flex-1 my-auto overflow-hidden">
+        <div class="flex flex-col ${isUltraDense ? 'gap-[3mm]' : 'gap-[6mm]'} w-full items-center justify-center flex-1 my-auto">
           <!-- الصورة العلوية (قبل / صورة 1) -->
           <div class="relative inline-block max-w-full text-center">
             ${sec.panoramaTitle ? `
               <span class="absolute top-2 left-1/2 -translate-x-1/2 z-10 px-3 py-0.5 rounded-full bg-slate-900/90 text-amber-300 border border-amber-500/80 shadow-md text-[9.5px] font-black tracking-wide pointer-events-none select-none backdrop-blur-xs whitespace-nowrap">
-                ${sec.panoramaTitle}
+                ${escapeHtml(sec.panoramaTitle)}
               </span>
             ` : `
               <span class="absolute top-2 right-2 z-10 px-2.5 py-0.5 rounded-full bg-[#881337]/90 text-white border border-rose-400/80 shadow-md text-[9px] font-black tracking-wide pointer-events-none select-none backdrop-blur-xs" dir="ltr">Before</span>
             `}
-            <img src="${sec.beforeImg}" alt="Before" class="print-img-stacked" style="width: auto; height: auto; max-width: 100%; max-height: 50mm; object-fit: contain; display: block; margin: 0 auto; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); ${beforeStyle}">
+            <img src="${escPrintBefore}" alt="Before" class="${stackImgClass}" style="width: auto; height: auto; max-width: 100%; max-height: ${stackImgMaxH}; object-fit: contain; display: block; margin: 0 auto; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); ${beforeStyle}">
           </div>
 
           <!-- الصورة السفلية (بعد / صورة 2) -->
@@ -2454,57 +2548,56 @@ export function renderPrintSections(customSections = null) {
             ${(!sec.panoramaTitle) ? `
               <span class="absolute top-2 left-2 z-10 px-2.5 py-0.5 rounded-full bg-[#064e3b]/90 text-white border border-emerald-400/80 shadow-md text-[9px] font-black tracking-wide pointer-events-none select-none backdrop-blur-xs" dir="ltr">After</span>
             ` : ''}
-            <img src="${sec.afterImg}" alt="After" class="print-img-stacked" style="width: auto; height: auto; max-width: 100%; max-height: 50mm; object-fit: contain; display: block; margin: 0 auto; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); ${afterStyle}">
+            <img src="${escPrintAfter}" alt="After" class="${stackImgClass}" style="width: auto; height: auto; max-width: 100%; max-height: ${stackImgMaxH}; object-fit: contain; display: block; margin: 0 auto; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); ${afterStyle}">
           </div>
         </div>
       ` : (sec.layoutType === 'single_panorama' ? `
         <!-- وضع البانوراما المنفردة العريضة -->
-        <div class="flex items-center justify-center flex-1 w-full my-auto overflow-hidden">
+        <div class="flex items-center justify-center flex-1 w-full my-auto">
           <div class="relative inline-block max-w-full text-center">
             <span class="absolute top-2 left-1/2 -translate-x-1/2 z-10 px-3.5 py-0.5 rounded-full bg-slate-900/90 text-amber-300 border border-amber-500/80 shadow-md text-[10px] font-black tracking-wide pointer-events-none select-none backdrop-blur-xs whitespace-nowrap">
-              ${sec.panoramaTitle || 'نظرة بانورامية شاملة (Panorama View)'}
+              ${escapeHtml(sec.panoramaTitle || 'نظرة بانورامية شاملة (Panorama View)')}
             </span>
-            <img src="${sec.afterImg || sec.beforeImg}" alt="Panorama View" class="print-img-side-by-side" style="width: auto; height: auto; max-width: 100%; max-height: 105mm; object-fit: contain; display: block; margin: 0 auto; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); ${panoStyle}">
+            <img src="${escPrintPano}" alt="Panorama View" class="${sideImgClass}" style="width: auto; height: auto; max-width: 100%; max-height: ${sideImgMaxH}; object-fit: contain; display: block; margin: 0 auto; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); ${panoStyle}">
           </div>
         </div>
       ` : `
-        <!-- الوضع المتجانب الافتراضي (Side-by-Side: عمودان متجاوران مع فراغ 14mm وأقصى ارتفاع 105mm) -->
-        <div class="grid grid-cols-2 gap-[14mm] w-full items-center justify-center flex-1 my-auto overflow-hidden">
+        <!-- الوضع المتجانب الافتراضي -->
+        <div class="grid grid-cols-2 gap-[14mm] w-full items-center justify-center flex-1 my-auto">
           <!-- اليمين: قبل التعديل -->
-          <div class="relative w-full flex items-center justify-center overflow-hidden">
+          <div class="relative w-full flex items-center justify-center">
             <div class="relative inline-block max-w-full text-center">
               ${(sec.layoutType === 'dual_panorama' && sec.panoramaTitle) ? `
                 <span class="absolute top-2 right-2 z-10 px-3 py-0.5 rounded-full bg-slate-900/90 text-amber-300 border border-amber-500/80 shadow-md text-[9.5px] font-black tracking-wide pointer-events-none select-none backdrop-blur-xs whitespace-nowrap">
-                  ${sec.panoramaTitle} (1)
+                  ${escapeHtml(sec.panoramaTitle)} (1)
                 </span>
               ` : `
                 <span class="absolute top-2 right-2 z-10 px-2.5 py-0.5 rounded-full bg-[#881337]/90 text-white border border-rose-400/80 shadow-md text-[9px] font-black tracking-wide pointer-events-none select-none backdrop-blur-xs" dir="ltr">Before</span>
               `}
-              <img src="${sec.beforeImg}" alt="Before" class="print-img-side-by-side" style="width: auto; height: auto; max-width: 100%; max-height: 105mm; object-fit: contain; display: block; margin: 0 auto; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); ${beforeStyle}">
+              <img src="${escPrintBefore}" alt="Before" class="${sideImgClass}" style="width: auto; height: auto; max-width: 100%; max-height: ${sideImgMaxH}; object-fit: contain; display: block; margin: 0 auto; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); ${beforeStyle}">
             </div>
           </div>
 
           <!-- اليسار: بعد التنفيذ والتعديل -->
-          <div class="relative w-full flex items-center justify-center overflow-hidden">
+          <div class="relative w-full flex items-center justify-center">
             <div class="relative inline-block max-w-full text-center">
               ${(sec.layoutType === 'dual_panorama' && sec.panoramaTitle) ? `
                 <span class="absolute top-2 left-2 z-10 px-3 py-0.5 rounded-full bg-slate-900/90 text-amber-300 border border-amber-500/80 shadow-md text-[9.5px] font-black tracking-wide pointer-events-none select-none backdrop-blur-xs whitespace-nowrap">
-                  ${sec.panoramaTitle} (2)
+                  ${escapeHtml(sec.panoramaTitle)} (2)
                 </span>
               ` : `
                 <span class="absolute top-2 left-2 z-10 px-2.5 py-0.5 rounded-full bg-[#064e3b]/90 text-white border border-emerald-400/80 shadow-md text-[9px] font-black tracking-wide pointer-events-none select-none backdrop-blur-xs" dir="ltr">After</span>
               `}
-              <img src="${sec.afterImg}" alt="After" class="print-img-side-by-side" style="width: auto; height: auto; max-width: 100%; max-height: 105mm; object-fit: contain; display: block; margin: 0 auto; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); ${afterStyle}">
+              <img src="${escPrintAfter}" alt="After" class="${sideImgClass}" style="width: auto; height: auto; max-width: 100%; max-height: ${sideImgMaxH}; object-fit: contain; display: block; margin: 0 auto; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); ${afterStyle}">
             </div>
           </div>
         </div>
       `)}
 
-      <!-- 3. اللوحة السفلية المدمجة من عمودين (Right: 42% VM Standards + Action, Left: 58% Field Justifications) مع فراغ 14mm -->
-      <div class="grid grid-cols-12 gap-[14mm] pt-[4mm] border-t border-slate-200 mt-auto shrink-0 w-full text-[11px] leading-snug" dir="rtl">
+      <!-- 3. اللوحة السفلية المدمجة من عمودين -->
+      <div class="grid grid-cols-12 ${bottomGapClass} border-t border-slate-200 mt-auto shrink-0 w-full leading-snug" dir="rtl">
         <!-- العمود الأيمن (42% / 5 أعمدة): معايير الـ VM والتكليف الرسمي -->
         <div class="col-span-5 space-y-1">
-          <!-- معايير وملاحظات الـ VM للقسم -->
           ${sec.checklist && sec.checklist.length > 0 ? `
             <div>
               <span class="text-[9.5px] font-bold text-slate-700 block mb-0.5 flex items-center gap-1">
@@ -2516,15 +2609,15 @@ export function renderPrintSections(customSections = null) {
                   const isNeg = isNegativeOrUnappliedFinding(c, null);
                   if (isNeg) {
                     return `
-                      <span class="bg-rose-50/90 text-rose-900 border border-rose-300/80 text-[9px] px-1.5 py-0.5 rounded font-medium inline-flex items-center gap-1">
+                      <span class="bg-rose-50/90 text-rose-900 border border-rose-300/80 ${chipTextSize} rounded font-medium inline-flex items-center gap-1">
                         <span class="inline-block w-1.5 h-1.5 rounded-full bg-rose-600 shrink-0"></span>
-                        <span>عدم التزام بـ: ${c}</span>
+                        <span>عدم التزام بـ: ${escapeHtml(c)}</span>
                       </span>
                     `;
                   }
                   return `
-                    <span class="bg-amber-50/80 text-amber-900 border border-amber-300/80 text-[9px] px-1.5 py-0.5 rounded font-medium">
-                      ✓ معيار مؤكد: ${c}
+                    <span class="bg-amber-50/80 text-amber-900 border border-amber-300/80 ${chipTextSize} rounded font-medium">
+                      ✓ معيار مؤكد: ${escapeHtml(c)}
                     </span>
                   `;
                 }).join('')}
@@ -2549,8 +2642,8 @@ export function renderPrintSections(customSections = null) {
                 <span class="text-[8.5px] px-1 rounded font-bold bg-white border border-slate-200">إجراء رسمي</span>
               </div>
               <div class="grid grid-cols-2 gap-1 text-[9px]">
-                <div>المسؤول: <strong class="underline">${sec.actionAssignee || 'مدير المعرض'}</strong></div>
-                <div>التاريخ: <strong class="underline">${sec.actionDueDate || 'خلال أسبوع'}</strong></div>
+                <div>المسؤول: <strong class="underline">${escapeHtml(sec.actionAssignee || 'مدير المعرض')}</strong></div>
+                <div>التاريخ: <strong class="underline">${escapeHtml(sec.actionDueDate || 'خلال أسبوع')}</strong></div>
               </div>
             </div>
           ` : ''}
@@ -2563,12 +2656,17 @@ export function renderPrintSections(customSections = null) {
             <span>تفاصيل ومبررات التعديل الميداني:</span>
           </div>
           <div class="flex flex-col gap-0.5">
-            ${getDynamicJustifications(sec).map(item => `
-              <div class="flex items-start gap-1.5 text-[10px] leading-snug">
-                <span class="w-3 h-3 rounded-full bg-slate-900 text-amber-400 flex items-center justify-center text-[7.5px] font-black shrink-0 mt-0.5">✔</span>
-                <span class="font-medium text-slate-800">${item}</span>
-              </div>
-            `).join('')}
+            ${(() => {
+              if (justs.length === 0) {
+                return `<span class="text-[9.5px] text-slate-400 italic">لا توجد ملاحظات تفصيلية مدونة لهذا القسم.</span>`;
+              }
+              return justs.map(itemText => `
+                <div class="flex items-start gap-1.5 ${justTextSize}">
+                  <span class="w-3 h-3 rounded-full bg-slate-900 text-amber-400 flex items-center justify-center text-[7.5px] font-black shrink-0 mt-0.5">✔</span>
+                  <span class="font-medium text-slate-800">${escapeHtml(itemText)}</span>
+                </div>
+              `).join('');
+            })()}
           </div>
         </div>
       </div>
@@ -2631,24 +2729,26 @@ export function renderExecutiveMatrixPage() {
   sections.forEach((sec, idx) => {
     const sem = analyzeSectionSemantics(sec, idx);
 
-    // أ. إدراج الإنجازات المنفذة في جدول نقاط القوة بالكامل
+    // أ. إدراج الإنجازات المنفذة في جدول نقاط القوة بالكامل دون اختلاق عند غياب البيانات
     if (sem.executedAchievements.length > 0 && sem.nature !== 'negative') {
       const framedAchievements = sem.executedAchievements.map(formatResolvedStrengthClause).filter(Boolean);
       const achSummary = framedAchievements.join(' • ');
       const tagsLine = sem.tags.length > 0 ? sem.tags.join(' • ') : '';
-      const displaySummary = achSummary || tagsLine || 'معايير العرض المرئي مستوفاة بالكامل';
-      const isDual = sem.nature === 'dual';
+      const displaySummary = achSummary || tagsLine;
+      if (displaySummary) {
+        const isDual = sem.nature === 'dual';
 
-      strengthsList.push({
-        num: idx + 1,
-        title: sem.cleanTitle,
-        standardsSummary: displaySummary,
-        statusText: isDual ? 'منجز + متابعة' : 'منجز ميدانياً',
-        dotClass: isDual ? 'bg-teal-600' : 'bg-emerald-600',
-        badgeClass: isDual
-          ? 'bg-teal-50 text-teal-900 border-teal-300'
-          : 'bg-emerald-50 text-emerald-900 border-emerald-300'
-      });
+        strengthsList.push({
+          num: idx + 1,
+          title: sem.cleanTitle,
+          standardsSummary: displaySummary,
+          statusText: isDual ? 'منجز + متابعة' : 'منجز ميدانياً',
+          dotClass: isDual ? 'bg-teal-600' : 'bg-emerald-600',
+          badgeClass: isDual
+            ? 'bg-teal-50 text-teal-900 border-teal-300'
+            : 'bg-emerald-50 text-emerald-900 border-emerald-300'
+        });
+      }
     }
 
     // ب. إدراج البنود المعلقة / القصور فقط في جدول المتابعة بالكامل بعد إزالة التكرار
@@ -2690,10 +2790,10 @@ export function renderExecutiveMatrixPage() {
               <h3 class="font-black text-slate-900 text-xs md:text-sm leading-tight tracking-tight m-0">مصفوفة التدقيق التنفيذي: نقاط القوة والبنود المعلقة</h3>
               <span class="inline-flex items-center gap-1.5 bg-slate-900 text-amber-300 border border-amber-500/40 px-2 py-0.5 rounded-md text-[10px] font-bold">
                 <span class="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"></span>
-                <span>${branchName}</span>
+                <span>${escapeHtml(branchName)}</span>
                 <span class="text-slate-500 font-light">|</span>
-                <span class="text-slate-200 tabular-nums">${auditDate}</span>
-                ${auditWeek ? `<span class="text-slate-500 font-light">|</span><span class="text-amber-300">${auditWeek}</span>` : ''}
+                <span class="text-slate-200 tabular-nums">${escapeHtml(auditDate)}</span>
+                ${auditWeek ? `<span class="text-slate-500 font-light">|</span><span class="text-amber-300">${escapeHtml(auditWeek)}</span>` : ''}
               </span>
             </div>
             <p class="text-[9.5px] text-slate-500 font-medium mt-0.5 m-0">
@@ -2765,7 +2865,7 @@ export function renderExecutiveMatrixPage() {
                       <td class="matrix-fit-cell py-1.5 px-1 text-center" style="width: 17%; overflow: visible;">
                         <span class="matrix-status-badge inline-flex items-center justify-center gap-1 text-[9px] font-bold px-2 py-0.5 rounded border ${item.badgeClass} whitespace-nowrap">
                           <span class="inline-block w-1.5 h-1.5 rounded-full ${item.dotClass} shrink-0"></span>
-                          <span>${item.statusText}</span>
+                          <span>${escapeHtml(item.statusText)}</span>
                         </span>
                       </td>
                     </tr>
@@ -2817,10 +2917,10 @@ export function renderExecutiveMatrixPage() {
                         <div class="flex flex-col items-center gap-0.5">
                           <span class="matrix-status-badge inline-flex items-center justify-center gap-1 text-[8.5px] font-bold px-1.5 py-0.5 rounded border ${item.badgeClass} whitespace-nowrap">
                             <span class="inline-block w-1.5 h-1.5 rounded-full ${item.dotClass} shrink-0"></span>
-                            <span>${item.statusLabel}</span>
+                            <span>${escapeHtml(item.statusLabel)}</span>
                           </span>
-                          <span class="text-[8.5px] font-bold text-slate-800 leading-tight">${item.assignee}</span>
-                          <span class="text-[8px] font-medium text-slate-500 tabular-nums leading-tight">${item.dueDate}</span>
+                          <span class="text-[8.5px] font-bold text-slate-800 leading-tight">${escapeHtml(item.assignee)}</span>
+                          <span class="text-[8px] font-medium text-slate-500 tabular-nums leading-tight">${escapeHtml(item.dueDate)}</span>
                         </div>
                       </td>
                     </tr>
@@ -2990,7 +3090,7 @@ export function renderBulkExportUI() {
       });
       let specOptionsHtml = '<option value="all">جميع الأخصائيين</option>';
       specialistNames.forEach(name => {
-        specOptionsHtml += `<option value="${name}" ${currentSpecialist === name ? 'selected' : ''}>${name}</option>`;
+        specOptionsHtml += `<option value="${escapeHtml(name)}" ${currentSpecialist === name ? 'selected' : ''}>${escapeHtml(name)}</option>`;
       });
       specialistFilter.innerHTML = specOptionsHtml;
       if (currentSpecialist && (specialistNames.has(currentSpecialist) || currentSpecialist === 'all')) {
@@ -3012,7 +3112,7 @@ export function renderBulkExportUI() {
     let monthOptionsHtml = `<option value="all">جميع الفترات والدورات (${allAudits.length} جولات)</option>`;
     monthsMap.forEach((name, key) => {
       const count = allAudits.filter(a => (a.monthKey || 'general') === key).length;
-      monthOptionsHtml += `<option value="${key}" ${currentSelectedMonth === key ? 'selected' : ''}>${name} (${count} جولات)</option>`;
+      monthOptionsHtml += `<option value="${escapeHtml(key)}" ${currentSelectedMonth === key ? 'selected' : ''}>${escapeHtml(name)} (${count} جولات)</option>`;
     });
     monthFilter.innerHTML = monthOptionsHtml;
     if (monthsMap.has(currentSelectedMonth) || currentSelectedMonth === 'all') {
@@ -3110,28 +3210,31 @@ export function renderBulkExportUI() {
       else resolvedCount++;
     });
 
+    const jsAudId = encodeJsArg(aud.id);
+    const escAudId = escapeHtml(aud.id);
+
     return `
-      <div class="group p-3.5 bg-corp-950 hover:bg-corp-900/90 border border-corp-800 hover:border-gold-500/40 rounded-xl transition-all shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3" data-audit-row="${aud.id}">
+      <div class="group p-3.5 bg-corp-950 hover:bg-corp-900/90 border border-corp-800 hover:border-gold-500/40 rounded-xl transition-all shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3" data-audit-row="${escAudId}">
         
         <!-- خانة الاختيار وبيانات الجولة الأساسية -->
         <div class="flex items-start sm:items-center gap-3 min-w-0 flex-1">
           <label class="cursor-pointer flex items-center pt-1 sm:pt-0 shrink-0">
-            <input type="checkbox" checked data-id="${aud.id}" onchange="updateBulkExportSelectionCounter()" class="bulk-audit-checkbox w-4 h-4 rounded text-gold-500 bg-corp-900 border-corp-700 focus:ring-gold-500 focus:ring-offset-corp-950 cursor-pointer">
+            <input type="checkbox" checked data-id="${escAudId}" onchange="updateBulkExportSelectionCounter()" class="bulk-audit-checkbox w-4 h-4 rounded text-gold-500 bg-corp-900 border-corp-700 focus:ring-gold-500 focus:ring-offset-corp-950 cursor-pointer">
           </label>
 
           <div class="min-w-0 flex-1">
             <div class="flex items-center gap-2 flex-wrap mb-1">
-              <span class="text-xs sm:text-sm font-black text-white hover:text-gold-400 transition">${aud.branchName || 'معرض غير محدد'}</span>
+              <span class="text-xs sm:text-sm font-black text-white hover:text-gold-400 transition">${escapeHtml(aud.branchName || 'معرض غير محدد')}</span>
               <span class="text-[10px] text-amber-300 bg-amber-500/10 px-2.5 py-0.5 rounded-md border border-amber-500/30 flex items-center gap-1 font-mono font-bold">
                 <i data-lucide="calendar" class="w-3 h-3 text-gold-400"></i>
-                <span>${aud.auditDate || 'تاريخ غير محدد'}</span>
+                <span>${escapeHtml(aud.auditDate || 'تاريخ غير محدد')}</span>
               </span>
             </div>
 
             <div class="flex items-center gap-3 text-[11px] text-slate-400 flex-wrap">
               <span class="flex items-center gap-1">
                 <i data-lucide="user" class="w-3 h-3 text-sky-400"></i>
-                <span class="text-slate-300">${aud.auditorName || 'أخصائي الـ VM'}</span>
+                <span class="text-slate-300">${escapeHtml(aud.auditorName || 'أخصائي الـ VM')}</span>
               </span>
               <span>•</span>
               <span class="font-semibold text-slate-300">${secCount} أقسام</span>
@@ -3149,18 +3252,18 @@ export function renderBulkExportUI() {
 
         <!-- أزرار الإجراءات السريعة للجولة -->
         <div class="flex items-center gap-1.5 shrink-0 justify-end border-t md:border-t-0 border-corp-800/80 pt-2 md:pt-0">
-          <button type="button" onclick="previewArchivedAudit('${aud.id}')" class="px-2.5 py-1.5 bg-corp-850 hover:bg-corp-800 text-slate-300 hover:text-white rounded-lg text-xs font-semibold border border-corp-700/60 transition flex items-center gap-1 cursor-pointer" title="معاينة وطباعة تقرير هذه الجولة">
+          <button type="button" onclick="previewArchivedAudit('${jsAudId}')" class="px-2.5 py-1.5 bg-corp-850 hover:bg-corp-800 text-slate-300 hover:text-white rounded-lg text-xs font-semibold border border-corp-700/60 transition flex items-center gap-1 cursor-pointer" title="معاينة وطباعة تقرير هذه الجولة">
             <i data-lucide="printer" class="w-3.5 h-3.5 text-gold-400"></i>
             <span class="hidden sm:inline">معاينة</span>
           </button>
-          <button type="button" onclick="loadArchivedAuditToEditor('${aud.id}')" class="px-2.5 py-1.5 bg-corp-850 hover:bg-corp-800 text-amber-300 hover:text-amber-200 rounded-lg text-xs font-semibold border border-amber-500/30 transition flex items-center gap-1 cursor-pointer" title="استعادة الجولة للتعديل كمسودة نشطة">
+          <button type="button" onclick="loadArchivedAuditToEditor('${jsAudId}')" class="px-2.5 py-1.5 bg-corp-850 hover:bg-corp-800 text-amber-300 hover:text-amber-200 rounded-lg text-xs font-semibold border border-amber-500/30 transition flex items-center gap-1 cursor-pointer" title="استعادة الجولة للتعديل كمسودة نشطة">
             <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
             <span class="hidden sm:inline">استعادة</span>
           </button>
-          <button type="button" onclick="downloadSingleArchivedAuditJson('${aud.id}')" class="p-1.5 bg-corp-850 hover:bg-corp-800 text-slate-400 hover:text-sky-300 rounded-lg border border-corp-700/60 transition cursor-pointer" title="تحميل ملف JSON لهذه الجولة">
+          <button type="button" onclick="downloadSingleArchivedAuditJson('${jsAudId}')" class="p-1.5 bg-corp-850 hover:bg-corp-800 text-slate-400 hover:text-sky-300 rounded-lg border border-corp-700/60 transition cursor-pointer" title="تحميل ملف JSON لهذه الجولة">
             <i data-lucide="download" class="w-3.5 h-3.5"></i>
           </button>
-          <button type="button" onclick="confirmDeleteArchivedAudit('${aud.id}')" class="p-1.5 bg-corp-850 hover:bg-rose-950/60 text-slate-400 hover:text-rose-400 rounded-lg border border-corp-700/60 hover:border-rose-500/40 transition cursor-pointer" title="حذف الجولة من الأرشيف">
+          <button type="button" onclick="confirmDeleteArchivedAudit('${jsAudId}')" class="p-1.5 bg-corp-850 hover:bg-rose-950/60 text-slate-400 hover:text-rose-400 rounded-lg border border-corp-700/60 hover:border-rose-500/40 transition cursor-pointer" title="حذف الجولة من الأرشيف">
             <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
           </button>
         </div>
@@ -3191,7 +3294,7 @@ export function openArchivedAuditPreview(auditId) {
   if (title) title.innerText = audit.branchName || 'معرض غير محدد';
   if (meta) {
     meta.innerHTML = `
-      التاريخ: <strong>${audit.auditDate || 'غير محدد'}</strong> | الأخصائي: <strong>${audit.auditorName || 'غير محدد'}</strong> | الأقسام: <strong>${(audit.sections || []).length}</strong>
+      التاريخ: <strong>${escapeHtml(audit.auditDate || 'غير محدد')}</strong> | الأخصائي: <strong>${escapeHtml(audit.auditorName || 'غير محدد')}</strong> | الأقسام: <strong>${(audit.sections || []).length}</strong>
     `;
   }
 
@@ -3203,20 +3306,20 @@ export function openArchivedAuditPreview(auditId) {
       body.innerHTML = sections.map((sec, i) => `
         <div class="p-3 bg-corp-950 border border-corp-800 rounded-xl space-y-2">
           <div class="flex items-center justify-between pb-1 border-b border-corp-800">
-            <span class="font-bold text-xs text-white">#${i + 1} ${sec.title}</span>
-            ${getStatusBadgeHtml(sec.status || 'resolved')}
+            <span class="font-bold text-xs text-white">#${i + 1} ${escapeHtml(sec.title)}</span>
+            ${getStatusBadgeHtml(sec)}
           </div>
           <div class="grid grid-cols-2 gap-2">
             <div class="aspect-[16/10] rounded-lg overflow-hidden relative border border-corp-800 bg-corp-900">
               <span class="absolute top-1 right-1 text-[9px] font-bold px-1.5 py-0.5 rounded bg-rose-950/80 text-rose-300 border border-rose-500/40">Before</span>
-              <img src="${sec.beforeImg}" alt="Before" class="w-full h-full object-cover">
+              <img src="${escapeHtml(safeImgSrc(sec.beforeImg, ''))}" alt="Before" class="w-full h-full object-cover">
             </div>
             <div class="aspect-[16/10] rounded-lg overflow-hidden relative border border-corp-800 bg-corp-900">
               <span class="absolute top-1 right-1 text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-500/40">After</span>
-              <img src="${sec.afterImg}" alt="After" class="w-full h-full object-cover">
+              <img src="${escapeHtml(safeImgSrc(sec.afterImg, ''))}" alt="After" class="w-full h-full object-cover">
             </div>
           </div>
-          ${sec.notes ? `<p class="text-[11px] text-slate-300 bg-corp-900 p-2 rounded-lg border border-corp-800/80">${sec.notes}</p>` : ''}
+          ${sec.notes ? `<p class="text-[11px] text-slate-300 bg-corp-900 p-2 rounded-lg border border-corp-800/80">${escapeHtml(sec.notes)}</p>` : ''}
         </div>
       `).join('');
     }
@@ -3258,7 +3361,7 @@ export function closeArchivedAuditPreview() {
 }
 
 /**
- * إدارة وعرض فريق العمل والأخصائيين المعتمدين في تبويب مدير النظام (خاص بـ sam)
+ * إدارة وعرض فريق العمل والأخصائيين المعتمدين في تبويب مدير النظام
  */
 export async function renderTeamManagementUI() {
   const membersListContainer = document.getElementById('team-members-list');
@@ -3276,53 +3379,62 @@ export async function renderTeamManagementUI() {
         const name = typeof b === 'string' ? b : (b.name || '');
         return `
           <label class="flex items-center gap-2 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer select-none bg-corp-950/70 p-2 rounded-lg border border-corp-800 transition">
-            <input type="checkbox" name="team-branch" value="${name}" class="team-branch-cb rounded text-amber-500 bg-corp-900 border-corp-700 focus:ring-amber-500 cursor-pointer" />
-            <span class="truncate">${name}</span>
+            <input type="checkbox" name="team-branch" value="${escapeHtml(name)}" class="team-branch-cb rounded text-amber-500 bg-corp-900 border-corp-700 focus:ring-amber-500 cursor-pointer" />
+            <span class="truncate">${escapeHtml(name)}</span>
           </label>
         `;
       }).join('');
     }
   }
 
-  // 2. جلب قائمة المستخدمين (من السحابة أو الكاش المحلي)
+  // 2. جلب قائمة المستخدمين من السحابة أو من الكاش غير الحساس
   let users = [];
   try {
     const { fetchUsersCloud } = await import('./api.js');
     const cloudRes = await fetchUsersCloud();
     if (cloudRes && cloudRes.success && Array.isArray(cloudRes.data)) {
-      users = cloudRes.data;
-      localStorage.setItem(STORAGE_KEY_USERS_REGISTRY, JSON.stringify(users));
+      users = cloudRes.data.map(u => ({
+        username: String(u.username || '').toLowerCase(),
+        displayName: u.displayName || u.username,
+        role: u.role === 'admin' ? 'admin' : 'specialist',
+        assignedBranches: Array.isArray(u.assignedBranches) ? u.assignedBranches : ['*'],
+        updatedAt: u.updatedAt || null
+      }));
+      try {
+        localStorage.setItem(STORAGE_KEY_USERS_REGISTRY, JSON.stringify(users));
+      } catch (_) {}
     }
   } catch (e) {}
 
   if (!users || users.length === 0) {
     const raw = localStorage.getItem(STORAGE_KEY_USERS_REGISTRY);
     if (raw) {
-      try { users = JSON.parse(raw); } catch (_) {}
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          users = parsed.map(u => ({
+            username: String(u.username || '').toLowerCase(),
+            displayName: u.displayName || u.username,
+            role: u.role === 'admin' ? 'admin' : 'specialist',
+            assignedBranches: Array.isArray(u.assignedBranches) ? u.assignedBranches : ['*'],
+            updatedAt: u.updatedAt || null
+          }));
+        }
+      } catch (_) {}
     }
-  }
-
-  // التأكد من وجود sam
-  if (!users.some(u => u && u.username === 'sam')) {
-    users.unshift({
-      username: 'sam',
-      password: '7701',
-      displayName: 'سمير سلطان (مدير النظام)',
-      role: 'admin',
-      assignedBranches: ['*']
-    });
   }
 
   if (countBadge) {
     countBadge.innerText = `${users.length} حسابات مسجلة`;
   }
 
-  // 3. رسم كروت المستخدمين
+  // 3. رسم كروت المستخدمين بدون أي كلمات مرور أو أزرار كشف
   membersListContainer.innerHTML = users.map(user => {
     const isAdmin = user.role === 'admin';
     const isSam = user.username === 'sam';
     const branches = Array.isArray(user.assignedBranches) ? user.assignedBranches : ['*'];
     const isAllBranches = branches.includes('*');
+    const jsUsername = encodeJsArg(user.username);
 
     return `
       <div class="bg-corp-950 p-4 rounded-xl border ${isAdmin ? 'border-amber-500/40 shadow-lg shadow-amber-500/5' : 'border-corp-800'} flex flex-col justify-between gap-3">
@@ -3333,24 +3445,19 @@ export async function renderTeamManagementUI() {
             </div>
             <div>
               <div class="flex items-center gap-2">
-                <h4 class="text-xs md:text-sm font-black text-white">${user.displayName || user.username}</h4>
+                <h4 class="text-xs md:text-sm font-black text-white">${escapeHtml(user.displayName || user.username)}</h4>
                 <span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${isAdmin ? 'bg-amber-400/10 text-amber-300 border border-amber-400/20' : 'bg-sky-400/10 text-sky-300 border border-sky-400/20'}">
                   ${isAdmin ? 'مدير النظام' : 'أخصائي VM'}
                 </span>
               </div>
               <div class="flex items-center gap-2 mt-0.5 text-[11px] text-slate-400 font-mono">
-                <span>اسم الدخول: <strong class="text-slate-200">@${user.username}</strong></span>
+                <span>اسم الدخول: <strong class="text-slate-200">@${escapeHtml(user.username)}</strong></span>
               </div>
             </div>
           </div>
 
-          <!-- كلمة المرور مع زر الكشف -->
-          <div class="flex items-center gap-1.5 bg-corp-900 border border-corp-800 px-2 py-1 rounded-lg text-xs font-mono">
-            <span class="text-slate-500 text-[10px]">الرمز:</span>
-            <span id="pass-display-${user.username}" class="text-slate-300 font-bold" data-pass="${user.password || ''}">••••••••</span>
-            <button type="button" onclick="toggleCardPasswordReveal('${user.username}')" class="text-slate-400 hover:text-amber-400 cursor-pointer p-0.5" title="كشف / إخفاء كلمة المرور">
-              <i data-lucide="eye" class="w-3.5 h-3.5"></i>
-            </button>
+          <div class="flex items-center gap-1.5 bg-corp-900 border border-corp-800 px-2.5 py-1 rounded-lg text-[11px]">
+            <span class="text-emerald-300 font-bold">محمية ومشفرة 🔒</span>
           </div>
         </div>
 
@@ -3364,7 +3471,7 @@ export async function renderTeamManagementUI() {
               </span>
             ` : branches.length > 0 ? branches.map(b => `
               <span class="text-[10px] font-semibold bg-corp-900 text-slate-300 border border-corp-750 px-2 py-0.5 rounded-md">
-                ${b}
+                ${escapeHtml(b)}
               </span>
             `).join('') : `
               <span class="text-[10px] text-rose-400 font-bold">لم تُحدد فروع بعد</span>
@@ -3374,12 +3481,12 @@ export async function renderTeamManagementUI() {
 
         <!-- إجراءات الأخصائي -->
         <div class="flex items-center justify-end gap-2 pt-2 border-t border-corp-850">
-          <button type="button" onclick="editSpecialistUser('${user.username}')" class="px-2.5 py-1 text-xs font-bold text-amber-400 bg-amber-400/10 hover:bg-amber-400/20 border border-amber-400/30 rounded-lg transition active:scale-95 flex items-center gap-1 cursor-pointer">
+          <button type="button" onclick="editSpecialistUser('${jsUsername}')" class="px-2.5 py-1 text-xs font-bold text-amber-400 bg-amber-400/10 hover:bg-amber-400/20 border border-amber-400/30 rounded-lg transition active:scale-95 flex items-center gap-1 cursor-pointer">
             <i data-lucide="edit-2" class="w-3 h-3"></i>
             <span>تعديل</span>
           </button>
           ${isSam ? '' : `
-            <button type="button" onclick="deleteSpecialistUserPrompt('${user.username}')" class="px-2.5 py-1 text-xs font-bold text-rose-400 bg-rose-400/10 hover:bg-rose-400/20 border border-rose-400/30 rounded-lg transition active:scale-95 flex items-center gap-1 cursor-pointer">
+            <button type="button" onclick="deleteSpecialistUserPrompt('${jsUsername}')" class="px-2.5 py-1 text-xs font-bold text-rose-400 bg-rose-400/10 hover:bg-rose-400/20 border border-rose-400/30 rounded-lg transition active:scale-95 flex items-center gap-1 cursor-pointer">
               <i data-lucide="trash-2" class="w-3 h-3"></i>
               <span>حذف</span>
             </button>
@@ -3440,4 +3547,7 @@ if (typeof window !== 'undefined') {
   window.analyzeSectionSemantics = analyzeSectionSemantics;
   window.fixBrokenBidiText = fixBrokenBidiText;
   window.wrapEnglishBidiHtml = wrapEnglishBidiHtml;
+  window.escapeHtml = escapeHtml;
+  window.safeImgSrc = safeImgSrc;
+  window.encodeJsArg = encodeJsArg;
 }

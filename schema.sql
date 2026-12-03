@@ -57,9 +57,14 @@ CREATE TABLE IF NOT EXISTS users (
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
--- Seed Super Admin sam / 7701
-INSERT OR IGNORE INTO users (username, password, display_name, role, branches_json)
-VALUES ('sam', '7701', 'سمير سلطان (مدير النظام)', 'admin', '["*"]');
+-- 5.1 جدول مفاتيح البصمة الحيوية (WebAuthn Server Verification)
+CREATE TABLE IF NOT EXISTS webauthn_credentials (
+  id TEXT PRIMARY KEY,
+  username TEXT NOT NULL,
+  public_key_spki TEXT,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_webauthn_user ON webauthn_credentials(username);
 
 -- 6. جدول جولات التدقيق الميداني السحابية (Cloud Tours)
 CREATE TABLE IF NOT EXISTS tours (

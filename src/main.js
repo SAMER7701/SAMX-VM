@@ -1,6 +1,6 @@
 /**
  * SAMX-VM Main Controller & Boot Layer
- * Version: 1.7.6
+ * Version: 1.7.7
  * Architecture: ES Modules Coordinator
  */
 
@@ -41,6 +41,8 @@ import {
   deleteSpecialistItem,
   initStorageEngine,
   saveAuditToStorage,
+  flushAuditSaveToIDB,
+  applyLoadedAuditData,
   loadAuditFromStorage,
   calculateCurrentWeek,
   getBrandingSettings,
@@ -70,6 +72,8 @@ import { optimizeImage } from './imageOptimizer.js';
 import {
   getActiveAuthSession,
   saveActiveAuthSession,
+  activateAuthenticatedUser,
+  getAuthToken,
   clearActiveAuthSession,
   authenticateWithCredentials,
   isBiometricAuthSupported,
@@ -117,11 +121,14 @@ import {
   fitMatrixToSinglePage,
   isNegativeOrUnappliedFinding,
   sanitizeSectionTitle,
-  analyzeSectionSemantics
+  analyzeSectionSemantics,
+  escapeHtml,
+  safeImgSrc,
+  encodeJsArg
 } from './renderers.js';
 
 import * as samxApi from './api.js';
-import { exportAuditToPptx, exportAuditToPptxA4, downloadPrebuiltA4Pptx } from './pptxExport.js';
+import { exportAuditToPptx, exportAuditToPptxA4 } from './pptxExport.js';
 import { exportAuditToPdf, exportBulkMonthlyAuditPdf, exportBulkSelectedJson } from './pdfExport.js';
 
 // توقيت فتح آخر نافذة لمنع ارتداد النقرات أو الإغلاق التلقائي العرضي
@@ -394,6 +401,46 @@ export function initRememberMe() {
   }
 }
 
+async function syncSplashPortalMode() {
+  const loginCard = document.getElementById('login-portal-card');
+  const bootstrapCard = document.getElementById('admin-bootstrap-card');
+  if (!loginCard) return;
+
+  try {
+    const status = await samxApi.getBootstrapStatusCloud();
+    if (status && status.needsAdminSetup === true && bootstrapCard) {
+      loginCard.classList.add('hidden');
+      bootstrapCard.classList.remove('hidden');
+      return;
+    }
+  } catch (e) {}
+
+  if (bootstrapCard) bootstrapCard.classList.add('hidden');
+  loginCard.classList.remove('hidden');
+}
+
+async function syncPostAuthCloudMetadata() {
+  const token = getAuthToken();
+  const session = getActiveAuthSession();
+  if (!session || !token) return;
+
+  try {
+    await Promise.allSettled([
+      samxApi.fetchBranchesCloud(),
+      samxApi.fetchSpecialistsCloud(),
+      samxApi.fetchSectionsCloud(),
+    ]);
+    await loadMetadata();
+    refreshBranchesUI();
+    refreshSpecialistsUI();
+    refreshMainSelects();
+    populateBranchSelect();
+    populateSpecialistSelect();
+  } catch (err) {
+    console.warn('syncPostAuthCloudMetadata error:', err);
+  }
+}
+
 export function initSplashScreen() {
   const splash = document.getElementById('samx-splash');
   if (!splash) return;
@@ -422,12 +469,14 @@ export function initSplashScreen() {
     return;
   }
 
-  // الحالة 2: المستخدم غير مسجل دخوله
+  // الحالة 2: المستخدم غير مسجل دخوله — فحص الحاجة لتهيئة المدير الأول
+  const bootstrapPromise = syncSplashPortalMode();
+
   // المرحلة 1: عرض الشاشة الترحيبية السينمائية الفاخرة لمدة 2.0 ثانية
   splash.classList.remove('is-login-mode');
-  splash._dismissTimer = setTimeout(() => {
-    // المرحلة 2: التحول السلس في نفس الشاشة إلى بوابة تسجيل الدخول والبصمة
-    // إظهار الشاشة بحالتها الكاملة الطبيعية بدون أي تركيز تلقائي مزعج للكيبورد
+  splash._dismissTimer = setTimeout(async () => {
+    await bootstrapPromise;
+    // المرحلة 2: التحول السلس في نفس الشاشة إلى بوابة تسجيل الدخول أو إعداد المدير الأول
     splash.classList.add('is-login-mode');
     syncBiometricStatusUI();
     initRememberMe();
@@ -476,6 +525,74 @@ export function replaySplashScreen() {
   }
 }
 
+export async function handleAdminBootstrapSubmit() {
+  const usernameInp = document.getElementById('bootstrap-username');
+  const displayNameInp = document.getElementById('bootstrap-display-name');
+  const passInp = document.getElementById('bootstrap-password');
+  const confirmInp = document.getElementById('bootstrap-password-confirm');
+  const errorMsg = document.getElementById('bootstrap-error-msg');
+  const submitBtn = document.getElementById('bootstrap-submit-btn');
+
+  const username = (usernameInp?.value || '').trim().toLowerCase();
+  const displayName = (displayNameInp?.value || '').trim();
+  const password = passInp?.value || '';
+  const confirmPassword = confirmInp?.value || '';
+
+  const setErr = (msg) => {
+    if (!errorMsg) return;
+    if (msg) {
+      errorMsg.innerText = msg;
+      errorMsg.classList.remove('hidden');
+    } else {
+      errorMsg.innerText = '';
+      errorMsg.classList.add('hidden');
+    }
+  };
+
+  if (!username || username.length < 2 || !/^[a-z0-9_.-]+$/i.test(username)) {
+    setErr('يرجى إدخال اسم مستخدم صالح للمدير باللغة الإنجليزية (حرفان على الأقل).');
+    return;
+  }
+  if (!password || password.length < 4) {
+    setErr('كلمة المرور يجب أن لا تقل عن 4 أحرف أو أرقام.');
+    return;
+  }
+  if (password !== confirmPassword) {
+    setErr('كلمتا المرور غير متطابقتين.');
+    return;
+  }
+
+  setErr('');
+  if (submitBtn) submitBtn.disabled = true;
+
+  try {
+    const res = await samxApi.setupInitialAdminCloud({
+      username,
+      password,
+      displayName: displayName || 'مدير النظام الفائق'
+    });
+    if (res && res.success && res.user && res.token) {
+      activateAuthenticatedUser(res.user, res.token);
+      const loginCard = document.getElementById('login-portal-card');
+      const bootstrapCard = document.getElementById('admin-bootstrap-card');
+      if (bootstrapCard) bootstrapCard.classList.add('hidden');
+      if (loginCard) loginCard.classList.remove('hidden');
+
+      applyUserRolePermissions(res.user);
+      syncUserHeaderUI(res.user);
+      await syncPostAuthCloudMetadata();
+      showToast(`✅ تم إعداد وتفعيل حساب مدير النظام بنجاح (${res.user.displayName})`, 'success');
+      dismissSplashScreen();
+    } else {
+      setErr(res?.error || res?.message || 'تعذر إنشاء حساب المدير الأول.');
+    }
+  } catch (err) {
+    setErr(err?.message || 'حدث خطأ أثناء تهيئة حساب المدير الأول.');
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
+  }
+}
+
 export async function handleLoginSubmit() {
   const usernameInp = document.getElementById('login-username');
   const passwordInp = document.getElementById('login-password');
@@ -505,8 +622,7 @@ export async function handleLoginSubmit() {
     }
     applyUserRolePermissions(authResult.user);
     syncUserHeaderUI(authResult.user);
-    populateBranchSelect();
-    populateSpecialistSelect();
+    await syncPostAuthCloudMetadata();
     showToast(`✅ مرحباً بك! تم تسجيل الدخول بنجاح (${authResult.user.displayName})`, 'success');
     dismissSplashScreen();
   } else {
@@ -544,8 +660,7 @@ export async function handleBiometricLogin() {
     }
     applyUserRolePermissions(result.user);
     syncUserHeaderUI(result.user);
-    populateBranchSelect();
-    populateSpecialistSelect();
+    await syncPostAuthCloudMetadata();
     showToast(`✅ مرحباً بك! تم التحقق من بصمة الجهاز بنجاح (${result.user.displayName})`, 'success');
     setTimeout(() => {
       dismissSplashScreen();
@@ -602,6 +717,7 @@ export function lockOrLogoutSession() {
     splash.style.display = 'flex';
     splash.classList.remove('hide');
     splash.classList.add('is-login-mode');
+    syncSplashPortalMode();
 
     const passInp = document.getElementById('login-password');
     if (passInp) passInp.value = '';
@@ -706,20 +822,23 @@ export async function bootApp() {
     console.warn('Boot IndexedDB init error:', idbErr);
   }
 
-  // 1. المزامنة السحابية الفورية لجلب الفروع والأخصائيين من سحابة D1 أولاً قبل تهيئة الحقول
+  // 1. المزامنة السحابية الفورية لجلب الفروع والأخصائيين فقط عند وجود جلسة موثقة بتوكن نشط
   try {
-    await Promise.allSettled([
-      samxApi.fetchBranchesCloud(),
-      samxApi.fetchSpecialistsCloud(),
-      samxApi.fetchSectionsCloud(),
-    ]);
+    const bootSession = getActiveAuthSession();
+    if (bootSession && getAuthToken()) {
+      await Promise.allSettled([
+        samxApi.fetchBranchesCloud(),
+        samxApi.fetchSpecialistsCloud(),
+        samxApi.fetchSectionsCloud(),
+      ]);
+    }
   } catch (syncErr) {
     console.warn('Boot Cloudflare D1 sync error:', syncErr);
   }
 
   try { await loadMetadata(); } catch(e) { console.warn('bootApp: loadMetadata error', e); }
   try { calculateCurrentWeek(); } catch(e) {}
-  try { loadAuditFromStorage(); } catch(e) {}
+  try { await loadAuditFromStorage(); } catch(e) {}
   try { autoMigrateActiveTourToArchive(); } catch(e) {}
   try { bindMetaInputs(); } catch(e) {}
   try { syncBrandingUI(); } catch(e) {}
@@ -744,6 +863,7 @@ export async function bootApp() {
     refreshSpecialistsUI();
     refreshMainSelects();
     toggleReportFooter();
+    toggleReadinessScore();
     renderExecutiveMatrixPage();
 
     const session = getActiveAuthSession();
@@ -942,7 +1062,7 @@ export function updateManagementCloudIndicator(text, state = 'info') {
     else if (state === 'offline') { icon = 'cloud-off'; color = 'text-slate-400'; }
     footerStatus.innerHTML = `
       <i data-lucide="${icon}" class="w-3.5 h-3.5 ${color}"></i>
-      <span>${text}</span>
+      <span>${escapeHtml(text)}</span>
     `;
     if (window.lucide && typeof lucide.createIcons === 'function') {
       try { lucide.createIcons(); } catch(e){}
@@ -2385,15 +2505,15 @@ export function renderStatusSubBars() {
         <div class="flex flex-wrap gap-1.5" id="sub-chips-${statusKey}">
           ${availableOptions.map(opt => {
             const isSelected = selectedList.includes(opt);
-            const escapedOpt = opt.replace(/'/g, "\\'").replace(/"/g, '&quot;');
+            const encodedOpt = encodeJsArg(opt);
             return `
               <div class="group inline-flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-lg border transition cursor-pointer select-none ${
                 isSelected ? cfg.chipActiveClass : cfg.chipInactiveClass
               }">
-                <span onclick="toggleStatusSubOption('${statusKey}', '${escapedOpt}')" class="flex-1">
-                  ${opt}
+                <span onclick="toggleStatusSubOption('${statusKey}', '${encodedOpt}')" class="flex-1">
+                  ${escapeHtml(opt)}
                 </span>
-                <button type="button" onclick="confirmDeleteSubOption('${statusKey}', '${escapedOpt}', event)" title="حذف الخيار" class="w-3.5 h-3.5 rounded flex items-center justify-center text-[10px] font-bold opacity-60 hover:opacity-100 hover:bg-rose-500 hover:text-white transition ${
+                <button type="button" onclick="confirmDeleteSubOption('${statusKey}', '${encodedOpt}', event)" title="حذف الخيار" class="w-3.5 h-3.5 rounded flex items-center justify-center text-[10px] font-bold opacity-60 hover:opacity-100 hover:bg-rose-500 hover:text-white transition ${
                   isSelected ? 'text-slate-900' : 'text-slate-400'
                 }">
                   ×
@@ -3145,13 +3265,13 @@ export function validateAuditQuality(onProceed) {
         <div>
           <h4 class="text-xs font-bold text-white flex items-center gap-1.5">
             <span class="w-5 h-5 rounded bg-corp-800 text-gold-400 text-[10px] font-bold flex items-center justify-center">#${item.sectionIndex + 1}</span>
-            <span>${item.sectionTitle}</span>
+            <span>${escapeHtml(item.sectionTitle)}</span>
           </h4>
           <ul class="mt-1 space-y-0.5 pr-6 text-[11px] text-rose-400 list-disc">
-            ${item.reasons.map(r => `<li>${r}</li>`).join('')}
+            ${item.reasons.map(r => `<li>${escapeHtml(r)}</li>`).join('')}
           </ul>
         </div>
-        <button type="button" onclick="editSectionEntry('${item.sectionId}'); closeValidationModal();" class="text-xs text-gold-400 hover:text-gold-300 font-bold bg-corp-900 border border-corp-700 px-2.5 py-1.5 rounded-lg shrink-0 transition">
+        <button type="button" onclick="editSectionEntry('${encodeJsArg(item.sectionId)}'); closeValidationModal();" class="text-xs text-gold-400 hover:text-gold-300 font-bold bg-corp-900 border border-corp-700 px-2.5 py-1.5 rounded-lg shrink-0 transition">
           استكمال ✏️
         </button>
       </div>
@@ -3218,6 +3338,7 @@ export function switchTab(tabId) {
   if (tabId === 'preview') {
     renderPrintSections();
     toggleReportFooter();
+    toggleReadinessScore();
     wireButtonListeners();
   } else if (tabId === 'settings') {
     renderBulkExportUI();
@@ -3302,8 +3423,18 @@ export function confirmResetReport() {
   if (!confirm('هل أنت متأكد من رغبتك في تفريغ التقرير وبدء زيارة ميدانية جديدة؟')) return;
   currentAudit.id = 'samx_' + Date.now();
   currentAudit.sections = [];
+  currentAudit.visitSummary = '';
+  delete currentAudit.readinessScore;
+  delete currentAudit.ownerUsername;
+  delete currentAudit.specialistName;
+  delete currentAudit.monthKey;
+  delete currentAudit.monthName;
+  delete currentAudit.savedAt;
   saveAuditToStorage();
+  flushAuditSaveToIDB();
+  bindMetaInputs();
   renderAuditCards();
+  renderExecutiveMatrixPage();
   switchTab('audit');
   showToast('تم بدء مسودة جديدة بنجاح', 'success');
 }
@@ -3328,10 +3459,12 @@ export function importJsonBackup(event) {
     try {
       const parsed = JSON.parse(e.target.result);
       if (parsed && Array.isArray(parsed.sections)) {
-        Object.assign(currentAudit, parsed);
+        applyLoadedAuditData(parsed);
         bindMetaInputs();
         saveAuditToStorage();
+        flushAuditSaveToIDB();
         renderAuditCards();
+        renderExecutiveMatrixPage();
         switchTab('audit');
         showToast('تم استيراد التقرير بنجاح', 'success');
       } else {
@@ -3392,11 +3525,19 @@ export function startNewTourPrompt() {
   currentAudit.sections = [];
   currentAudit.visitSummary = '';
   currentAudit.auditDate = new Date().toISOString().split('T')[0];
+  delete currentAudit.readinessScore;
+  delete currentAudit.ownerUsername;
+  delete currentAudit.specialistName;
+  delete currentAudit.monthKey;
+  delete currentAudit.monthName;
+  delete currentAudit.savedAt;
   calculateCurrentWeek();
 
   saveAuditToStorage();
+  flushAuditSaveToIDB();
   bindMetaInputs();
   renderAuditCards();
+  renderExecutiveMatrixPage();
   renderBulkExportUI();
   switchTab('audit');
 
@@ -3420,14 +3561,17 @@ export function previewArchivedAudit(id) {
 
   // حفظ العمل النشط أولاً بأمان
   saveAuditToStorage();
+  flushAuditSaveToIDB();
 
   const cloned = JSON.parse(JSON.stringify(archived));
-  Object.assign(currentAudit, cloned);
+  applyLoadedAuditData(cloned);
   if (!currentAudit.id) currentAudit.id = cloned.id || ('tour_' + Date.now());
 
   bindMetaInputs();
   saveAuditToStorage();
+  flushAuditSaveToIDB();
   renderAuditCards();
+  renderExecutiveMatrixPage();
   switchTab('preview');
   showToast(`تم فتح معاينة تقرير (${cloned.branchName || 'المعرض'} - أسبوع ${cloned.weekNumber || 1}) جاهز للطباعة والـ PDF`, 'info');
 }
@@ -3482,7 +3626,7 @@ export async function uploadJsonToArchive(event) {
 export function toggleSelectAllArchivedAudits() {
   const selectAll = document.getElementById('bulk-select-all-checkbox');
   const isChecked = selectAll ? selectAll.checked : true;
-  const checkboxes = document.querySelectorAll('.bulk-audit-item-checkbox');
+  const checkboxes = document.querySelectorAll('.bulk-audit-checkbox');
   checkboxes.forEach(cb => {
     cb.checked = isChecked;
   });
@@ -3513,10 +3657,12 @@ export function loadArchivedAuditToEditor(id) {
   }
 
   const cloned = JSON.parse(JSON.stringify(archived));
-  Object.assign(currentAudit, cloned);
+  applyLoadedAuditData(cloned);
   bindMetaInputs();
   saveAuditToStorage();
+  flushAuditSaveToIDB();
   renderAuditCards();
+  renderExecutiveMatrixPage();
   switchTab('audit');
   showToast(`تم فتح جولة (${cloned.branchName} - أسبوع ${cloned.weekNumber}) في لوحة العمل والتدقيق الميداني`, 'success');
 }
@@ -3595,8 +3741,17 @@ export function toggleFooterCompliance(show) {
 // التحكم في ظهور مؤشر الجاهزية البصرية في ترويسة التقرير
 export function toggleReadinessScore(show = null) {
   const cb = document.getElementById('toggle-readiness-score');
-  const isChecked = (typeof show === 'boolean') ? show : (cb ? cb.checked : true);
-  if (cb && typeof show === 'boolean') cb.checked = isChecked;
+  let isChecked;
+  if (typeof show === 'boolean') {
+    isChecked = show;
+    if (typeof localStorage !== 'undefined') {
+      try { localStorage.setItem('samx_show_readiness_score', isChecked ? 'true' : 'false'); } catch (_) {}
+    }
+  } else {
+    const saved = (typeof localStorage !== 'undefined') ? localStorage.getItem('samx_show_readiness_score') : null;
+    isChecked = saved !== null ? (saved !== 'false') : (cb ? cb.checked : true);
+  }
+  if (cb) cb.checked = isChecked;
 
   const scoreRow = document.getElementById('print-header-score-row');
   if (scoreRow) {
@@ -3831,8 +3986,8 @@ export function openSmartAuditorModal() {
           <div class="flex items-start gap-1.5 bg-slate-900/60 p-1.5 rounded-lg border border-emerald-500/20">
             <span class="text-emerald-400 font-bold shrink-0">✓</span>
             <div>
-              <strong class="text-emerald-300 block text-[10.5px]">${s.source || 'قسم المعرض'}</strong>
-              <span class="text-slate-300 text-[10px] leading-relaxed">${s.text || ''}</span>
+              <strong class="text-emerald-300 block text-[10.5px]">${escapeHtml(s.source || 'قسم المعرض')}</strong>
+              <span class="text-slate-300 text-[10px] leading-relaxed">${escapeHtml(s.text || '')}</span>
             </div>
           </div>
         `).join('');
@@ -3852,8 +4007,8 @@ export function openSmartAuditorModal() {
           <div class="flex items-start gap-1.5 bg-slate-900/60 p-1.5 rounded-lg border border-rose-500/30">
             <span class="text-rose-400 font-bold shrink-0">⚠️</span>
             <div>
-              <strong class="text-rose-300 block text-[10.5px]">${p.source || 'ملاحظة ميدانية'}</strong>
-              <span class="text-slate-200 text-[10px] leading-relaxed">${p.text || ''}</span>
+              <strong class="text-rose-300 block text-[10.5px]">${escapeHtml(p.source || 'ملاحظة ميدانية')}</strong>
+              <span class="text-slate-200 text-[10px] leading-relaxed">${escapeHtml(p.text || '')}</span>
             </div>
           </div>
         `).join('');
@@ -3974,9 +4129,10 @@ export function updateBrandingModalLogoPreview() {
   const removeBtn = document.getElementById('branding-btn-remove-logo');
   if (!logoPreviewBox) return;
 
-  if (tempBrandingState.logoData) {
+  const safeLogoUrl = safeImgSrc(tempBrandingState.logoData, '');
+  if (safeLogoUrl) {
     logoPreviewBox.innerHTML = `
-      <img src="${tempBrandingState.logoData}" alt="الشعار الحالي" class="max-h-16 max-w-[180px] w-auto h-auto object-contain rounded border border-corp-700 bg-white/5 p-1" />
+      <img src="${escapeHtml(safeLogoUrl)}" alt="الشعار الحالي" class="max-h-16 max-w-[180px] w-auto h-auto object-contain rounded border border-corp-700 bg-white/5 p-1" />
     `;
     if (removeBtn) removeBtn.classList.remove('hidden');
   } else {
@@ -3998,8 +4154,11 @@ export function handleBrandingLogoUpload(event) {
   const file = event.target.files && event.target.files[0];
   if (!file) return;
 
-  if (!file.type.startsWith('image/')) {
-    showToast('يرجى اختيار ملف صورة صالح (PNG, JPEG, WebP, SVG)', 'error');
+  const allowedTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+  const fileNameLower = String(file.name || '').toLowerCase();
+  if (!allowedTypes.includes(file.type) || fileNameLower.endsWith('.svg')) {
+    showToast('يرجى اختيار ملف صورة نقطية صالح (PNG, JPEG, WebP, GIF) — لا يُسمح بملفات SVG', 'error');
+    if (event.target) event.target.value = '';
     return;
   }
 
@@ -4032,7 +4191,12 @@ export function handleBrandingLogoUpload(event) {
       showToast('تم تحميل وتجهيز شعار الشركة بنجاح', 'success');
     };
     img.onerror = function() {
-      tempBrandingState.logoData = rawData;
+      const validated = safeImgSrc(rawData, '');
+      if (!validated) {
+        showToast('تعذر قراءة ملف الصورة المرفق أو الصيغة غير مدعومة', 'error');
+        return;
+      }
+      tempBrandingState.logoData = validated;
       updateBrandingModalLogoPreview();
       updateBrandingLivePreview(tempBrandingState);
     };
@@ -4178,6 +4342,7 @@ export function printReport() {
   syncBrandingUI();
   renderPrintSections();
   toggleReportFooter();
+  toggleReadinessScore();
   const cleanBranch = (currentAudit.branchName || 'تقرير_VM').replace(/[/\\?%*:|"<>]/g, '_');
   const cleanDate = (currentAudit.auditDate || '').replace(/[/\\?%*:|"<>]/g, '_');
   const originalTitle = document.title;
@@ -4204,7 +4369,7 @@ export async function exportPptxReport() {
   const originalHtml = btn ? btn.innerHTML : '';
   if (btn) {
     btn.disabled = true;
-    btn.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 animate-spin text-slate-950"></i><span>جارٍ التوليد...</span>`;
+    btn.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 animate-spin text-amber-400"></i><span>جارٍ التوليد...</span>`;
     if (window.lucide && typeof lucide.createIcons === 'function') {
       try { lucide.createIcons(); } catch(e){}
     }
@@ -4235,7 +4400,7 @@ export async function exportPptxA4Report() {
   const originalHtml = btn ? btn.innerHTML : '';
   if (btn) {
     btn.disabled = true;
-    btn.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 animate-spin text-slate-950"></i><span>جارٍ إعداد A4...</span>`;
+    btn.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 animate-spin text-slate-950"></i><span>جارٍ إعداد A4 أفقي...</span>`;
     if (window.lucide && typeof lucide.createIcons === 'function') {
       try { lucide.createIcons(); } catch(e){}
     }
@@ -4308,21 +4473,6 @@ export function togglePasswordVisibility(inputId, btnEl) {
   }
 }
 
-export function toggleCardPasswordReveal(username) {
-  const el = document.getElementById(`pass-display-${username}`);
-  if (!el) return;
-  const pass = el.getAttribute('data-pass') || '';
-  if (el.innerText === '••••••••') {
-    el.innerText = pass;
-    el.classList.add('text-amber-300');
-    el.classList.remove('text-slate-300');
-  } else {
-    el.innerText = '••••••••';
-    el.classList.remove('text-amber-300');
-    el.classList.add('text-slate-300');
-  }
-}
-
 export function selectAllTeamBranches(selectAll = true) {
   const cbs = document.querySelectorAll('.team-branch-cb');
   cbs.forEach(cb => {
@@ -4337,6 +4487,12 @@ export function resetSpecialistForm() {
   if (modeInp) modeInp.value = 'create';
   const usernameInp = document.getElementById('spec-username');
   if (usernameInp) usernameInp.readOnly = false;
+  const passInp = document.getElementById('spec-password');
+  if (passInp) {
+    passInp.value = '';
+    passInp.required = true;
+    passInp.placeholder = '••••••••';
+  }
   const title = document.getElementById('team-form-title');
   if (title) title.innerHTML = '<i data-lucide="user-plus" class="w-4 h-4 text-gold-400"></i><span>إضافة أخصائي VM جديد للفريق</span>';
   const btnText = document.getElementById('spec-save-btn-text');
@@ -4365,13 +4521,17 @@ export function editSpecialistUser(username) {
   const usernameInp = document.getElementById('spec-username');
   if (usernameInp) {
     usernameInp.value = user.username || '';
-    if (user.username === 'sam') usernameInp.readOnly = true;
+    usernameInp.readOnly = true;
   }
   const passInp = document.getElementById('spec-password');
-  if (passInp) passInp.value = user.password || '';
+  if (passInp) {
+    passInp.value = '';
+    passInp.required = false;
+    passInp.placeholder = 'اتركه فارغاً للإبقاء على كلمة المرور الحالية';
+  }
 
   // تحديد الفروع المخصصة
-  const branches = Array.isArray(user.assignedBranches) ? user.assignedBranches : ['*'];
+  const branches = Array.isArray(user.assignedBranches) ? user.assignedBranches : [];
   const isAll = branches.includes('*');
   const cbs = document.querySelectorAll('.team-branch-cb');
   cbs.forEach(cb => {
@@ -4379,7 +4539,7 @@ export function editSpecialistUser(username) {
   });
 
   const title = document.getElementById('team-form-title');
-  if (title) title.innerHTML = `<i data-lucide="edit-3" class="w-4 h-4 text-amber-400"></i><span>تعديل حساب الأخصائي (${user.displayName || user.username})</span>`;
+  if (title) title.innerHTML = `<i data-lucide="edit-3" class="w-4 h-4 text-amber-400"></i><span>تعديل حساب الأخصائي (${escapeHtml(user.displayName || user.username)})</span>`;
   const btnText = document.getElementById('spec-save-btn-text');
   if (btnText) btnText.innerText = 'تحديث وحفظ التعديلات';
   const cancelBtn = document.getElementById('team-form-cancel-btn');
@@ -4393,6 +4553,7 @@ export function editSpecialistUser(username) {
 }
 
 export async function handleSaveSpecialistSubmit() {
+  const mode = (document.getElementById('spec-form-mode')?.value || 'create').toLowerCase();
   const nameInp = document.getElementById('spec-display-name');
   const usernameInp = document.getElementById('spec-username');
   const passInp = document.getElementById('spec-password');
@@ -4401,8 +4562,13 @@ export async function handleSaveSpecialistSubmit() {
   const rawUsername = (usernameInp?.value || '').trim().toLowerCase();
   const password = (passInp?.value || '').trim();
 
-  if (!displayName || !rawUsername || !password) {
+  if (!displayName || !rawUsername || (mode !== 'edit' && !password)) {
     showToast('يرجى ملء كافة الحقول الإجبارية', 'error');
+    return;
+  }
+
+  if (password && password.length < 4) {
+    showToast('يجب أن لا تقل كلمة المرور عن 4 أحرف أو أرقام', 'error');
     return;
   }
 
@@ -4411,35 +4577,59 @@ export async function handleSaveSpecialistSubmit() {
     checkedBranches.push(cb.value);
   });
 
+  const existingUser = getUsersRegistry().find(u => String(u.username).toLowerCase() === rawUsername);
+  const role = existingUser?.role === 'admin' || rawUsername === 'sam' ? 'admin' : 'specialist';
+
+  if (role === 'specialist' && checkedBranches.length === 0) {
+    showToast('يرجى تحديد فرع واحد على الأقل للأخصائي أو اختيار تحديد كافة الفروع', 'error');
+    return;
+  }
+
   const allBranches = getBranches();
-  const assignedBranches = (checkedBranches.length === 0 || checkedBranches.length === allBranches.length)
+  const assignedBranches = (role === 'admin' || (allBranches.length > 0 && checkedBranches.length === allBranches.length))
     ? ['*']
     : checkedBranches;
 
-  const role = rawUsername === 'sam' ? 'admin' : 'specialist';
-
   const userPayload = {
     username: rawUsername,
-    password,
     displayName,
     role,
     assignedBranches
   };
+  if (password) {
+    userPayload.password = password;
+  }
 
+  let cloudRes = null;
   try {
     const { saveUserCloud } = await import('./api.js');
-    await saveUserCloud(userPayload);
+    cloudRes = await saveUserCloud(userPayload);
   } catch (e) {
     console.warn('saveUserCloud error:', e);
   }
 
-  // تحديث السجل المحلي
-  const registry = getUsersRegistry();
+  if (!cloudRes || cloudRes.success === false) {
+    showToast(`❌ تعذر حفظ المستخدم في الخادم: ${cloudRes?.error || 'تأكد من صلاحيات المدير واتصال الشبكة'}`, 'error');
+    return;
+  }
+
+  // تحديث السجل المحلي بدون أي كلمة مرور
+  const cachedUser = {
+    username: rawUsername,
+    displayName,
+    role,
+    assignedBranches
+  };
+  const registry = getUsersRegistry().map(u => {
+    const copy = { ...u };
+    delete copy.password;
+    return copy;
+  });
   const existingIdx = registry.findIndex(u => String(u.username).toLowerCase() === rawUsername);
   if (existingIdx !== -1) {
-    registry[existingIdx] = userPayload;
+    registry[existingIdx] = cachedUser;
   } else {
-    registry.push(userPayload);
+    registry.push(cachedUser);
   }
   localStorage.setItem(STORAGE_KEY_USERS_REGISTRY, JSON.stringify(registry));
 
@@ -4479,9 +4669,14 @@ export function refreshTeamManagementUI() {
 
 export async function handleCloudSyncTours() {
   const btnText = document.getElementById('cloud-sync-btn-text');
-  if (btnText) btnText.innerText = 'جاري المزامنة... ⏳';
+  const activeUser = getActiveAuthSession();
 
-  const activeUser = getActiveAuthSession() || { username: 'sam', role: 'admin' };
+  if (!activeUser || !getAuthToken()) {
+    showToast('يرجى تسجيل الدخول أولاً قبل إجراء المزامنة السحابية', 'warning');
+    return;
+  }
+
+  if (btnText) btnText.innerText = 'جاري المزامنة... ⏳';
 
   try {
     const { syncAllToursCloud } = await import('./api.js');
@@ -4671,7 +4866,6 @@ if (typeof window !== 'undefined') {
   window.exportPptxReport = exportPptxReport;
   window.exportAuditToPptxA4 = exportAuditToPptxA4;
   window.exportPptxA4Report = exportPptxA4Report;
-  window.downloadPrebuiltA4Pptx = downloadPrebuiltA4Pptx;
   window.shareWhatsAppSummary = shareWhatsAppSummary;
   window.setupNetworkStatusListener = setupNetworkStatusListener;
   window.openSectionManagerModal = openSectionManagerModal;
@@ -4686,7 +4880,6 @@ if (typeof window !== 'undefined') {
   window.submitAddStandard = submitAddStandard;
   window.openEditStandardModal = openEditStandardModal;
   window.toggleModalStatus = toggleModalStatus;
-  window.setModalStatus = setModalStatus;
   window.toggleStatusSubOption = toggleStatusSubOption;
   window.toggleInlineAddSubOption = toggleInlineAddSubOption;
   window.submitAddSubOption = submitAddSubOption;
@@ -4744,12 +4937,7 @@ if (typeof window !== 'undefined') {
   window.closeArchivedAuditPreview = closeArchivedAuditPreview;
   window.exportBulkMonthlyAuditPdf = exportBulkMonthlyAuditPdf;
   window.exportBulkSelectedJson = exportBulkSelectedJson;
-  window.setImageAlign = setImageAlign;
-  window.updateImageConfigFromUI = updateImageConfigFromUI;
-  window.syncImageControlsUI = syncImageControlsUI;
-  window.resetImageConfig = resetImageConfig;
-  window.applyImageConfigToPreview = applyImageConfigToPreview;
-  window.shareWhatsAppSummary = shareWhatsAppSummary;
+  window.handleAdminBootstrapSubmit = handleAdminBootstrapSubmit;
   window.handleLoginSubmit = handleLoginSubmit;
   window.handleBiometricLogin = handleBiometricLogin;
   window.promptRegisterBiometric = promptRegisterBiometric;
@@ -4758,7 +4946,6 @@ if (typeof window !== 'undefined') {
   window.getActiveAuthSession = getActiveAuthSession;
   window.applyUserRolePermissions = applyUserRolePermissions;
   window.togglePasswordVisibility = togglePasswordVisibility;
-  window.toggleCardPasswordReveal = toggleCardPasswordReveal;
   window.selectAllTeamBranches = selectAllTeamBranches;
   window.resetSpecialistForm = resetSpecialistForm;
   window.editSpecialistUser = editSpecialistUser;
@@ -4789,6 +4976,7 @@ if (typeof window !== 'undefined') {
   window.fitMatrixToSinglePage = fitMatrixToSinglePage;
   window.autocorrectVmText = autocorrectVmText;
   window.setupTextAutocorrectListeners = setupTextAutocorrectListeners;
+  window.analyzeSectionSemantics = analyzeSectionSemantics;
 
   window.bootApp = bootApp;
 }
@@ -4800,31 +4988,8 @@ if (document.readyState === 'loading') {
   bootApp();
 }
 
-// ربط عالمي فوري ومباشر لنطاق window لضمان الجاهزية التامة والاستجابة اللحظية للنقرات
+// ربط احتياطي مباشر لزر المدقق الذكي بعد تصيير الـ DOM
 if (typeof window !== 'undefined') {
-  window.openSmartAuditorModal = openSmartAuditorModal;
-  window.applySmartAuditorResults = applySmartAuditorResults;
-  window.onAuditorScoreSliderChange = onAuditorScoreSliderChange;
-  window.closeSmartAuditorModal = closeSmartAuditorModal;
-  window.openVisitSummaryModal = openVisitSummaryModal;
-  window.closeVisitSummaryModal = closeVisitSummaryModal;
-  window.updateVisitSummaryModalPreview = updateVisitSummaryModalPreview;
-  window.autoGenerateVisitSummaryPrompt = autoGenerateVisitSummaryPrompt;
-  window.clearVisitSummaryToDefault = clearVisitSummaryToDefault;
-  window.saveVisitSummaryFromModal = saveVisitSummaryFromModal;
-  window.updateLiveVisitSummary = updateLiveVisitSummary;
-  window.resetVisitSummaryToAuto = resetVisitSummaryToAuto;
-  window.appendPointToVisitSummary = appendPointToVisitSummary;
-  window.importJsonBackup = importJsonBackup;
-  window.updateBrandingModalLogoPreview = updateBrandingModalLogoPreview;
-  window.toggleMatrixPage = toggleMatrixPage;
-  window.renderExecutiveMatrixPage = renderExecutiveMatrixPage;
-  window.fitMatrixToSinglePage = fitMatrixToSinglePage;
-  window.autocorrectVmText = autocorrectVmText;
-  window.setupTextAutocorrectListeners = setupTextAutocorrectListeners;
-  window.analyzeSectionSemantics = analyzeSectionSemantics;
-
-  // ربط احتياطي مباشر وفوري بعد تصيير الـ DOM
   const setupSmartAuditDirectListener = () => {
     const smartAuditBtn = document.getElementById('btn-smart-readiness-audit') || 
                           document.querySelector('[data-action="smart-readiness-audit"]');

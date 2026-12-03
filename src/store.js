@@ -1,12 +1,13 @@
 /**
  * SAMX-VM Core Data & State Store
- * Version: 1.7.6
+ * Version: 1.7.7
  * Architecture: IndexedDB-First + Memory Cache + R2 Cloud Sync
  */
 
-export const APP_VERSION = '1.7.6';
+export const APP_VERSION = '1.7.7';
 
 import { ALSHIAK_LOGO_BASE64 } from './logo.js';
+import { analyzeTourWithAI } from './smartAuditor.js';
 import {
   openDatabase,
   saveActiveTourIDB,
@@ -313,39 +314,13 @@ export function calculateReadinessScore(audit) {
     return { percent: customPercent, label, text: `${customPercent}% • ${label}`, badgeClass, isAudited: true };
   }
 
-  let totalScore = 0;
-  sections.forEach(sec => {
-    const statuses = Array.isArray(sec.statuses) && sec.statuses.length > 0 
-      ? sec.statuses 
-      : (sec.status ? [sec.status] : ['resolved']);
-
-    if (statuses.includes('resolved') && statuses.length === 1) {
-      totalScore += 100;
-    } else if (statuses.includes('store_followup')) {
-      totalScore += 85;
-    } else if (statuses.includes('management_action')) {
-      totalScore += 65;
-    } else {
-      totalScore += 90;
-    }
-  });
-
-  const percent = Math.round(totalScore / sections.length);
-  let label = 'ممتاز';
-  let badgeClass = 'bg-emerald-100 text-emerald-800 border-emerald-300';
-
-  if (percent >= 85) {
-    label = 'ممتاز';
-    badgeClass = 'bg-emerald-100 text-emerald-800 border-emerald-300';
-  } else if (percent >= 70) {
-    label = 'جيد';
-    badgeClass = 'bg-amber-100 text-amber-800 border-amber-300';
-  } else {
-    label = 'يحتاج تحسين';
-    badgeClass = 'bg-rose-100 text-rose-800 border-rose-300';
-  }
-
-  return { percent, label, text: `${percent}% • ${label}`, badgeClass };
+  const aiResult = analyzeTourWithAI(audit);
+  return {
+    percent: aiResult.score,
+    label: aiResult.label,
+    text: aiResult.text || `${aiResult.score}% • ${aiResult.label}`,
+    badgeClass: aiResult.badgeClass
+  };
 }
 
 // قراءة البيانات من الذاكرة والتخزين للأقسام والمعايير (الفروع والأخصائيين مصدرهم حصراً سحابة D1)
@@ -1024,19 +999,68 @@ export function getSectionSubOptions(sec, statusKey) {
 // مؤقت تأخير حفظ IndexedDB لتجميع التعديلات المتتالية (Debounce)
 let idbSaveTimer = null;
 
-function applyLoadedAuditData(parsed) {
+export function applyLoadedAuditData(parsed) {
   if (parsed && typeof parsed === 'object') {
     currentAudit.id = parsed.id || currentAudit.id;
-    currentAudit.branchName = parsed.branchName || currentAudit.branchName;
-    currentAudit.auditorName = parsed.auditorName || currentAudit.auditorName;
+    currentAudit.branchName = parsed.branchName !== undefined ? parsed.branchName : (currentAudit.branchName || '');
+    currentAudit.auditorName = parsed.auditorName !== undefined ? parsed.auditorName : (currentAudit.auditorName || '');
     currentAudit.weekNumber = parsed.weekNumber || currentAudit.weekNumber;
     currentAudit.auditDate = parsed.auditDate || currentAudit.auditDate;
     currentAudit.sections = Array.isArray(parsed.sections) ? parsed.sections : [];
     currentAudit.visitSummary = parsed.visitSummary !== undefined ? parsed.visitSummary : '';
+
+    if (typeof parsed.readinessScore === 'number' && !isNaN(parsed.readinessScore)) {
+      currentAudit.readinessScore = Math.max(0, Math.min(100, Math.round(parsed.readinessScore)));
+    } else {
+      delete currentAudit.readinessScore;
+    }
+
+    if (parsed.ownerUsername) currentAudit.ownerUsername = parsed.ownerUsername;
+    else delete currentAudit.ownerUsername;
+
+    if (parsed.specialistName) currentAudit.specialistName = parsed.specialistName;
+    else delete currentAudit.specialistName;
+
+    if (parsed.monthKey) currentAudit.monthKey = parsed.monthKey;
+    else delete currentAudit.monthKey;
+
+    if (parsed.monthName) currentAudit.monthName = parsed.monthName;
+    else delete currentAudit.monthName;
+
+    if (parsed.savedAt) currentAudit.savedAt = parsed.savedAt;
+    else delete currentAudit.savedAt;
   } else {
     currentAudit.sections = [];
     currentAudit.visitSummary = '';
+    delete currentAudit.readinessScore;
+    delete currentAudit.ownerUsername;
+    delete currentAudit.specialistName;
+    delete currentAudit.monthKey;
+    delete currentAudit.monthName;
+    delete currentAudit.savedAt;
   }
+}
+
+// تفريغ وحفظ فوري للجولة النشطة في IndexedDB (يمنع فقدان آخر تعديل عند الإغلاق السريع)
+export function flushAuditSaveToIDB() {
+  if (idbSaveTimer) {
+    clearTimeout(idbSaveTimer);
+    idbSaveTimer = null;
+  }
+  return saveActiveTourIDB(currentAudit).catch(err => {
+    console.warn('[SAMX Storage] IDB active tour flush error:', err);
+    return false;
+  });
+}
+
+if (typeof window !== 'undefined' && !window.__samxSaveLifecycleBound) {
+  window.__samxSaveLifecycleBound = true;
+  window.addEventListener('pagehide', () => {
+    flushAuditSaveToIDB();
+  });
+  window.addEventListener('beforeunload', () => {
+    flushAuditSaveToIDB();
+  });
 }
 
 // حفظ التقرير والجولة النشطة في IndexedDB الآمن مع منع مشاكل QuotaExceededError نهائياً
@@ -1046,6 +1070,7 @@ export function saveAuditToStorage() {
     if (typeof window !== 'undefined') {
       if (idbSaveTimer) clearTimeout(idbSaveTimer);
       idbSaveTimer = setTimeout(() => {
+        idbSaveTimer = null;
         saveActiveTourIDB(currentAudit).catch(err => {
           console.warn('[SAMX Storage] IDB active tour save error:', err);
         });
@@ -1053,24 +1078,33 @@ export function saveAuditToStorage() {
     }
 
     // 2. تحديث مؤشر الحفظ في شريط التطبيق العلوي
-    const ind = document.getElementById('save-status-indicator');
-    if (ind) {
-      ind.innerText = 'محفوظ محلياً (IndexedDB) ' + new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' });
+    if (typeof document !== 'undefined') {
+      const ind = document.getElementById('save-status-indicator');
+      if (ind) {
+        ind.innerText = 'محفوظ محلياً (IndexedDB) ' + new Date().toLocaleTimeString('ar-SA', { hour: '2-digit', minute: '2-digit' });
+      }
     }
 
     // 3. تخزين ملخص تعريفي خفيف جداً فقط في localStorage (بدون الصور نهائياً < 2KB)
-    try {
-      const lightweightStub = {
-        id: currentAudit.id,
-        branchName: currentAudit.branchName,
-        auditorName: currentAudit.auditorName,
-        weekNumber: currentAudit.weekNumber,
-        auditDate: currentAudit.auditDate,
-        sectionsCount: Array.isArray(currentAudit.sections) ? currentAudit.sections.length : 0,
-        updatedAt: new Date().toISOString()
-      };
-      localStorage.setItem('samx_vm_active_stub', JSON.stringify(lightweightStub));
-    } catch (_) {}
+    if (typeof localStorage !== 'undefined') {
+      try {
+        const lightweightStub = {
+          id: currentAudit.id,
+          branchName: currentAudit.branchName,
+          auditorName: currentAudit.auditorName,
+          weekNumber: currentAudit.weekNumber,
+          auditDate: currentAudit.auditDate,
+          sectionsCount: Array.isArray(currentAudit.sections) ? currentAudit.sections.length : 0,
+          updatedAt: new Date().toISOString()
+        };
+        if (typeof currentAudit.readinessScore === 'number' && !isNaN(currentAudit.readinessScore)) {
+          lightweightStub.readinessScore = currentAudit.readinessScore;
+        }
+        if (currentAudit.ownerUsername) lightweightStub.ownerUsername = currentAudit.ownerUsername;
+        if (currentAudit.specialistName) lightweightStub.specialistName = currentAudit.specialistName;
+        localStorage.setItem('samx_vm_active_stub', JSON.stringify(lightweightStub));
+      } catch (_) {}
+    }
 
     return true;
   } catch (err) {
@@ -1094,14 +1128,19 @@ export async function loadAuditFromStorage() {
       let saved = localStorage.getItem(APP_STORAGE_KEY) || localStorage.getItem(STORAGE_KEY_CURRENT_TOUR);
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (parsed && typeof parsed === 'object') {
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
           applyLoadedAuditData(parsed);
-          // حفظ فوري في IndexedDB وتفريغ المفاتيح الثقيلة من localStorage لمنع امتلاء الذاكرة
-          await saveActiveTourIDB(currentAudit);
-          try {
-            localStorage.removeItem(APP_STORAGE_KEY);
-            localStorage.removeItem(STORAGE_KEY_CURRENT_TOUR);
-          } catch (_) {}
+          // حفظ فوري في IndexedDB والتحقق من القراءة قبل إزالة المفاتيح الثقيلة من localStorage
+          const savedOk = await saveActiveTourIDB(currentAudit);
+          if (savedOk) {
+            const verified = await loadActiveTourIDB();
+            if (verified && typeof verified === 'object' && (!currentAudit.id || verified.id === currentAudit.id)) {
+              try {
+                localStorage.removeItem(APP_STORAGE_KEY);
+                localStorage.removeItem(STORAGE_KEY_CURRENT_TOUR);
+              } catch (_) {}
+            }
+          }
           return currentAudit;
         }
       }
@@ -1287,7 +1326,7 @@ export async function initStorageEngine() {
       cachedArchivedAudits = idbList.map(a => ({
         ...a,
         ownerUsername: a.ownerUsername || 'sam',
-        specialistName: a.specialistName || a.auditorName || 'سمير سلطان'
+        specialistName: a.specialistName || a.auditorName || 'أخصائي الـ VM'
       }));
     } else {
       cachedArchivedAudits = [];
@@ -1326,7 +1365,7 @@ export function getArchivedAudits() {
           }).map(a => ({
             ...a,
             ownerUsername: a.ownerUsername || 'sam',
-            specialistName: a.specialistName || a.auditorName || 'سمير سلطان'
+            specialistName: a.specialistName || a.auditorName || 'أخصائي الـ VM'
           }));
         }
       }
@@ -1370,9 +1409,14 @@ export function archiveCurrentAudit() {
     return { success: false, reason: 'لا توجد جولة نشطة لحفظها' };
   }
   const sessionUser = getCurrentSessionUser();
-  const ownerUsername = (sessionUser && sessionUser.username) ? sessionUser.username : 'sam';
+  const ownerUsername = (sessionUser && sessionUser.username)
+    ? sessionUser.username
+    : (currentAudit.ownerUsername || 'sam');
   const branchName = (currentAudit.branchName || '').trim() || 'معرض غير محدد';
-  const auditorName = (currentAudit.auditorName || '').trim() || (sessionUser ? sessionUser.displayName : 'سمير سلطان');
+  const auditorName = (currentAudit.auditorName || '').trim()
+    || (sessionUser && sessionUser.displayName ? sessionUser.displayName : '')
+    || (currentAudit.specialistName || '').trim()
+    || 'أخصائي الـ VM';
   const weekNumber = Number(currentAudit.weekNumber) || 43;
   const auditDate = currentAudit.auditDate || new Date().toISOString().split('T')[0];
   
@@ -1401,6 +1445,9 @@ export function archiveCurrentAudit() {
     sections: JSON.parse(JSON.stringify(currentAudit.sections || [])),
     visitSummary: currentAudit.visitSummary || ''
   };
+  if (typeof currentAudit.readinessScore === 'number' && !isNaN(currentAudit.readinessScore)) {
+    auditCopy.readinessScore = Math.max(0, Math.min(100, Math.round(currentAudit.readinessScore)));
+  }
 
   const list = getArchivedAudits();
   const existingIdx = list.findIndex(a => a.id === auditCopy.id || (a.branchName === branchName && Number(a.weekNumber) === Number(weekNumber)));
@@ -1442,7 +1489,7 @@ export function autoMigrateActiveTourToArchive() {
     const hasSections = Array.isArray(currentAudit.sections) && currentAudit.sections.length > 0;
     
     if (hasBranch || hasSections) {
-      const branchName = hasBranch ? branch : 'معرض الهفوف - الاحساء';
+      const branchName = hasBranch ? branch : 'معرض غير محدد';
       const weekNumber = Number(currentAudit.weekNumber) || 43;
       
       const existingIdx = list.findIndex(a => 
@@ -1458,8 +1505,13 @@ export function autoMigrateActiveTourToArchive() {
       const monthName = `${monthNames[dateObj.getMonth()] || 'شهر'} ${year}`;
 
       const sessionUser = getCurrentSessionUser();
-      const ownerUsername = (sessionUser && sessionUser.username) ? sessionUser.username : 'sam';
-      const auditorName = currentAudit.auditorName || (sessionUser ? sessionUser.displayName : 'سمير سلطان');
+      const ownerUsername = (sessionUser && sessionUser.username)
+        ? sessionUser.username
+        : (currentAudit.ownerUsername || 'sam');
+      const auditorName = (currentAudit.auditorName || '').trim()
+        || (sessionUser && sessionUser.displayName ? sessionUser.displayName : '')
+        || (currentAudit.specialistName || '').trim()
+        || 'أخصائي الـ VM';
 
       const activeEntry = {
         id: currentAudit.id || ('tour_' + Date.now()),
@@ -1475,6 +1527,9 @@ export function autoMigrateActiveTourToArchive() {
         sections: JSON.parse(JSON.stringify(currentAudit.sections || [])),
         visitSummary: currentAudit.visitSummary || ''
       };
+      if (typeof currentAudit.readinessScore === 'number' && !isNaN(currentAudit.readinessScore)) {
+        activeEntry.readinessScore = Math.max(0, Math.min(100, Math.round(currentAudit.readinessScore)));
+      }
 
       if (existingIdx !== -1) {
         list[existingIdx] = activeEntry;
@@ -1595,6 +1650,8 @@ if (typeof window !== 'undefined') {
   window.addSpecialistItem = addSpecialistItem;
   window.deleteSpecialistItem = deleteSpecialistItem;
   window.saveAuditToStorage = saveAuditToStorage;
+  window.flushAuditSaveToIDB = flushAuditSaveToIDB;
+  window.applyLoadedAuditData = applyLoadedAuditData;
   window.loadAuditFromStorage = loadAuditFromStorage;
   window.loadMetadata = loadMetadata;
   window.getStoreSections = getStoreSections;

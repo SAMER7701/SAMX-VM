@@ -1,6 +1,6 @@
 /**
  * SAMX-VM Smart AI Readiness Auditor Engine (SAMX_ReadinessAuditor)
- * Version: 1.7.6
+ * Version: 1.7.7
  * 
  * Features:
  * - Scans all documented tour section notes, checklist items, and executive summary bullet points.
@@ -139,8 +139,9 @@ export function analyzeTourWithAI(audit) {
     const rawNotes = (sec.notes || sec.note || sec.justification || '').trim();
     const notes = autocorrectVmText(rawNotes);
     const checklist = Array.isArray(sec.checklist) ? sec.checklist : [];
-    const statuses = Array.isArray(sec.statuses) && sec.statuses.length > 0 
-      ? sec.statuses 
+    const tags = Array.isArray(sec.tags) ? sec.tags : [];
+    const statuses = Array.isArray(sec.statuses) && sec.statuses.length > 0
+      ? sec.statuses
       : (sec.status ? [sec.status] : ['resolved']);
 
     const lowerNotes = notes.toLowerCase();
@@ -151,46 +152,61 @@ export function analyzeTourWithAI(audit) {
     );
     const hasPositiveAchievementInNotes = POSITIVE_ACHIEVEMENT_KEYWORDS.some(kw => strippedPositiveSource.includes(kw.toLowerCase()));
     const hasPositiveChecklist = checklist.some(c => !TEXT_NEGATIVE_CHECK_REGEX.test(autocorrectVmText(c)));
+    const hasPositiveTags = tags.some(t => !TEXT_NEGATIVE_CHECK_REGEX.test(autocorrectVmText(String(t || ''))));
     const hasAnyExecutedWork = hasPositiveAchievementInNotes || hasPositiveChecklist;
+
+    const hasOnlyResolved = statuses.includes('resolved') && statuses.length === 1;
+    const hasStoreFollowup = statuses.includes('store_followup');
+    const hasManagementAction = statuses.includes('management_action');
 
     let secScore = 80;
 
-    // احتساب الدرجة المبدئية للحالة مع احترام الأقسام ثنائية الطبيعة
-    if (statuses.includes('resolved') && statuses.length === 1) {
+    // احتساب الدرجة المبدئية للحالة مع أولوية الخصم للأشد (management_action) دون تجاهل بقية الحالات
+    if (hasOnlyResolved) {
       secScore = 100;
-      positiveFindings.push({
-        source: secTitle,
-        type: 'status_resolved',
-        text: `تم استيفاء معايير قسم "${secTitle}" بالكامل وحالته منجزة ميدانياً.`
-      });
-    } else if (statuses.includes('store_followup')) {
-      secScore = hasAnyExecutedWork ? 82 : 72;
+      if (hasAnyExecutedWork || hasPositiveTags) {
+        positiveFindings.push({
+          source: secTitle,
+          type: 'status_resolved',
+          text: `تم استيفاء معايير قسم "${secTitle}" وحالته منجزة ميدانياً.`
+        });
+      }
+    } else {
+      if (hasManagementAction && hasStoreFollowup) {
+        secScore = hasAnyExecutedWork ? 64 : 50;
+      } else if (hasManagementAction) {
+        secScore = hasAnyExecutedWork ? 68 : 55;
+      } else if (hasStoreFollowup) {
+        secScore = hasAnyExecutedWork ? 82 : 72;
+      } else {
+        secScore = 85;
+      }
+
       if (hasAnyExecutedWork) {
         positiveFindings.push({
           source: secTitle,
           type: 'dual_achievement',
-          text: `تم إنجاز تطوير وتنسيق ميداني في قسم "${secTitle}" مع وجود بند متابعة للفرع.`
+          text: hasManagementAction
+            ? `تم تنفيذ معالجات ميدانية في "${secTitle}" مع وجود متابعة/تدخل إداري مطلوب.`
+            : `تم إنجاز تطوير وتنسيق ميداني في قسم "${secTitle}" مع وجود بند متابعة للفرع.`
         });
       }
-      negativeFindings.push({
-        source: secTitle,
-        type: 'status_followup',
-        text: `تكليف متابعة في "${secTitle}": ${(sec.actionNotes || sec.actionRequired || 'متابعة المعايير اليومية والتشغيلية').slice(0, 80)}`
-      });
-    } else if (statuses.includes('management_action')) {
-      secScore = hasAnyExecutedWork ? 68 : 55;
-      if (hasAnyExecutedWork) {
-        positiveFindings.push({
+
+      if (hasManagementAction) {
+        negativeFindings.push({
           source: secTitle,
-          type: 'dual_achievement',
-          text: `تم تنفيذ معالجات ميدانية في "${secTitle}" بانتظار التدخل الإداري/الصيانة.`
+          type: 'status_escalation',
+          text: `قسم "${secTitle}" يتطلب تدخلاً عاجلاً من الإدارة / الصيانة.`
         });
       }
-      negativeFindings.push({
-        source: secTitle,
-        type: 'status_escalation',
-        text: `قسم "${secTitle}" يتطلب تدخلاً عاجلاً من الإدارة / الصيانة.`
-      });
+
+      if (hasStoreFollowup) {
+        negativeFindings.push({
+          source: secTitle,
+          type: 'status_followup',
+          text: `تكليف متابعة في "${secTitle}": ${(sec.actionNotes || sec.actionRequired || 'متابعة المعايير اليومية والتشغيلية').slice(0, 80)}`
+        });
+      }
     }
 
     // فحص المحفزات السلبية التشغيلية داخل الملاحظات والبنود
@@ -229,45 +245,47 @@ export function analyzeTourWithAI(audit) {
     }
 
     if (sectionHasCriticalNegative && !hasAnyExecutedWork) {
-      secScore = Math.max(30, secScore - 20);
+      secScore = Math.max(0, secScore - 20);
     } else if (sectionHasCriticalNegative) {
-      secScore = Math.max(45, secScore - 10);
+      secScore = Math.max(0, secScore - 10);
     }
 
     baseScoreSum += secScore;
   });
 
-  // 2. مسح وتدقيق نقاط ملخص الزيارة التنفيذي (Summary Points)
+  // 2. مسح وتدقيق نقاط ملخص الزيارة التنفيذي مع تحليل شقَّي فاصل | بشكل مستقل
   summaryPoints.forEach(point => {
-    const cleanPt = autocorrectVmText(point);
-    const lowerPoint = cleanPt.toLowerCase();
-    let pointHasNegative = false;
+    const segments = point.split('|').map(s => autocorrectVmText(s.trim())).filter(Boolean);
+    segments.forEach(cleanSeg => {
+      const lowerSeg = cleanSeg.toLowerCase();
+      const segHasNegative =
+        TEXT_NEGATIVE_CHECK_REGEX.test(lowerSeg) ||
+        OPERATIONAL_NEGATIVE_TRIGGERS.some(trigger => lowerSeg.includes(trigger.toLowerCase())) ||
+        /^(?:تكليف|طلب\s+صيانة|رصد\s+قصور)/.test(cleanSeg);
 
-    if (TEXT_NEGATIVE_CHECK_REGEX.test(lowerPoint) && !lowerPoint.includes('تم إنجاز التطوير الميداني')) {
-      pointHasNegative = true;
-      penaltyPoints += 3;
-      negativeFindings.push({
-        source: 'ملخص الزيارة',
-        type: 'summary_negative',
-        text: `ملحوظة قصور في الملخص: "${cleanPt.slice(0, 90)}"`
-      });
-    }
-
-    if (!pointHasNegative && POSITIVE_ACHIEVEMENT_KEYWORDS.some(kw => lowerPoint.includes(kw.toLowerCase()))) {
-      positiveFindings.push({
-        source: 'ملخص الزيارة',
-        type: 'summary_positive',
-        text: `نقطة إنجاز موثقة في الملخص: "${cleanPt.slice(0, 90)}"`
-      });
-    }
+      if (segHasNegative) {
+        penaltyPoints += 3;
+        negativeFindings.push({
+          source: 'ملخص الزيارة',
+          type: 'summary_negative',
+          text: `ملحوظة قصور في الملخص: "${cleanSeg.slice(0, 90)}"`
+        });
+      } else if (POSITIVE_ACHIEVEMENT_KEYWORDS.some(kw => lowerSeg.includes(kw.toLowerCase()))) {
+        positiveFindings.push({
+          source: 'ملخص الزيارة',
+          type: 'summary_positive',
+          text: `نقطة إنجاز موثقة في الملخص: "${cleanSeg.slice(0, 90)}"`
+        });
+      }
+    });
   });
 
-  // حساب النسبة الموزونة مع تطبيق الخصومات الدقيقة
+  // حساب النسبة الموزونة مع تطبيق الخصومات الدقيقة بدون حد أدنى مصطنع
   const effectiveSectionsCount = Math.max(1, sections.length);
   let rawPercent = Math.round(baseScoreSum / effectiveSectionsCount);
 
   let finalPercent = rawPercent - Math.min(35, penaltyPoints);
-  finalPercent = Math.max(25, Math.min(100, finalPercent));
+  finalPercent = Math.max(0, Math.min(100, finalPercent));
 
   let label = 'ممتاز';
   let badgeClass = 'bg-emerald-100 text-emerald-800 border-emerald-300';

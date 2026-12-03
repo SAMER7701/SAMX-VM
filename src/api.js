@@ -1,7 +1,7 @@
 /**
  * SAMX-VM Cloudflare API Client & Sync Layer
  * Architecture: 100% Cloud-First Direct Synchronization (Cloudflare D1 & R2)
- * Version: 1.7.1
+ * Version: 1.7.7
  */
 
 import {
@@ -13,10 +13,73 @@ import {
   saveArchivedAudits,
 } from './store.js';
 import { saveActiveTourIDB } from './idb.js';
+import { getAuthToken } from './auth.js';
 
-// الرابط الرسمي للخادم السحابي وقاعدة بيانات D1
-export const CLOUDFLARE_WORKER_ORIGIN = 'https://samx-vm.sameer-sultan1.workers.dev';
+const ENV_WORKER_ORIGIN =
+  typeof import.meta !== 'undefined' &&
+  import.meta.env &&
+  import.meta.env.VITE_CLOUDFLARE_WORKER_ORIGIN
+    ? String(import.meta.env.VITE_CLOUDFLARE_WORKER_ORIGIN).trim().replace(/\/+$/, '')
+    : '';
+
+// الأصل السحابي الاختياري للـ Worker في الإنتاج فقط (يُمنع استخدامه في التطوير المحلي)
+export const CLOUDFLARE_WORKER_ORIGIN = ENV_WORKER_ORIGIN;
 export const API_BASE = '/api';
+
+function authHeaders(extra = {}) {
+  const headers = { Accept: 'application/json', ...extra };
+  const token = getAuthToken();
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+  return headers;
+}
+
+function isLocalDevRuntime() {
+  if (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.DEV) {
+    return true;
+  }
+  if (typeof window !== 'undefined' && window.location) {
+    const host = (window.location.hostname || '').toLowerCase();
+    return (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
+      host.endsWith('.local') ||
+      host.endsWith('.run.app')
+    );
+  }
+  return false;
+}
+
+function getExternalWorkerOrigin() {
+  if (!CLOUDFLARE_WORKER_ORIGIN || isLocalDevRuntime()) {
+    return '';
+  }
+  if (typeof window !== 'undefined' && window.location && window.location.origin === CLOUDFLARE_WORKER_ORIGIN) {
+    return '';
+  }
+  return CLOUDFLARE_WORKER_ORIGIN;
+}
+
+async function fetchApiWithOptionalWorkerFallback(path, options = {}, timeoutMs = 8000, workerTimeoutMs = timeoutMs) {
+  const clean = path.startsWith('/') ? path : `/${path}`;
+  try {
+    return await fetch(`${API_BASE}${clean}`, {
+      ...options,
+      signal: options.signal || AbortSignal.timeout(timeoutMs),
+    });
+  } catch (primaryErr) {
+    const externalOrigin = getExternalWorkerOrigin();
+    if (!externalOrigin) {
+      throw primaryErr;
+    }
+    return await fetch(`${externalOrigin}/api${clean}`, {
+      ...options,
+      signal: options.signal || AbortSignal.timeout(workerTimeoutMs),
+    });
+  }
+}
 
 /**
  * تحديد مسار الـ API الصحيح لضمان الاتصال السحابي المباشر عبر كافة الأجهزة والهواتف
@@ -54,21 +117,12 @@ export async function checkCloudHealth() {
 export async function fetchBranchesCloud() {
   let res = null;
   try {
-    res = await fetch(`${CLOUDFLARE_WORKER_ORIGIN}/api/branches`, {
+    res = await fetchApiWithOptionalWorkerFallback('/branches', {
       method: 'GET',
-      headers: { 'Accept': 'application/json' },
-      signal: AbortSignal.timeout(6000),
-    });
+      headers: authHeaders(),
+    }, 4000, 6000);
   } catch (netErr) {
-    try {
-      res = await fetch('/api/branches', {
-        method: 'GET',
-        headers: { 'Accept': 'application/json' },
-        signal: AbortSignal.timeout(4000),
-      });
-    } catch (fallbackErr) {
-      console.warn('[SAMX-VM API] fetchBranchesCloud error:', netErr.message);
-    }
+    console.warn('[SAMX-VM API] fetchBranchesCloud error:', netErr.message);
   }
 
   if (res && res.ok) {
@@ -101,33 +155,15 @@ export async function createBranchCloud(name, id = null) {
   const payload = { id: entityId, name: cleanName, city: 'الرياض' };
 
   let res = null;
-  let networkError = null;
 
   try {
-    res = await fetch(`${CLOUDFLARE_WORKER_ORIGIN}/api/branches`, {
+    res = await fetchApiWithOptionalWorkerFallback('/branches', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-      },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(8000),
-    });
+    }, 6000, 8000);
   } catch (err) {
-    networkError = err;
-    try {
-      res = await fetch('/api/branches', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-        },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(6000),
-      });
-    } catch (fallbackErr) {
-      throw new Error(`تعذر الاتصال بالخادم السحابي لحفظ الفرع (${networkError.message})`);
-    }
+    throw new Error(`تعذر الاتصال بالخادم السحابي لحفظ الفرع (${err.message})`);
   }
 
   if (!res || !res.ok) {
@@ -168,25 +204,14 @@ export async function deleteBranchCloud(idOrName) {
   const strTarget = String(idOrName).trim();
   const encoded = encodeURIComponent(strTarget);
   let res = null;
-  let networkError = null;
 
   try {
-    res = await fetch(`${CLOUDFLARE_WORKER_ORIGIN}/api/branches/${encoded}`, {
+    res = await fetchApiWithOptionalWorkerFallback(`/branches/${encoded}`, {
       method: 'DELETE',
-      headers: { 'Accept': 'application/json' },
-      signal: AbortSignal.timeout(8000),
-    });
+      headers: authHeaders(),
+    }, 6000, 8000);
   } catch (err) {
-    networkError = err;
-    try {
-      res = await fetch(`/api/branches/${encoded}`, {
-        method: 'DELETE',
-        headers: { 'Accept': 'application/json' },
-        signal: AbortSignal.timeout(6000),
-      });
-    } catch (fallbackErr) {
-      throw new Error(`تعذر الاتصال بالخادم لحذف الفرع (${networkError.message})`);
-    }
+    throw new Error(`تعذر الاتصال بالخادم لحذف الفرع (${err.message})`);
   }
 
   if (!res || !res.ok) {
@@ -225,21 +250,12 @@ export async function deleteBranchCloud(idOrName) {
 export async function fetchSpecialistsCloud() {
   let res = null;
   try {
-    res = await fetch(`${CLOUDFLARE_WORKER_ORIGIN}/api/specialists`, {
+    res = await fetchApiWithOptionalWorkerFallback('/specialists', {
       method: 'GET',
-      headers: { 'Accept': 'application/json' },
-      signal: AbortSignal.timeout(6000),
-    });
+      headers: authHeaders(),
+    }, 4000, 6000);
   } catch (netErr) {
-    try {
-      res = await fetch('/api/specialists', {
-        method: 'GET',
-        headers: { 'Accept': 'application/json' },
-        signal: AbortSignal.timeout(4000),
-      });
-    } catch (fallbackErr) {
-      console.warn('[SAMX-VM API] fetchSpecialistsCloud error:', netErr.message);
-    }
+    console.warn('[SAMX-VM API] fetchSpecialistsCloud error:', netErr.message);
   }
 
   if (res && res.ok) {
@@ -272,33 +288,15 @@ export async function createSpecialistCloud(name, id = null) {
   const payload = { id: entityId, name: cleanName, email: '', phone: '' };
 
   let res = null;
-  let networkError = null;
 
   try {
-    res = await fetch(`${CLOUDFLARE_WORKER_ORIGIN}/api/specialists`, {
+    res = await fetchApiWithOptionalWorkerFallback('/specialists', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-      },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(8000),
-    });
+    }, 6000, 8000);
   } catch (err) {
-    networkError = err;
-    try {
-      res = await fetch('/api/specialists', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-        },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(6000),
-      });
-    } catch (fallbackErr) {
-      throw new Error(`تعذر الاتصال بالخادم السحابي لحفظ الأخصائي (${networkError.message})`);
-    }
+    throw new Error(`تعذر الاتصال بالخادم السحابي لحفظ الأخصائي (${err.message})`);
   }
 
   if (!res || !res.ok) {
@@ -339,25 +337,14 @@ export async function deleteSpecialistCloud(idOrName) {
   const strTarget = String(idOrName).trim();
   const encoded = encodeURIComponent(strTarget);
   let res = null;
-  let networkError = null;
 
   try {
-    res = await fetch(`${CLOUDFLARE_WORKER_ORIGIN}/api/specialists/${encoded}`, {
+    res = await fetchApiWithOptionalWorkerFallback(`/specialists/${encoded}`, {
       method: 'DELETE',
-      headers: { 'Accept': 'application/json' },
-      signal: AbortSignal.timeout(8000),
-    });
+      headers: authHeaders(),
+    }, 6000, 8000);
   } catch (err) {
-    networkError = err;
-    try {
-      res = await fetch(`/api/specialists/${encoded}`, {
-        method: 'DELETE',
-        headers: { 'Accept': 'application/json' },
-        signal: AbortSignal.timeout(6000),
-      });
-    } catch (fallbackErr) {
-      throw new Error(`تعذر الاتصال بالخادم لحذف الأخصائي (${networkError.message})`);
-    }
+    throw new Error(`تعذر الاتصال بالخادم لحذف الأخصائي (${err.message})`);
   }
 
   if (!res || !res.ok) {
@@ -412,7 +399,7 @@ export async function uploadImageToR2(imageDataOrUrl) {
   try {
     const res = await fetch(`${API_BASE}/upload-image`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ image: imageDataOrUrl }),
       signal: AbortSignal.timeout(15000),
     });
@@ -464,7 +451,7 @@ export async function saveAuditCloud(auditData) {
     try {
       const res = await fetch(`${API_BASE}/audits`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(10000),
       });
@@ -497,7 +484,10 @@ export async function listAuditsCloud() {
   }
 
   try {
-    const res = await fetch(`${API_BASE}/audits`, { signal: AbortSignal.timeout(5000) });
+    const res = await fetch(`${API_BASE}/audits`, {
+      headers: authHeaders(),
+      signal: AbortSignal.timeout(5000),
+    });
     if (!res.ok) throw new Error(`HTTP error ${res.status}`);
     const data = await res.json();
     return { success: true, data: data.data || [] };
@@ -515,7 +505,10 @@ export async function getAuditCloud(id) {
   }
 
   try {
-    const res = await fetch(`${API_BASE}/audits/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(8000) });
+    const res = await fetch(`${API_BASE}/audits/${encodeURIComponent(id)}`, {
+      headers: authHeaders(),
+      signal: AbortSignal.timeout(8000),
+    });
     if (!res.ok) throw new Error(`HTTP error ${res.status}`);
     const body = await res.json();
     return { success: true, data: body.data };
@@ -534,7 +527,10 @@ export async function getAuditCloud(id) {
 export async function fetchSectionsCloud() {
   if (navigator.onLine) {
     try {
-      const res = await fetch(`${API_BASE}/sections`, { signal: AbortSignal.timeout(5000) });
+      const res = await fetch(`${API_BASE}/sections`, {
+        headers: authHeaders(),
+        signal: AbortSignal.timeout(5000),
+      });
       if (res.ok) {
         const body = await res.json();
         if (body.success && Array.isArray(body.data)) {
@@ -559,13 +555,13 @@ export async function saveSectionCloud(name, standards = [], oldName = null, id 
   try {
     const res = await fetch(`${API_BASE}/sections`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ name, standards, oldName, id }),
       signal: AbortSignal.timeout(6000),
     });
 
-    const body = await res.json();
-    return { success: res.ok && body.success, data: body.data };
+    const body = await res.json().catch(() => ({}));
+    return { success: res.ok && body.success, data: body.data, error: body.error };
   } catch (err) {
     return { success: false, error: err.message };
   }
@@ -582,10 +578,11 @@ export async function deleteSectionCloud(nameOrId) {
   try {
     const res = await fetch(`${API_BASE}/sections/${encodeURIComponent(nameOrId)}`, {
       method: 'DELETE',
+      headers: authHeaders(),
       signal: AbortSignal.timeout(5000),
     });
-    const body = await res.json();
-    return { success: res.ok && body.success };
+    const body = await res.json().catch(() => ({}));
+    return { success: res.ok && body.success, error: body.error };
   } catch (err) {
     return { success: false, error: err.message };
   }
@@ -596,53 +593,128 @@ export async function deleteSectionCloud(nameOrId) {
 // ====================================================================
 
 /**
+ * فحص ما إذا كان النظام يحتاج لإعداد حساب المدير الأول
+ */
+export async function getBootstrapStatusCloud() {
+  try {
+    const res = await fetchApiWithOptionalWorkerFallback('/auth/bootstrap-status', {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    }, 5000);
+    if (res && res.ok) {
+      const data = await res.json().catch(() => ({}));
+      return { success: true, needsAdminSetup: Boolean(data.needsAdminSetup) };
+    }
+  } catch (err) {}
+  return { success: false, needsAdminSetup: false };
+}
+
+/**
+ * إنشاء حساب المدير الأول لمرة واحدة عند خلو النظام
+ */
+export async function setupInitialAdminCloud({ username, displayName, password }) {
+  try {
+    const res = await fetchApiWithOptionalWorkerFallback('/auth/setup-admin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ username, displayName, password }),
+    }, 8000);
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data && data.success) {
+      return data;
+    }
+    return { success: false, error: data.error || 'تعذر إنشاء حساب المدير الأول' };
+  } catch (err) {
+    return { success: false, error: 'تعذر الاتصال بالخادم أثناء تهيئة الحساب' };
+  }
+}
+
+/**
  * التحقق من بيانات الدخول عبر الخادم السحابي وقاعدة بيانات D1
  */
 export async function loginCloud(username, password) {
   const cleanUsername = String(username || '').trim().toLowerCase();
   const cleanPassword = String(password || '').trim();
 
-  if (cleanUsername === 'sam' && cleanPassword === '7701') {
-    return {
-      success: true,
-      user: {
-        username: 'sam',
-        displayName: 'سمير سلطان (مدير النظام)',
-        role: 'admin',
-        assignedBranches: ['*']
-      }
-    };
+  if (!cleanUsername || !cleanPassword) {
+    return { success: false, error: 'اسم المستخدم وكلمة المرور مطلوبان' };
   }
 
   let res = null;
   try {
-    res = await fetch(`${API_BASE}/login`, {
+    res = await fetchApiWithOptionalWorkerFallback('/login', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ username: cleanUsername, password: cleanPassword }),
-      signal: AbortSignal.timeout(6000),
-    });
+    }, 6000);
   } catch (err) {
-    try {
-      res = await fetch(`${CLOUDFLARE_WORKER_ORIGIN}/api/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: cleanUsername, password: cleanPassword }),
-        signal: AbortSignal.timeout(6000),
-      });
-    } catch (e) {
-      console.warn('loginCloud offline fallback:', e.message);
-    }
+    console.warn('loginCloud network error:', err.message);
+    return { success: false, error: 'تعذر الاتصال بالخادم للتحقق من الدخول' };
   }
 
-  if (res && res.ok) {
+  const data = await res.json().catch(() => ({}));
+  if (res && res.ok && data && data.success) {
+    return data;
+  }
+
+  return {
+    success: false,
+    error: (data && data.error) || 'بيانات الدخول غير صحيحة، يرجى التأكد من اسم المستخدم وكلمة المرور',
+  };
+}
+
+/**
+ * ربط مفتاح البصمة العام SPKI بحساب المستخدم في الخادم
+ */
+export async function registerWebAuthnCloud({ credentialId, publicKeySpki }) {
+  try {
+    const res = await fetchApiWithOptionalWorkerFallback('/auth/webauthn/register', {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ credentialId, publicKeySpki }),
+    }, 8000);
     const data = await res.json().catch(() => ({}));
-    if (data && data.success) {
-      return data;
-    }
+    if (res.ok && data && data.success) return data;
+    return { success: false, error: data.error || 'فشل تسجيل البصمة على الخادم' };
+  } catch (err) {
+    return { success: false, error: 'تعذر الاتصال بالخادم لتسجيل البصمة' };
   }
+}
 
-  return { success: false, error: 'تعذر التحقق عبر السحابة' };
+/**
+ * طلب تحدي WebAuthn من الخادم قبل فتح مستشعر البصمة
+ */
+export async function getWebAuthnChallengeCloud(username, credentialId) {
+  try {
+    const res = await fetchApiWithOptionalWorkerFallback('/auth/webauthn/challenge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ username, credentialId }),
+    }, 6000);
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data && data.success) return data;
+    return { success: false, error: data.error || 'تعذر طلب تحدي البصمة' };
+  } catch (err) {
+    return { success: false, error: 'تعذر الاتصال بالخادم لتحدي البصمة' };
+  }
+}
+
+/**
+ * إرسال توقيع WebAuthn للخادم لإصدار التوكن السحابي
+ */
+export async function verifyWebAuthnCloud(payload) {
+  try {
+    const res = await fetchApiWithOptionalWorkerFallback('/auth/webauthn/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(payload),
+    }, 8000);
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data && data.success) return data;
+    return { success: false, error: data.error || 'فشل التحقق الخادمي من البصمة' };
+  } catch (err) {
+    return { success: false, error: 'تعذر الاتصال بالخادم للتحقق من البصمة' };
+  }
 }
 
 /**
@@ -651,20 +723,11 @@ export async function loginCloud(username, password) {
 export async function fetchUsersCloud() {
   let res = null;
   try {
-    res = await fetch(`${API_BASE}/users`, {
+    res = await fetchApiWithOptionalWorkerFallback('/users', {
       method: 'GET',
-      headers: { 'Accept': 'application/json' },
-      signal: AbortSignal.timeout(6000)
-    });
-  } catch (err) {
-    try {
-      res = await fetch(`${CLOUDFLARE_WORKER_ORIGIN}/api/users`, {
-        method: 'GET',
-        headers: { 'Accept': 'application/json' },
-        signal: AbortSignal.timeout(6000)
-      });
-    } catch (e) {}
-  }
+      headers: authHeaders(),
+    }, 6000);
+  } catch (err) {}
 
   if (res && res.ok) {
     const data = await res.json().catch(() => ({}));
@@ -682,22 +745,12 @@ export async function fetchUsersCloud() {
 export async function saveUserCloud(userData) {
   let res = null;
   try {
-    res = await fetch(`${API_BASE}/users`, {
+    res = await fetchApiWithOptionalWorkerFallback('/users', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(userData),
-      signal: AbortSignal.timeout(8000)
-    });
-  } catch (err) {
-    try {
-      res = await fetch(`${CLOUDFLARE_WORKER_ORIGIN}/api/users`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(userData),
-        signal: AbortSignal.timeout(8000)
-      });
-    } catch (e) {}
-  }
+    }, 8000);
+  } catch (err) {}
 
   if (res && res.ok) {
     const data = await res.json().catch(() => ({}));
@@ -721,20 +774,11 @@ export async function deleteUserCloud(username) {
   const cleanUsername = encodeURIComponent(String(username || '').trim().toLowerCase());
   let res = null;
   try {
-    res = await fetch(`${API_BASE}/users/${cleanUsername}`, {
+    res = await fetchApiWithOptionalWorkerFallback(`/users/${cleanUsername}`, {
       method: 'DELETE',
-      headers: { 'Accept': 'application/json' },
-      signal: AbortSignal.timeout(6000)
-    });
-  } catch (err) {
-    try {
-      res = await fetch(`${CLOUDFLARE_WORKER_ORIGIN}/api/users/${cleanUsername}`, {
-        method: 'DELETE',
-        headers: { 'Accept': 'application/json' },
-        signal: AbortSignal.timeout(6000)
-      });
-    } catch (e) {}
-  }
+      headers: authHeaders(),
+    }, 6000);
+  } catch (err) {}
 
   if (res && res.ok) {
     return { success: true };
@@ -766,20 +810,11 @@ export async function fetchToursCloud(username = '', role = 'specialist', specia
 
   let res = null;
   try {
-    res = await fetch(`${API_BASE}/tours?${query}`, {
+    res = await fetchApiWithOptionalWorkerFallback(`/tours?${query}`, {
       method: 'GET',
-      headers: { 'Accept': 'application/json' },
-      signal: AbortSignal.timeout(8000)
-    });
-  } catch (err) {
-    try {
-      res = await fetch(`${CLOUDFLARE_WORKER_ORIGIN}/api/tours?${query}`, {
-        method: 'GET',
-        headers: { 'Accept': 'application/json' },
-        signal: AbortSignal.timeout(8000)
-      });
-    } catch (e) {}
-  }
+      headers: authHeaders(),
+    }, 8000);
+  } catch (err) {}
 
   if (res && res.ok) {
     const body = await res.json().catch(() => ({}));
@@ -799,22 +834,12 @@ export async function saveTourCloud(tourData) {
 
   let res = null;
   try {
-    res = await fetch(`${API_BASE}/tours`, {
+    res = await fetchApiWithOptionalWorkerFallback('/tours', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(tourData),
-      signal: AbortSignal.timeout(10000)
-    });
-  } catch (err) {
-    try {
-      res = await fetch(`${CLOUDFLARE_WORKER_ORIGIN}/api/tours`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(tourData),
-        signal: AbortSignal.timeout(10000)
-      });
-    } catch (e) {}
-  }
+    }, 10000);
+  } catch (err) {}
 
   if (res && res.ok) {
     return { success: true, id: tourData.id };
@@ -830,20 +855,11 @@ export async function getTourCloud(tourId) {
   const encodedId = encodeURIComponent(String(tourId).trim());
   let res = null;
   try {
-    res = await fetch(`${API_BASE}/tours/${encodedId}`, {
+    res = await fetchApiWithOptionalWorkerFallback(`/tours/${encodedId}`, {
       method: 'GET',
-      headers: { 'Accept': 'application/json' },
-      signal: AbortSignal.timeout(10000)
-    });
-  } catch (err) {
-    try {
-      res = await fetch(`${CLOUDFLARE_WORKER_ORIGIN}/api/tours/${encodedId}`, {
-        method: 'GET',
-        headers: { 'Accept': 'application/json' },
-        signal: AbortSignal.timeout(10000)
-      });
-    } catch (e) {}
-  }
+      headers: authHeaders(),
+    }, 10000);
+  } catch (err) {}
 
   if (res && res.ok) {
     const body = await res.json().catch(() => ({}));
@@ -862,20 +878,11 @@ export async function deleteTourCloud(tourId) {
   const encodedId = encodeURIComponent(String(tourId).trim());
   let res = null;
   try {
-    res = await fetch(`${API_BASE}/tours/${encodedId}`, {
+    res = await fetchApiWithOptionalWorkerFallback(`/tours/${encodedId}`, {
       method: 'DELETE',
-      headers: { 'Accept': 'application/json' },
-      signal: AbortSignal.timeout(8000)
-    });
-  } catch (err) {
-    try {
-      res = await fetch(`${CLOUDFLARE_WORKER_ORIGIN}/api/tours/${encodedId}`, {
-        method: 'DELETE',
-        headers: { 'Accept': 'application/json' },
-        signal: AbortSignal.timeout(8000)
-      });
-    } catch (e) {}
-  }
+      headers: authHeaders(),
+    }, 8000);
+  } catch (err) {}
 
   if (res && res.ok) {
     return { success: true };
@@ -888,7 +895,10 @@ export async function deleteTourCloud(tourId) {
  * مزامنة سحابية شاملة ومتبادلة للجولات مع التخزين المحلي
  */
 export async function syncAllToursCloud(currentUser) {
-  const user = currentUser || { username: 'sam', role: 'admin' };
+  if (!currentUser || !currentUser.username || !getAuthToken()) {
+    return { success: false, error: 'يرجى تسجيل الدخول أولاً قبل المزامنة السحابية', pushed: 0, pulled: 0 };
+  }
+  const user = currentUser;
   const localTours = getArchivedAudits();
 
   let pushed = 0;
@@ -945,6 +955,8 @@ export async function syncAllToursCloud(currentUser) {
 if (typeof window !== 'undefined') {
   window.samxApi = {
     checkCloudHealth,
+    getBootstrapStatusCloud,
+    setupInitialAdminCloud,
     fetchBranchesCloud,
     createBranchCloud,
     deleteBranchCloud,
@@ -959,6 +971,9 @@ if (typeof window !== 'undefined') {
     listAuditsCloud,
     getAuditCloud,
     loginCloud,
+    registerWebAuthnCloud,
+    getWebAuthnChallengeCloud,
+    verifyWebAuthnCloud,
     fetchUsersCloud,
     saveUserCloud,
     deleteUserCloud,

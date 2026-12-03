@@ -325,64 +325,104 @@ export async function migrateLocalStorageToIndexedDB() {
 
   let migratedActive = false;
   let migratedArchivedCount = 0;
+  let activeOk = true;
+  let archiveOk = true;
 
   try {
     // 1. هجرة الجولة النشطة من localStorage إذا وجدت
     const activeRaw = localStorage.getItem('samx_vm_active_audit') || localStorage.getItem('currentTour');
     if (activeRaw) {
+      activeOk = false;
       try {
         const parsedActive = JSON.parse(activeRaw);
-        if (parsedActive && typeof parsedActive === 'object') {
-          // حفظها في IndexedDB
-          await saveActiveTourIDB(parsedActive);
-          migratedActive = true;
+        if (parsedActive && typeof parsedActive === 'object' && !Array.isArray(parsedActive)) {
+          // حفظها في IndexedDB ثم إعادة القراءة للتحقق الفعلي قبل أي حذف
+          const saved = await saveActiveTourIDB(parsedActive);
+          if (saved) {
+            const verified = await loadActiveTourIDB();
+            const idMatches = !parsedActive.id || (verified && verified.id === parsedActive.id);
+            const sectionsMatch = !Array.isArray(parsedActive.sections) || (verified && Array.isArray(verified.sections));
+            if (verified && typeof verified === 'object' && idMatches && sectionsMatch) {
+              migratedActive = true;
+              activeOk = true;
+              try {
+                localStorage.removeItem('samx_vm_active_audit');
+                localStorage.removeItem('currentTour');
+              } catch (_) {}
+            }
+          }
+        } else {
+          console.warn('[SAMX IDB Migration] Active tour payload is not a valid object; preserving localStorage backup');
         }
       } catch (parseErr) {
-        console.warn('[SAMX IDB Migration] Could not parse active tour from localStorage', parseErr);
+        console.warn('[SAMX IDB Migration] Could not parse active tour from localStorage; preserving localStorage backup', parseErr);
       }
-
-      // إزالة المفاتيح الثقيلة من localStorage فوراً
-      try {
-        localStorage.removeItem('samx_vm_active_audit');
-        localStorage.removeItem('currentTour');
-      } catch (_) {}
     }
 
     // 2. هجرة الأرشيف من localStorage إذا وجد
     const archiveRaw = localStorage.getItem('samx_audit_history_v1') || localStorage.getItem('savedTours');
     if (archiveRaw) {
+      archiveOk = false;
       try {
         const parsedArchive = JSON.parse(archiveRaw);
-        if (Array.isArray(parsedArchive) && parsedArchive.length > 0) {
-          // دمج أو حفظ في IndexedDB
-          const existingIDBTours = await getAllArchivedToursIDB();
-          const existingIds = new Set(existingIDBTours.map(t => t.id));
+        if (Array.isArray(parsedArchive)) {
+          if (parsedArchive.length === 0) {
+            archiveOk = true;
+            try {
+              localStorage.removeItem('samx_audit_history_v1');
+              localStorage.removeItem('savedTours');
+            } catch (_) {}
+          } else {
+            const existingIDBTours = await getAllArchivedToursIDB();
+            const existingIds = new Set((existingIDBTours || []).map(t => String(t?.id || '')));
+            const expectedIds = [];
+            let allWritesOk = true;
 
-          for (const item of parsedArchive) {
-            if (item && item.id) {
-              if (!existingIds.has(item.id)) {
-                await saveArchivedTourIDB(item);
-                migratedArchivedCount++;
+            for (const item of parsedArchive) {
+              if (item && item.id) {
+                const strId = String(item.id);
+                expectedIds.push(strId);
+                if (!existingIds.has(strId)) {
+                  const savedItem = await saveArchivedTourIDB(item);
+                  if (!savedItem) {
+                    allWritesOk = false;
+                    break;
+                  }
+                  migratedArchivedCount++;
+                }
               }
             }
+
+            if (allWritesOk) {
+              const verifiedTours = await getAllArchivedToursIDB();
+              const verifiedIds = new Set((verifiedTours || []).map(t => String(t?.id || '')));
+              const allVerified = expectedIds.every(id => verifiedIds.has(id));
+              if (allVerified) {
+                archiveOk = true;
+                try {
+                  localStorage.removeItem('samx_audit_history_v1');
+                  localStorage.removeItem('savedTours');
+                } catch (_) {}
+              } else {
+                console.warn('[SAMX IDB Migration] Archive verification failed; preserving localStorage backup');
+              }
+            } else {
+              console.warn('[SAMX IDB Migration] One or more archive writes failed; preserving localStorage backup');
+            }
           }
+        } else {
+          console.warn('[SAMX IDB Migration] Archived tours payload is not an array; preserving localStorage backup');
         }
       } catch (archErr) {
-        console.warn('[SAMX IDB Migration] Could not parse archived tours from localStorage', archErr);
+        console.warn('[SAMX IDB Migration] Could not parse archived tours from localStorage; preserving localStorage backup', archErr);
       }
-
-      // إزالة المفاتيح الثقيلة من localStorage فوراً
-      try {
-        localStorage.removeItem('samx_audit_history_v1');
-        localStorage.removeItem('savedTours');
-      } catch (_) {}
     }
 
     if (migratedActive || migratedArchivedCount > 0) {
-      console.log(`[SAMX IDB Migration] Successfully migrated to IndexedDB: Active=${migratedActive}, Archived=${migratedArchivedCount}. LocalStorage freed!`);
+      console.log(`[SAMX IDB Migration] Successfully migrated and verified in IndexedDB: Active=${migratedActive}, Archived=${migratedArchivedCount}. LocalStorage freed!`);
     }
 
-    return { migrated: true, migratedActive, migratedArchivedCount };
+    return { migrated: activeOk && archiveOk, migratedActive, migratedArchivedCount, activeOk, archiveOk };
   } catch (err) {
     console.error('[SAMX IDB Migration] Error during migration:', err);
     return { migrated: false, error: err.message };

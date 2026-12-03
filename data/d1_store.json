@@ -60,14 +60,17 @@
   "users": [
     {
       "username": "sam",
-      "password": "7701",
+      "password": "pbkdf2$100000$0ec655d75d58799cf4291a92d5352973$30662f2d04d7550d5fa05284634d25a0657c0df386654d698f75e8d553165231",
       "displayName": "سمير سلطان (مدير النظام)",
       "role": "admin",
       "assignedBranches": [
         "*"
       ],
-      "updatedAt": "2026-11-08T03:43:12.896Z"
+      "updatedAt": "2026-12-03T04:49:09.055Z"
     }
   ],
+  "webauthnCredentials": [],
+  "sections": [],
+  "audits": [],
   "tours": []
 }
