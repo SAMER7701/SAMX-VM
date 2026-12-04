@@ -170,38 +170,58 @@ export function collectSectionDetailLines(sec) {
  */
 function fetchImageAsBase64(url) {
   return new Promise((resolve) => {
-    if (!url || typeof url !== 'string') return resolve(null);
+    if (!url || typeof url !== 'string' || typeof document === 'undefined' || typeof Image === 'undefined') {
+      return resolve(null);
+    }
+    let settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
     try {
       const img = new Image();
-      img.crossOrigin = 'anonymous';
+      if (!url.startsWith('data:') && !url.startsWith('blob:')) {
+        img.crossOrigin = 'anonymous';
+      }
+      const timer = setTimeout(() => finish(null), 6000);
       img.onload = () => {
+        clearTimeout(timer);
         try {
           const canvas = document.createElement('canvas');
           canvas.width = img.naturalWidth || img.width || 800;
           canvas.height = img.naturalHeight || img.height || 600;
           const ctx = canvas.getContext('2d');
-          if (!ctx) return resolve(null);
+          if (!ctx) return finish(null);
+          const prefersPng = /\.png(\?|#|$)/i.test(url) ||
+            /^data:image\/(?:png|svg\+xml)/i.test(url);
+          if (!prefersPng) {
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+          }
           ctx.drawImage(img, 0, 0);
-          const prefersPng = /\.png(\?|#|$)/i.test(url) || url.startsWith('data:image/png');
           const dataUrl = prefersPng
             ? canvas.toDataURL('image/png')
-            : canvas.toDataURL('image/jpeg', 0.94);
-          resolve(dataUrl);
+            : canvas.toDataURL('image/jpeg', 0.93);
+          finish(dataUrl);
         } catch (e) {
-          resolve(null);
+          finish(null);
         }
       };
-      img.onerror = () => resolve(null);
-      setTimeout(() => resolve(null), 3000);
+      img.onerror = () => {
+        clearTimeout(timer);
+        finish(null);
+      };
       img.src = url;
     } catch (e) {
-      resolve(null);
+      finish(null);
     }
   });
 }
 
 /**
- * تجهيز كائن الصورة المتوافق تماماً مع مكتبة pptxgenjs
+ * تجهيز كائن الصورة المتوافق تماماً مع مكتبة pptxgenjs ومع كل إصدارات Microsoft PowerPoint
+ * (يحوّل WebP وSVG تلقائياً إلى JPEG/PNG في المتصفح لأن بعض إصدارات PowerPoint المكتبية لا تدعم WebP)
  */
 async function preparePptxImage(src) {
   if (!src || typeof src !== 'string') return null;
@@ -211,10 +231,24 @@ async function preparePptxImage(src) {
   }
 
   if (trimmed.toLowerCase().includes('base64,')) {
-    let clean = trimmed;
-    if (!clean.includes('image/')) {
-      const parts = clean.split('base64,');
-      clean = `image/jpeg;base64,${parts[1] || ''}`;
+    const b64MarkerIdx = trimmed.toLowerCase().indexOf('base64,');
+    const b64Body = trimmed.slice(b64MarkerIdx + 7).replace(/[\r\n\s]/g, '');
+    if (b64Body.length < 16) return null;
+
+    let clean = trimmed.startsWith('data:') ? trimmed : `data:${trimmed}`;
+    if (!clean.toLowerCase().includes('image/')) {
+      clean = `data:image/jpeg;base64,${b64Body}`;
+    }
+
+    const isWebpOrSvg = /^data:image\/(?:webp|svg\+xml)/i.test(clean);
+    if (isWebpOrSvg && typeof document !== 'undefined') {
+      const converted = await fetchImageAsBase64(clean);
+      if (converted && converted.toLowerCase().includes('base64,')) {
+        return { data: converted };
+      }
+      if (/^data:image\/svg\+xml/i.test(clean)) {
+        return null;
+      }
     }
     return { data: clean };
   }
@@ -225,7 +259,14 @@ async function preparePptxImage(src) {
     if (raw.startsWith('iVBORw0KGgo')) mime = 'image/png';
     else if (raw.startsWith('R0lGOD')) mime = 'image/gif';
     else if (raw.startsWith('UklGR')) mime = 'image/webp';
-    return { data: `image/${mime.split('/')[1]};base64,${raw}` };
+    const dataUrl = `data:${mime};base64,${raw}`;
+    if (mime === 'image/webp' && typeof document !== 'undefined') {
+      const converted = await fetchImageAsBase64(dataUrl);
+      if (converted && converted.toLowerCase().includes('base64,')) {
+        return { data: converted };
+      }
+    }
+    return { data: dataUrl };
   }
 
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('blob:') || trimmed.startsWith('/')) {
@@ -233,7 +274,7 @@ async function preparePptxImage(src) {
     if (base64Data && base64Data.toLowerCase().includes('base64,')) {
       return { data: base64Data };
     }
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    if ((trimmed.startsWith('http://') || trimmed.startsWith('https://')) && !/\.(?:webp|svg)(\?|#|$)/i.test(trimmed)) {
       return { path: trimmed };
     }
   }
@@ -1006,21 +1047,33 @@ export function buildBidiRunsA4(rawStr, baseOpts = {}) {
  * 2) توحيد خط Theme العربي ليكون Cairo بدلاً من Times New Roman / Arial
  * 3) ضمان خلو كافة الشرائح من محارف U+2066..U+2069 و↳ وضبط endParaRPr للفقرات العربية
  */
+function isValidXmlText(xmlText) {
+  if (typeof DOMParser === 'undefined') return true;
+  try {
+    const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+    return doc.getElementsByTagName('parsererror').length === 0;
+  } catch (e) {
+    return true;
+  }
+}
+
 export async function sanitizeA4PptxZipBuffer(rawBuffer) {
   const zip = await JSZip.loadAsync(rawBuffer);
 
   // 1. تحديث خط العرض العربي في القالب theme1.xml ليتطابق مع Cairo
   const themeFile = zip.file('ppt/theme/theme1.xml');
   if (themeFile) {
-    let themeXml = await themeFile.async('string');
-    themeXml = themeXml
+    const origThemeXml = await themeFile.async('string');
+    const updatedThemeXml = origThemeXml
       .replace(/<a:font script="Arab" typeface="(?:Times New Roman|Arial)"\s*\/>/g, '<a:font script="Arab" typeface="Cairo"/>')
       .replace(/(<a:majorFont>[\s\S]*?)<a:cs typeface=""\s*\/>/g, '$1<a:cs typeface="Cairo"/>')
       .replace(/(<a:minorFont>[\s\S]*?)<a:cs typeface=""\s*\/>/g, '$1<a:cs typeface="Cairo"/>');
-    zip.file('ppt/theme/theme1.xml', themeXml);
+    if (isValidXmlText(updatedThemeXml)) {
+      zip.file('ppt/theme/theme1.xml', updatedThemeXml);
+    }
   }
 
-  // 2. إصلاح كل شريحة من الشرائح داخل ppt/slides/slide*.xml
+  // 2. إصلاح كل شريحة من الشرائح داخل ppt/slides/slide*.xml بأمان تام على وسوم <a:pPr>
   const slidePaths = Object.keys(zip.files)
     .filter(p => /^ppt\/slides\/slide\d+\.xml$/i.test(p))
     .sort((a, b) => {
@@ -1030,29 +1083,51 @@ export async function sanitizeA4PptxZipBuffer(rawBuffer) {
     });
 
   for (const slidePath of slidePaths) {
-    let xml = await zip.file(slidePath).async('string');
-    xml = xml.replace(/[\u2066-\u2069]/g, '');
+    const origXml = await zip.file(slidePath).async('string');
+    let xml = origXml.replace(/[\u2066-\u2069]/g, '');
 
-    xml = xml.replace(/<a:p>([\s\S]*?)<\/a:p>/g, (fullPara, inner) => {
-      let seenPpr = false;
+    xml = xml.replace(/<a:p(?:\s[^>]*)?>([\s\S]*?)<\/a:p>/g, (fullPara, inner) => {
+      const openTagEnd = fullPara.indexOf('>') + 1;
+      const openTag = fullPara.slice(0, openTagEnd);
+      let firstPpr = null;
       let isRtlPara = false;
-      const cleanedInner = inner.replace(/<a:pPr\b[\s\S]*?(?:\/>|<\/a:pPr>)/g, (pprTag) => {
-        if (!seenPpr) {
-          seenPpr = true;
+
+      // مطابقة كاملة لوسم <a:pPr> سواء كان مغلقاً ذاتياً أو يحتوي على وسوم فرعية ذاتية الإغلاق مثل <a:buNone/> و<a:spcPct/>
+      const withoutAllPpr = inner.replace(/<a:pPr\b(?:"[^"]*"|'[^']*'|[^'">])*(?:\/>|>[\s\S]*?<\/a:pPr>)/g, (pprTag) => {
+        if (firstPpr === null) {
+          firstPpr = pprTag;
           isRtlPara = /rtl="1"/.test(pprTag);
-          return pprTag;
         }
         return '';
       });
 
+      const rebuiltInner = firstPpr ? `${firstPpr}${withoutAllPpr}` : withoutAllPpr;
       const finalInner = isRtlPara
-        ? cleanedInner.replace(/<a:endParaRPr\b([^>]*?)lang="en-US"/g, '<a:endParaRPr$1lang="ar-SA"')
-        : cleanedInner;
+        ? rebuiltInner.replace(/<a:endParaRPr\b([^>]*?)lang="en-US"/g, '<a:endParaRPr$1lang="ar-SA"')
+        : rebuiltInner;
 
-      return `<a:p>${finalInner}</a:p>`;
+      return `${openTag}${finalInner}</a:p>`;
     });
 
-    zip.file(slidePath, xml);
+    if (isValidXmlText(xml)) {
+      zip.file(slidePath, xml);
+    } else {
+      console.warn(`sanitizeA4PptxZipBuffer: skipped unsafe XML transform on ${slidePath}`);
+      zip.file(slidePath, origXml);
+    }
+  }
+
+  // 3. إزالة أي إعلان Override يشير إلى جزء غير موجود فعلياً داخل الأرشيف لضمان توافق OPC الصارم
+  const ctFile = zip.file('[Content_Types].xml');
+  if (ctFile) {
+    const origCt = await ctFile.async('string');
+    const updatedCt = origCt.replace(/<Override\s+[^>]*PartName="([^"]+)"[^>]*\/>\s*/g, (tag, partName) => {
+      const normalized = String(partName || '').replace(/^\/+/, '');
+      return normalized && zip.file(normalized) ? tag : '';
+    });
+    if (isValidXmlText(updatedCt)) {
+      zip.file('[Content_Types].xml', updatedCt);
+    }
   }
 
   const sanitized = await zip.generateAsync({
@@ -3185,7 +3260,8 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
  * دالة مساعدة لتنزيل مصفوفة بايتات العرض في المتصفح كملف .pptx
  */
 function downloadPptxUint8ArrayBrowser(bytes, fileName) {
-  const blob = new Blob([bytes], {
+  const safeBytes = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const blob = new Blob([safeBytes], {
     type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
   });
   const url = window.URL.createObjectURL(blob);
@@ -3196,9 +3272,9 @@ function downloadPptxUint8ArrayBrowser(bytes, fileName) {
   document.body.appendChild(link);
   link.click();
   setTimeout(() => {
-    window.URL.revokeObjectURL(url);
+    try { window.URL.revokeObjectURL(url); } catch (e) {}
     if (link.parentNode) link.parentNode.removeChild(link);
-  }, 150);
+  }, 5000);
 }
 
 /**
