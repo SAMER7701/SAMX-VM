@@ -1,6 +1,6 @@
 /**
  * SAMX-VM UI Renderers Layer
- * Version: 1.7.9
+ * Version: 1.7.10
  * Architecture: Decoupled UI Rendering Routines + Smart Semantic Engine
  */
 
@@ -237,10 +237,11 @@ export function getDynamicJustifications(sec) {
  */
 export function fixBrokenBidiText(str) {
   if (!str || typeof str !== 'string') return '';
-  let out = str;
+  let out = str
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '')
+    .replace(/↳/g, ' ');
 
-  // 1. إزالة عبارة "استكمال متطلبات" وبقايا البادئات التائهة
-  out = out.replace(/استكمال\s+متطلبات\s*/g, '');
+  // 1. إزالة بقايا البادئات التائهة المكسورة فقط دون تغيير معاني المستخدم
   out = out.replace(/(^|\s)[لافي]\s+(?=رصد\s+(?:قصور|ملحوظة)|تم\s+إنجاز)/g, '$1');
   out = out.replace(/(^|\s)\/\s*(?=تم\s+إنجاز|رصد\s+)/g, '$1');
 
@@ -253,7 +254,7 @@ export function fixBrokenBidiText(str) {
   out = out.replace(/(^|[\u0600-\u06FF\s])\)\s*([A-Za-z][A-Za-z0-9\s&’'\-\/\.]*[A-Za-z0-9])(?!\))/g, '$1($2)');
   out = out.replace(/\(\s*([A-Za-z][A-Za-z0-9\s&’'\-\/\.]*[A-Za-z0-9])\s*\(/g, '($1)');
 
-  // 3. تطبيع وتصحيح ترتيب الكلمات الإنجليزية المعكوسة في مسميات الأقسام المختلطة
+  // 3. تطبيع وتصحيح ترتيب الكلمات الإنجليزية المعكوسة في مسميات الأقسام المختلطة دون ترجمة قسرية
   const reversedEnglishFixes = [
     { pattern: /\(\s*\b(?:AREA\s+CASHIER|CASHIER\s+AREA|AREA\s+CASH|CASH\s+AREA)\b\s*\)|\b(?:AREA\s+CASHIER|CASHIER\s+AREA|AREA\s+CASH|CASH\s+AREA)\b/gi, replacement: '(Cash Area)' },
     { pattern: /\(\s*\b(?:SECTION\s+MEN['’]?S|MEN['’]?S\s+SECTION)\b\s*\)|\b(?:SECTION\s+MEN['’]?S|MEN['’]?S\s+SECTION)\b/gi, replacement: '(Men’s Section)' },
@@ -268,7 +269,6 @@ export function fixBrokenBidiText(str) {
   ];
   reversedEnglishFixes.forEach(({ pattern, replacement }) => {
     out = out.replace(pattern, (match) => {
-      // الحفاظ على Cashier Area كما هي إذا كانت مقصودة صراحةً
       if (/cashier\s+area/i.test(match)) return '(Cashier Area)';
       return replacement;
     });
@@ -284,21 +284,21 @@ export function fixBrokenBidiText(str) {
 }
 
 /**
- * عزل المقاطع الإنجليزية الكاملة والأقواس اللاتينية داخل عنصر واحد <bdi dir="ltr"> للعرض الآمن داخل سياق RTL
- * مع تعقيم HTML بالكامل لمنع XSS دون إفساد وسم العزل ثنائي الاتجاه
+ * عزل المقاطع الإنجليزية الكاملة والأقواس والتواريخ والنسب داخل عنصر واحد <bdi dir="ltr"> للعرض الآمن داخل سياق RTL
+ * مع تعقيم HTML بالكامل لمنع XSS دون إفساد وسم العزل ثنائي الاتجاه ودون إدخال محارف LRI/PDI
  */
 export function wrapEnglishBidiHtml(str) {
   if (!str || typeof str !== 'string') return '';
-  const cleaned = fixBrokenBidiText(str).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '');
+  const cleaned = fixBrokenBidiText(str).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '');
 
-  // 1. وضع علامات عزل مؤقتة (Sentinels) على المقاطع الإنجليزية قبل تعقيم HTML
-  let marked = cleaned.replace(/\(([A-Za-z][A-Za-z0-9\s&’'\-\/\.]*)\)/g, '\x01($1)\x02');
+  // 1. وضع علامات عزل مؤقتة (Sentinels) على المقاطع اللاتينية والأقواس والتواريخ والنسب قبل تعقيم HTML
+  let marked = cleaned.replace(/\(([A-Za-z0-9][A-Za-z0-9\s&’'\-\/\.\+:]*)\)/g, '\x01($1)\x02');
 
   const parts = marked.split(/(\x01[^\x02]*\x02)/g);
   marked = parts.map(part => {
     if (part.startsWith('\x01') && part.endsWith('\x02')) return part;
     return part.replace(
-      /(^|[\s،:])((?:[A-Za-z]{2,}|[A-Za-z]\d+[A-Za-z0-9]*)(?:[’'][A-Za-z]+)?(?:(?:\s+|\/|&)[A-Za-z0-9]+(?:[’'][A-Za-z]+)?)*)(?=[\s،:\.]|$)/g,
+      /(^|[\s،:\(\[\-—؛])(\d{4}[-\/]\d{1,2}[-\/]\d{1,2}|\d{1,2}[-\/]\d{1,2}[-\/]\d{2,4}|\d+(?:\.\d+)?%|(?:[A-Za-z]{2,}|[A-Za-z]\d+[A-Za-z0-9]*|[A-Za-z](?:-[A-Za-z0-9]+)+)(?:[’'][A-Za-z]+)?(?:(?:\s+|\/|&|-)[A-Za-z0-9]+(?:[’'][A-Za-z]+)?)*)(?=[\s،:\.\)\]\-؛!؟]|$)/g,
       '$1\x01$2\x02'
     );
   }).join('');
@@ -1128,7 +1128,7 @@ function renderSingleStatusBadge(statusKey, sec = null, isPrint = false) {
 
   const css = isPrint ? cfg.printBadgeClass : cfg.badgeClass;
   return `<span class="${css} text-[10px] md:text-[11px] px-3 py-1 rounded-full inline-flex items-center gap-1.5 shrink-0 shadow-sm font-bold select-none" dir="rtl">
-    <span>${escapeHtml(displayText)}</span>
+    <span>${wrapEnglishBidiHtml(displayText)}</span>
   </span>`;
 }
 
@@ -1329,6 +1329,70 @@ export function syncQuickDisplays() {
   updateKPIs();
 }
 
+/**
+ * تثبيت عبارة الاعتماد القانونية أسفل آخر صفحة تحتوي على محتوى فعلي لمنع توليد صفحة إضافية فارغة عند الطباعة
+ */
+export function relocatePrintFooterDisclaimer() {
+  if (typeof document === 'undefined') return;
+  const wrapper = document.getElementById('print-footer-disclaimer-wrapper');
+  const footerTextEl = document.getElementById('print-footer-disclaimer');
+  if (!wrapper || !footerTextEl) return;
+
+  const branding = getBrandingSettings();
+  const showCompliance = branding.showFooterCompliance !== false;
+  const disclaimerText = (branding.footerDisclaimer || '').trim();
+
+  if (!showCompliance || !disclaimerText) {
+    footerTextEl.innerText = '';
+    wrapper.classList.add('hidden', 'is-hidden-print');
+    wrapper.style.display = 'none';
+    return;
+  }
+
+  footerTextEl.innerText = disclaimerText;
+  wrapper.classList.remove('hidden', 'is-hidden-print');
+  wrapper.style.display = 'block';
+  wrapper.className = 'print-compliance-footer mt-2 pt-1.5 border-t border-slate-200 text-center text-[9.5px] text-slate-500 shrink-0 w-full';
+
+  const sigFooter = document.getElementById('print-signatures-footer');
+  const sigVisible = sigFooter &&
+    !sigFooter.classList.contains('hidden') &&
+    !sigFooter.classList.contains('is-hidden-print') &&
+    sigFooter.style.display !== 'none';
+
+  const sectionsContainer = document.getElementById('print-sections-container');
+  const sectionCards = sectionsContainer
+    ? Array.from(sectionsContainer.querySelectorAll('.print-page-section'))
+    : [];
+  const lastSectionCard = sectionCards.length > 0 ? sectionCards[sectionCards.length - 1] : null;
+
+  const matrixPage = document.getElementById('print-page-2-matrix');
+  const matrixVisible = matrixPage &&
+    !matrixPage.classList.contains('hidden') &&
+    !matrixPage.classList.contains('is-hidden-print') &&
+    matrixPage.style.display !== 'none';
+
+  const page1 = document.getElementById('print-page-1-container');
+  const sheetWrapper = document.getElementById('print-sheet-wrapper');
+
+  let targetHost = null;
+  if (sigVisible) {
+    targetHost = sigFooter;
+  } else if (lastSectionCard) {
+    targetHost = lastSectionCard;
+  } else if (matrixVisible) {
+    targetHost = document.getElementById('matrix-auto-fit-box') || matrixPage;
+  } else if (page1) {
+    targetHost = page1;
+  } else if (sheetWrapper) {
+    targetHost = sheetWrapper;
+  }
+
+  if (targetHost && wrapper.parentElement !== targetHost) {
+    targetHost.appendChild(wrapper);
+  }
+}
+
 // مزامنة الهوية البصرية وشعار الشركة مع عناصر التقرير
 export function syncBrandingUI() {
   const branding = getBrandingSettings();
@@ -1358,25 +1422,13 @@ export function syncBrandingUI() {
     `;
   }
 
-  // 4. التذييل والملاحظات القانونية الرسمية مع التحكم بخيار الإظهار/الإخفاء
-  const footerDisclaimer = document.getElementById('print-footer-disclaimer');
-  const footerDisclaimerWrapper = document.getElementById('print-footer-disclaimer-wrapper');
+  // 4. التذييل والملاحظات القانونية الرسمية مع التحكم بخيار الإظهار/الإخفاء وتثبيته أسفل آخر صفحة محتوى
   const showCompliance = branding.showFooterCompliance !== false;
-  
   const toggleComplianceInput = document.getElementById('toggle-print-compliance');
   if (toggleComplianceInput) {
     toggleComplianceInput.checked = showCompliance;
   }
-
-  if (footerDisclaimer) {
-    if (showCompliance && branding.footerDisclaimer && branding.footerDisclaimer.trim()) {
-      footerDisclaimer.innerText = branding.footerDisclaimer.trim();
-      if (footerDisclaimerWrapper) footerDisclaimerWrapper.classList.remove('hidden');
-    } else {
-      footerDisclaimer.innerText = '';
-      if (footerDisclaimerWrapper) footerDisclaimerWrapper.classList.add('hidden');
-    }
-  }
+  relocatePrintFooterDisclaimer();
 
   // 5. رسم ملخص إنجازات وتعديلات الزيارة الميدانية
   renderVisitSummary();
@@ -1387,7 +1439,7 @@ export function syncBrandingUI() {
 
 /**
  * رسم ملخص إنجازات وتعديلات الزيارة الميدانية في واجهة التقرير المطبوع والمعاينة
- * مع مقياس متكيف ديناميكياً يضمن احتواء حتى 15 قسماً في الصفحة الأولى دون أي انقسام
+ * مع مقياس متكيف ديناميكياً يضمن احتواء جميع النقاط في الصفحة الأولى دون أي انقسام
  */
 export function renderVisitSummary() {
   const container = document.getElementById('print-visit-summary-list');
@@ -1418,46 +1470,60 @@ export function renderVisitSummary() {
     liveCount.innerText = `${points.length} نقاط`;
   }
 
-  // حساب المقياس الديناميكي لحجم الخط والمسافات لاستيعاب حتى 15 قسماً في الصفحة الأولى دون أي تجاوز
+  // حساب المقياس الديناميكي لحجم الخط والمسافات مع دعم التحول لعمودين عند الكثافة العالية
   const count = points.length;
+  const totalChars = points.reduce((sum, pt) => sum + String(pt || '').length, 0);
+  const useTwoCol = count >= 13 || (count >= 10 && totalChars >= 1220);
+
   let fontSize = '12px';
   let lineHeight = '1.45';
   let rowGap = '4mm';
-  let badgeSize = 'w-4 h-4 text-[10px]';
+  let badgeSize = 'min-w-[18px] h-4 px-1 text-[9.5px]';
 
-  if (count <= 5) {
-    fontSize = '12px';
-    lineHeight = '1.45';
-    rowGap = '4mm';
-    badgeSize = 'w-4 h-4 text-[10px]';
-  } else if (count <= 10) {
-    fontSize = '11px';
-    lineHeight = '1.35';
-    rowGap = '2.5mm';
-    badgeSize = 'w-3.5 h-3.5 text-[9px]';
-  } else if (count <= 13) {
-    // من 11 إلى 13 نقطة
-    fontSize = '9.8px';
-    lineHeight = '1.25';
-    rowGap = '1.8mm';
-    badgeSize = 'w-3 h-3 text-[8px]';
+  if (useTwoCol) {
+    fontSize = count >= 15 ? '8.8px' : '9.3px';
+    lineHeight = '1.22';
+    rowGap = '1.4mm';
+    badgeSize = 'min-w-[18px] h-4 px-1 text-[8px]';
+    container.classList.add('summary-two-col');
+    container.style.display = 'grid';
+    container.style.gridTemplateColumns = '1fr 1fr';
+    container.style.columnGap = '14px';
+    container.style.rowGap = rowGap;
   } else {
-    // 14 نقطة فأكثر: تقليص مدمج متدرج لاحتواء النقاط بوضوح دون قص
-    fontSize = '9px';
-    lineHeight = '1.18';
-    rowGap = '1.1mm';
-    badgeSize = 'w-3 h-3 text-[7.5px]';
+    container.classList.remove('summary-two-col');
+    container.style.display = 'flex';
+    container.style.flexDirection = 'column';
+    container.style.gridTemplateColumns = '';
+    container.style.columnGap = '';
+    container.style.rowGap = '';
+
+    if (count <= 5) {
+      fontSize = '12px';
+      lineHeight = '1.45';
+      rowGap = '4mm';
+      badgeSize = 'min-w-[18px] h-4 px-1 text-[10px]';
+    } else if (count <= 10) {
+      fontSize = '10.8px';
+      lineHeight = '1.32';
+      rowGap = '2.2mm';
+      badgeSize = 'min-w-[18px] h-4 px-1 text-[9px]';
+    } else {
+      // 11 إلى 12 نقطة مدمجة في عمود واحد كمرجع PDF
+      fontSize = '9.6px';
+      lineHeight = '1.24';
+      rowGap = '1.6mm';
+      badgeSize = 'min-w-[18px] h-4 px-1 text-[8.5px]';
+    }
+    container.style.gap = rowGap;
   }
 
-  container.style.gap = rowGap;
-
-  // إزالة البطاقات الصندوقية الضخمة (bulky boxes) واستبدالها بسطور خفيفة وأنيقة تمنع انقسام الصفحة تماماً
   container.innerHTML = points.map((pt, idx) => `
     <div class="print-break-inside-avoid flex items-start gap-2 py-0.5" style="page-break-inside: avoid; break-inside: avoid; font-size: ${fontSize}; line-height: ${lineHeight};">
-      <span class="${badgeSize} rounded-full bg-slate-900 text-amber-400 flex items-center justify-center font-black shrink-0 shadow-xs mt-0.5">
+      <span class="${badgeSize} rounded-full bg-slate-900 text-amber-400 inline-flex items-center justify-center font-black shrink-0 shadow-xs mt-0.5 whitespace-nowrap tabular-nums" dir="ltr">
         ${idx + 1}
       </span>
-      <div class="flex-1 text-right" dir="rtl">${formatSummaryPointHtml(pt)}</div>
+      <div class="flex-1 text-right min-w-0" dir="rtl">${formatSummaryPointHtml(pt)}</div>
     </div>
   `).join('');
 }
@@ -2163,7 +2229,7 @@ export function renderAuditCards(customSections = null) {
     const tagsHtml = (sec.tags || []).map(t => `
       <span class="bg-corp-900 border border-corp-700/80 text-gold-400 text-[11px] px-2.5 py-1 rounded-full font-medium inline-flex items-center gap-1 shadow-xs">
         <i data-lucide="tag" class="w-3 h-3 text-gold-500"></i>
-        <span>${escapeHtml(t)}</span>
+        <span>${wrapEnglishBidiHtml(String(t || ''))}</span>
       </span>
     `).join('');
 
@@ -2188,8 +2254,8 @@ export function renderAuditCards(customSections = null) {
       <div class="flex items-center justify-between pb-2.5 mb-2.5 border-b border-corp-800">
         <div class="hidden sm:flex w-24"></div>
         <div class="flex items-center justify-center gap-2.5 mx-auto text-center">
-          <span class="w-7 h-7 rounded-lg bg-corp-800 text-gold-400 font-black text-xs flex items-center justify-center border border-corp-700 shadow-sm">#${idx + 1}</span>
-          <h3 class="font-black text-sm md:text-base text-white tracking-tight text-center">${escapeHtml(sec.title)}</h3>
+          <span class="min-w-[28px] h-7 px-1.5 rounded-lg bg-corp-800 text-gold-400 font-black text-xs flex items-center justify-center border border-corp-700 shadow-sm whitespace-nowrap tabular-nums" dir="ltr">#${idx + 1}</span>
+          <h3 class="font-black text-sm md:text-base text-white tracking-tight text-center">${wrapEnglishBidiHtml(sec.title || `القسم ${idx + 1}`)}</h3>
         </div>
         <div class="flex items-center gap-1.5 shrink-0">
           <button onclick="moveSection(${idx}, -1)" ${idx === 0 ? 'disabled class="opacity-30 p-1.5"' : 'class="text-slate-400 hover:text-white p-1.5 hover:bg-corp-800 rounded-lg"'} title="نقل لأعلى">
@@ -2519,7 +2585,7 @@ export function renderPrintSections(customSections = null) {
     
     const tagsBadge = (sec.tags || []).map(t => `
       <span class="bg-white text-slate-800 border border-slate-300 text-[10px] px-2.5 py-0.5 rounded-full font-bold shadow-xs">
-        ${escapeHtml(t)}
+        ${wrapEnglishBidiHtml(String(t || ''))}
       </span>
     `).join(' ');
 
@@ -2538,9 +2604,9 @@ export function renderPrintSections(customSections = null) {
     const isUltraDense = justs.length >= 10 || checklistCount >= 8 || totalNotesChars >= 680;
     const isDense = !isUltraDense && (justs.length >= 6 || checklistCount >= 5 || totalNotesChars >= 380);
 
-    const sideImgMaxH = isUltraDense ? '66mm' : (isDense ? '82mm' : '105mm');
+    const sideImgMaxH = isUltraDense ? '64mm' : (isDense ? '80mm' : '103mm');
     const sideImgClass = isUltraDense ? 'print-img-side-by-side-ultra' : (isDense ? 'print-img-side-by-side-dense' : 'print-img-side-by-side');
-    const stackImgMaxH = isUltraDense ? '32mm' : (isDense ? '40mm' : '50mm');
+    const stackImgMaxH = isUltraDense ? '31mm' : (isDense ? '39mm' : '49mm');
     const stackImgClass = isUltraDense ? 'print-img-stacked-ultra' : (isDense ? 'print-img-stacked-dense' : 'print-img-stacked');
     const bottomGapClass = isUltraDense ? 'gap-[6mm] pt-[2mm] text-[9.5px]' : (isDense ? 'gap-[9mm] pt-[3mm] text-[10px]' : 'gap-[14mm] pt-[4mm] text-[11px]');
     const justTextSize = isUltraDense ? 'text-[8.8px] leading-tight' : (isDense ? 'text-[9.3px] leading-snug' : 'text-[10px] leading-snug');
@@ -2553,8 +2619,8 @@ export function renderPrintSections(customSections = null) {
       <div class="w-full shrink-0">
         <!-- السطر الأول: رقم القسم واسمه موسطان في الأعلى -->
         <div class="flex items-center justify-center gap-2 mb-1 w-full text-center">
-          <span class="w-6 h-6 rounded-lg bg-slate-900 text-amber-400 text-xs font-black flex items-center justify-center shrink-0 shadow-xs">${idx + 1}</span>
-          <h4 class="font-black text-slate-900 text-base md:text-lg tracking-tight m-0 text-center">${escapeHtml(sec.title)}</h4>
+          <span class="min-w-[26px] h-6 px-1.5 rounded-lg bg-slate-900 text-amber-400 text-xs font-black flex items-center justify-center shrink-0 shadow-xs whitespace-nowrap tabular-nums" dir="ltr">${idx + 1}</span>
+          <h4 class="font-black text-slate-900 text-base md:text-lg tracking-tight m-0 text-center">${wrapEnglishBidiHtml(sec.title || `القسم ${idx + 1}`)}</h4>
         </div>
         <!-- السطر الثاني: شريط مقسم يضم شارات الحالة على اليمين والوسوم على اليسار -->
         <div class="flex items-center justify-between flex-wrap gap-2 ${isUltraDense ? 'pb-[2mm]' : 'pb-[4mm]'} border-b border-slate-100 w-full" dir="rtl">
@@ -2567,37 +2633,37 @@ export function renderPrintSections(customSections = null) {
         </div>
       </div>
 
-      <!-- 2. ساحة الصور الطبيعية بدون أي قص نهائياً وحسب نمط العرض وكثافة الملاحظات -->
+      <!-- 2. ساحة الصور الطبيعية بدون أي قص وبإطار متكيف يلتصق بحجم الصورة -->
       ${isStackedMode ? `
         <div class="flex flex-col ${isUltraDense ? 'gap-[3mm]' : 'gap-[6mm]'} w-full items-center justify-center flex-1 my-auto">
           <!-- الصورة العلوية (قبل / صورة 1) -->
-          <div class="relative inline-block max-w-full text-center">
+          <div class="relative inline-flex items-center justify-center max-w-full rounded-[11px] border border-slate-200 bg-slate-50/70 overflow-hidden shadow-xs">
             ${sec.panoramaTitle ? `
               <span class="absolute top-2 left-1/2 -translate-x-1/2 z-10 px-3 py-0.5 rounded-full bg-slate-900/90 text-amber-300 border border-amber-500/80 shadow-md text-[9.5px] font-black tracking-wide pointer-events-none select-none backdrop-blur-xs whitespace-nowrap">
-                ${escapeHtml(sec.panoramaTitle)}
+                ${wrapEnglishBidiHtml(sec.panoramaTitle)}
               </span>
             ` : `
-              <span class="absolute top-2 right-2 z-10 px-2.5 py-0.5 rounded-full bg-[#881337]/90 text-white border border-rose-400/80 shadow-md text-[9px] font-black tracking-wide pointer-events-none select-none backdrop-blur-xs" dir="ltr">Before</span>
+              <span class="absolute top-2 right-2 z-10 px-2.5 py-0.5 rounded-full bg-[#881337]/90 text-white border border-rose-400/80 shadow-md text-[9px] font-black tracking-wide pointer-events-none select-none backdrop-blur-xs whitespace-nowrap" dir="ltr">Before</span>
             `}
-            <img src="${escPrintBefore}" alt="Before" class="${stackImgClass}" style="width: auto; height: auto; max-width: 100%; max-height: ${stackImgMaxH}; object-fit: contain; display: block; margin: 0 auto; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); ${beforeStyle}">
+            <img src="${escPrintBefore}" alt="Before" class="${stackImgClass}" style="width: auto; height: auto; max-width: 100%; max-height: ${stackImgMaxH}; object-fit: contain; display: block; margin: 0 auto; ${beforeStyle}">
           </div>
 
           <!-- الصورة السفلية (بعد / صورة 2) -->
-          <div class="relative inline-block max-w-full text-center">
+          <div class="relative inline-flex items-center justify-center max-w-full rounded-[11px] border border-slate-200 bg-slate-50/70 overflow-hidden shadow-xs">
             ${(!sec.panoramaTitle) ? `
-              <span class="absolute top-2 left-2 z-10 px-2.5 py-0.5 rounded-full bg-[#064e3b]/90 text-white border border-emerald-400/80 shadow-md text-[9px] font-black tracking-wide pointer-events-none select-none backdrop-blur-xs" dir="ltr">After</span>
+              <span class="absolute top-2 left-2 z-10 px-2.5 py-0.5 rounded-full bg-[#064e3b]/90 text-white border border-emerald-400/80 shadow-md text-[9px] font-black tracking-wide pointer-events-none select-none backdrop-blur-xs whitespace-nowrap" dir="ltr">After</span>
             ` : ''}
-            <img src="${escPrintAfter}" alt="After" class="${stackImgClass}" style="width: auto; height: auto; max-width: 100%; max-height: ${stackImgMaxH}; object-fit: contain; display: block; margin: 0 auto; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); ${afterStyle}">
+            <img src="${escPrintAfter}" alt="After" class="${stackImgClass}" style="width: auto; height: auto; max-width: 100%; max-height: ${stackImgMaxH}; object-fit: contain; display: block; margin: 0 auto; ${afterStyle}">
           </div>
         </div>
       ` : (sec.layoutType === 'single_panorama' ? `
         <!-- وضع البانوراما المنفردة العريضة -->
         <div class="flex items-center justify-center flex-1 w-full my-auto">
-          <div class="relative inline-block max-w-full text-center">
+          <div class="relative inline-flex items-center justify-center max-w-full rounded-[11px] border border-slate-200 bg-slate-50/70 overflow-hidden shadow-xs">
             <span class="absolute top-2 left-1/2 -translate-x-1/2 z-10 px-3.5 py-0.5 rounded-full bg-slate-900/90 text-amber-300 border border-amber-500/80 shadow-md text-[10px] font-black tracking-wide pointer-events-none select-none backdrop-blur-xs whitespace-nowrap">
-              ${escapeHtml(sec.panoramaTitle || 'نظرة بانورامية شاملة (Panorama View)')}
+              ${wrapEnglishBidiHtml(sec.panoramaTitle || 'نظرة بانورامية شاملة (Panorama View)')}
             </span>
-            <img src="${escPrintPano}" alt="Panorama View" class="${sideImgClass}" style="width: auto; height: auto; max-width: 100%; max-height: ${sideImgMaxH}; object-fit: contain; display: block; margin: 0 auto; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); ${panoStyle}">
+            <img src="${escPrintPano}" alt="Panorama View" class="${sideImgClass}" style="width: auto; height: auto; max-width: 100%; max-height: ${sideImgMaxH}; object-fit: contain; display: block; margin: 0 auto; ${panoStyle}">
           </div>
         </div>
       ` : `
@@ -2605,29 +2671,29 @@ export function renderPrintSections(customSections = null) {
         <div class="grid grid-cols-2 gap-[14mm] w-full items-center justify-center flex-1 my-auto">
           <!-- اليمين: قبل التعديل -->
           <div class="relative w-full flex items-center justify-center">
-            <div class="relative inline-block max-w-full text-center">
+            <div class="relative inline-flex items-center justify-center max-w-full rounded-[11px] border border-slate-200 bg-slate-50/70 overflow-hidden shadow-xs">
               ${(sec.layoutType === 'dual_panorama' && sec.panoramaTitle) ? `
                 <span class="absolute top-2 right-2 z-10 px-3 py-0.5 rounded-full bg-slate-900/90 text-amber-300 border border-amber-500/80 shadow-md text-[9.5px] font-black tracking-wide pointer-events-none select-none backdrop-blur-xs whitespace-nowrap">
-                  ${escapeHtml(sec.panoramaTitle)} (1)
+                  ${wrapEnglishBidiHtml(sec.panoramaTitle)} (1)
                 </span>
               ` : `
-                <span class="absolute top-2 right-2 z-10 px-2.5 py-0.5 rounded-full bg-[#881337]/90 text-white border border-rose-400/80 shadow-md text-[9px] font-black tracking-wide pointer-events-none select-none backdrop-blur-xs" dir="ltr">Before</span>
+                <span class="absolute top-2 right-2 z-10 px-2.5 py-0.5 rounded-full bg-[#881337]/90 text-white border border-rose-400/80 shadow-md text-[9px] font-black tracking-wide pointer-events-none select-none backdrop-blur-xs whitespace-nowrap" dir="ltr">Before</span>
               `}
-              <img src="${escPrintBefore}" alt="Before" class="${sideImgClass}" style="width: auto; height: auto; max-width: 100%; max-height: ${sideImgMaxH}; object-fit: contain; display: block; margin: 0 auto; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); ${beforeStyle}">
+              <img src="${escPrintBefore}" alt="Before" class="${sideImgClass}" style="width: auto; height: auto; max-width: 100%; max-height: ${sideImgMaxH}; object-fit: contain; display: block; margin: 0 auto; ${beforeStyle}">
             </div>
           </div>
 
           <!-- اليسار: بعد التنفيذ والتعديل -->
           <div class="relative w-full flex items-center justify-center">
-            <div class="relative inline-block max-w-full text-center">
+            <div class="relative inline-flex items-center justify-center max-w-full rounded-[11px] border border-slate-200 bg-slate-50/70 overflow-hidden shadow-xs">
               ${(sec.layoutType === 'dual_panorama' && sec.panoramaTitle) ? `
                 <span class="absolute top-2 left-2 z-10 px-3 py-0.5 rounded-full bg-slate-900/90 text-amber-300 border border-amber-500/80 shadow-md text-[9.5px] font-black tracking-wide pointer-events-none select-none backdrop-blur-xs whitespace-nowrap">
-                  ${escapeHtml(sec.panoramaTitle)} (2)
+                  ${wrapEnglishBidiHtml(sec.panoramaTitle)} (2)
                 </span>
               ` : `
-                <span class="absolute top-2 left-2 z-10 px-2.5 py-0.5 rounded-full bg-[#064e3b]/90 text-white border border-emerald-400/80 shadow-md text-[9px] font-black tracking-wide pointer-events-none select-none backdrop-blur-xs" dir="ltr">After</span>
+                <span class="absolute top-2 left-2 z-10 px-2.5 py-0.5 rounded-full bg-[#064e3b]/90 text-white border border-emerald-400/80 shadow-md text-[9px] font-black tracking-wide pointer-events-none select-none backdrop-blur-xs whitespace-nowrap" dir="ltr">After</span>
               `}
-              <img src="${escPrintAfter}" alt="After" class="${sideImgClass}" style="width: auto; height: auto; max-width: 100%; max-height: ${sideImgMaxH}; object-fit: contain; display: block; margin: 0 auto; border-radius: 10px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); ${afterStyle}">
+              <img src="${escPrintAfter}" alt="After" class="${sideImgClass}" style="width: auto; height: auto; max-width: 100%; max-height: ${sideImgMaxH}; object-fit: contain; display: block; margin: 0 auto; ${afterStyle}">
             </div>
           </div>
         </div>
@@ -2641,7 +2707,7 @@ export function renderPrintSections(customSections = null) {
             <div>
               <span class="text-[9.5px] font-bold text-slate-700 block mb-0.5 flex items-center gap-1">
                 <span class="text-amber-600 font-bold">📋</span>
-                <span>معايير وملاحظات الـ VM (${sec.checklist.length}):</span>
+                <span>معايير وملاحظات الـ VM (<span class="tabular-nums" dir="ltr">${sec.checklist.length}</span>):</span>
               </span>
               <div class="flex flex-wrap gap-1">
                 ${sec.checklist.map(c => {
@@ -2651,20 +2717,20 @@ export function renderPrintSections(customSections = null) {
                     return `
                       <span class="bg-rose-50/90 text-rose-900 border border-rose-300/80 ${chipTextSize} rounded font-medium inline-flex items-center gap-1">
                         <span class="inline-block w-1.5 h-1.5 rounded-full bg-rose-600 shrink-0"></span>
-                        <span>${escapeHtml(formatNegativeChecklistLabel(c))}</span>
+                        <span>${wrapEnglishBidiHtml(formatNegativeChecklistLabel(c))}</span>
                       </span>
                     `;
                   }
                   if (!isResolvedSection) {
                     return `
                       <span class="bg-slate-50 text-slate-700 border border-slate-300/80 ${chipTextSize} rounded font-medium">
-                        📋 معيار فحص: ${escapeHtml(c)}
+                        📋 معيار فحص: ${wrapEnglishBidiHtml(c)}
                       </span>
                     `;
                   }
                   return `
                     <span class="bg-amber-50/80 text-amber-900 border border-amber-300/80 ${chipTextSize} rounded font-medium">
-                      ✓ معيار مؤكد: ${escapeHtml(c)}
+                      ✓ معيار مؤكد: ${wrapEnglishBidiHtml(c)}
                     </span>
                   `;
                 }).join('')}
@@ -2689,8 +2755,8 @@ export function renderPrintSections(customSections = null) {
                 <span class="text-[8.5px] px-1 rounded font-bold bg-white border border-slate-200">إجراء رسمي</span>
               </div>
               <div class="grid grid-cols-2 gap-1 text-[9px]">
-                <div>المسؤول: <strong class="underline">${escapeHtml(sec.actionAssignee || 'مدير المعرض')}</strong></div>
-                <div>التاريخ: <strong class="underline">${escapeHtml(sec.actionDueDate || 'خلال أسبوع')}</strong></div>
+                <div>المسؤول: <strong class="underline">${wrapEnglishBidiHtml(sec.actionAssignee || 'مدير المعرض')}</strong></div>
+                <div>التاريخ: <strong class="underline tabular-nums">${wrapEnglishBidiHtml(sec.actionDueDate || 'خلال أسبوع')}</strong></div>
               </div>
             </div>
           ` : ''}
@@ -2722,8 +2788,9 @@ export function renderPrintSections(customSections = null) {
     container.appendChild(item);
   });
 
-  // تحديث مصفوفة التدقيق التنفيذي بالصفحة الثانية تلقائياً
+  // تحديث مصفوفة التدقيق التنفيذي بالصفحة الثانية تلقائياً وتثبيت تذييل الاعتماد في آخر صفحة محتوى
   renderExecutiveMatrixPage();
+  relocatePrintFooterDisclaimer();
 }
 
 /**
@@ -2831,16 +2898,16 @@ export function renderExecutiveMatrixPage() {
       <!-- الشريط العلوي التنفيذي للمصفوفة مع بطاقة هوية الفرع وتاريخ التدقيق -->
       <div id="matrix-header-bar" class="flex items-center justify-between pb-2 mb-2 border-b-2 border-slate-900 gap-2 flex-wrap" dir="rtl">
         <div class="flex items-center gap-2 min-w-0">
-          <span class="w-7 h-7 rounded-lg bg-slate-900 text-amber-400 flex items-center justify-center text-xs font-black shrink-0 border border-amber-500/40">M2</span>
+          <span class="min-w-[30px] w-auto h-7 px-1.5 rounded-lg bg-slate-900 text-amber-400 flex items-center justify-center text-xs font-black shrink-0 border border-amber-500/40 whitespace-nowrap tabular-nums" dir="ltr">M2</span>
           <div class="min-w-0">
             <div class="flex items-center gap-2 flex-wrap">
               <h3 class="font-black text-slate-900 text-xs md:text-sm leading-tight tracking-tight m-0">مصفوفة التدقيق التنفيذي: نقاط القوة والبنود المعلقة</h3>
               <span class="inline-flex items-center gap-1.5 bg-slate-900 text-amber-300 border border-amber-500/40 px-2 py-0.5 rounded-md text-[10px] font-bold">
                 <span class="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"></span>
-                <span>${escapeHtml(branchName)}</span>
+                <span>${wrapEnglishBidiHtml(branchName)}</span>
                 <span class="text-slate-500 font-light">|</span>
-                <span class="text-slate-200 tabular-nums">${escapeHtml(auditDate)}</span>
-                ${auditWeek ? `<span class="text-slate-500 font-light">|</span><span class="text-amber-300">${escapeHtml(auditWeek)}</span>` : ''}
+                <span class="text-slate-200 tabular-nums" dir="ltr">${escapeHtml(auditDate)}</span>
+                ${auditWeek ? `<span class="text-slate-500 font-light">|</span><span class="text-amber-300">${wrapEnglishBidiHtml(auditWeek)}</span>` : ''}
               </span>
             </div>
             <p class="text-[9.5px] text-slate-500 font-medium mt-0.5 m-0">
@@ -2851,20 +2918,20 @@ export function renderExecutiveMatrixPage() {
 
         <!-- مؤشرات سريعة بنقاط CSS ملونة وأرقام ثابتة (tabular-nums) خالية من رموز Unicode المعكوسة -->
         <div class="flex items-center gap-1.5 text-[10px] font-bold shrink-0">
-          <span class="inline-flex items-center gap-1.5 bg-slate-100 text-slate-800 border border-slate-300 px-2.5 py-1 rounded-md">
+          <span class="inline-flex items-center gap-1.5 bg-slate-100 text-slate-800 border border-slate-300 px-2.5 py-1 rounded-md whitespace-nowrap">
             <span class="inline-block w-2 h-2 rounded-full bg-slate-600 shrink-0"></span>
             <span>إجمالي الأقسام:</span>
-            <strong class="tabular-nums font-black">${sections.length}</strong>
+            <strong class="tabular-nums font-black" dir="ltr">${sections.length}</strong>
           </span>
-          <span class="inline-flex items-center gap-1.5 bg-emerald-50 text-emerald-900 border border-emerald-300 px-2.5 py-1 rounded-md">
+          <span class="inline-flex items-center gap-1.5 bg-emerald-50 text-emerald-900 border border-emerald-300 px-2.5 py-1 rounded-md whitespace-nowrap">
             <span class="inline-block w-2 h-2 rounded-full bg-emerald-600 shrink-0"></span>
             <span>المكتمل:</span>
-            <strong class="tabular-nums font-black">${strengthsList.length}</strong>
+            <strong class="tabular-nums font-black" dir="ltr">${strengthsList.length}</strong>
           </span>
-          <span class="inline-flex items-center gap-1.5 bg-amber-50 text-amber-900 border border-amber-300 px-2.5 py-1 rounded-md">
+          <span class="inline-flex items-center gap-1.5 bg-amber-50 text-amber-900 border border-amber-300 px-2.5 py-1 rounded-md whitespace-nowrap">
             <span class="inline-block w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>
             <span>المعلقات:</span>
-            <strong class="tabular-nums font-black">${pendingList.length}</strong>
+            <strong class="tabular-nums font-black" dir="ltr">${pendingList.length}</strong>
           </span>
         </div>
       </div>
@@ -2880,7 +2947,7 @@ export function renderExecutiveMatrixPage() {
               <span class="inline-block w-2 h-2 rounded-full bg-emerald-300 shrink-0"></span>
               <span>نقاط القوة والإنجازات الميدانية</span>
             </span>
-            <span class="bg-emerald-950/75 text-emerald-200 text-[9.5px] font-bold px-2 py-0.5 rounded border border-emerald-600/60 tabular-nums">${strengthsList.length} بنود</span>
+            <span class="bg-emerald-950/75 text-emerald-200 text-[9.5px] font-bold px-2 py-0.5 rounded border border-emerald-600/60 tabular-nums whitespace-nowrap">${strengthsList.length} بنود</span>
           </div>
 
           <!-- محتوى الجدول الأيمن -->
@@ -2931,7 +2998,7 @@ export function renderExecutiveMatrixPage() {
               <span class="inline-block w-2 h-2 rounded-full bg-amber-400 shrink-0"></span>
               <span>البنود المعلقة وجدول التكليف والمتابعة</span>
             </span>
-            <span class="bg-slate-950/80 text-amber-300 text-[9.5px] font-bold px-2 py-0.5 rounded border border-amber-500/40 tabular-nums">${pendingList.length} بنود</span>
+            <span class="bg-slate-950/80 text-amber-300 text-[9.5px] font-bold px-2 py-0.5 rounded border border-amber-500/40 tabular-nums whitespace-nowrap">${pendingList.length} بنود</span>
           </div>
 
           <!-- محتوى الجدول الأيسر -->
@@ -2966,8 +3033,8 @@ export function renderExecutiveMatrixPage() {
                             <span class="inline-block w-1.5 h-1.5 rounded-full ${item.dotClass} shrink-0"></span>
                             <span>${escapeHtml(item.statusLabel)}</span>
                           </span>
-                          <span class="text-[8.5px] font-bold text-slate-800 leading-tight">${escapeHtml(item.assignee)}</span>
-                          <span class="text-[8px] font-medium text-slate-500 tabular-nums leading-tight">${escapeHtml(item.dueDate)}</span>
+                          <span class="text-[8.5px] font-bold text-slate-800 leading-tight">${wrapEnglishBidiHtml(item.assignee)}</span>
+                          <span class="text-[8px] font-medium text-slate-500 tabular-nums leading-tight">${wrapEnglishBidiHtml(item.dueDate)}</span>
                         </div>
                       </td>
                     </tr>
@@ -2983,7 +3050,8 @@ export function renderExecutiveMatrixPage() {
     </div>
   `;
 
-  // 3. التمدد الطبيعي الكامل مع الملاءمة الذكية عند تجاوز حد 188mm فقط (لا تقليص مسبق ولا اقتطاع)
+  // 3. التمدد الطبيعي الكامل مع الملاءمة الذكية عند تجاوز حد 188mm فقط وتثبيت التذييل إن كانت المصفوفة آخر صفحة
+  relocatePrintFooterDisclaimer();
   fitMatrixToSinglePage();
 }
 
@@ -3589,6 +3657,7 @@ if (typeof window !== 'undefined') {
   window.getImageTransformStyle = getImageTransformStyle;
   window.renderExecutiveMatrixPage = renderExecutiveMatrixPage;
   window.fitMatrixToSinglePage = fitMatrixToSinglePage;
+  window.relocatePrintFooterDisclaimer = relocatePrintFooterDisclaimer;
   window.isNegativeOrUnappliedFinding = isNegativeOrUnappliedFinding;
   window.sanitizeSectionTitle = sanitizeSectionTitle;
   window.analyzeSectionSemantics = analyzeSectionSemantics;

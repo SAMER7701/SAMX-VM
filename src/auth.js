@@ -1,6 +1,6 @@
 /**
  * SAMX-VM Authentication & Biometric Security Engine
- * Version: 1.7.9
+ * Version: 1.7.10
  * Features:
  * - Server-Verified PBKDF2 Authentication & Memory-Only Bearer Token
  * - Session Metadata Management & Role-Based Access Control (RBAC)

@@ -1,21 +1,138 @@
 /**
  * SAMX-VM Client-Side PDF Generation Engine
- * Version: 1.7.9
- * Generates high-fidelity downloadable A4 PDF reports reflecting custom brand identity and logo.
- * Strict Page-Break Guardrails: Discrete A4 page rendering to eliminate any image or text cropping across pages.
- * Responsive Layout & Absolute Centering: Dynamically scales sections and images to eliminate empty gaps,
- * maintaining perfect horizontal and vertical equilibrium around the central axis.
+ * Version: 1.7.10
+ * Generates high-fidelity downloadable A4 Landscape PDF reports reflecting custom brand identity,
+ * Cairo BiDi typography, Executive Matrix (M2), 1-page Summary, 1-page-per-Section layout,
+ * shrink-wrapped adaptive image frames, and bottom-anchored compliance footer.
  */
 
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
-import { currentAudit, getBrandingSettings, getSectionStatuses, getSectionSubOptions, saveAuditToStorage } from './store.js';
-import { showToast, renderPrintSections, syncBrandingUI, getDynamicJustifications, sanitizeCorporateText, getEffectiveVisitSummary, formatSummaryPointHtml, cleanSummaryPointText, isNegativeOrUnappliedFinding, formatNegativeChecklistLabel, escapeHtml, safeImgSrc } from './renderers.js';
+import {
+  currentAudit,
+  getBrandingSettings,
+  getSectionStatuses,
+  getSectionSubOptions,
+  saveAuditToStorage,
+  calculateReadinessScore,
+  calculateCurrentWeek
+} from './store.js';
+import {
+  showToast,
+  getDynamicJustifications,
+  sanitizeCorporateText,
+  sanitizeSectionTitle,
+  getEffectiveVisitSummary,
+  formatSummaryPointHtml,
+  isNegativeOrUnappliedFinding,
+  formatNegativeChecklistLabel,
+  analyzeSectionSemantics,
+  wrapEnglishBidiHtml,
+  escapeHtml,
+  safeImgSrc
+} from './renderers.js';
 import { ALSHIAK_LOGO_BASE64 } from './logo.js';
 export { parseJustificationNotes } from './renderers.js';
 
+const A4_PDF_WIDTH_PX = 1123;
+const A4_PDF_HEIGHT_PX = 794;
+
 /**
- * تقسيم بند نصي واحد طويل إلى أجزاء مترابطة دون قطع الكلمات لتفادي القص أو التجاوز العمودي في A4
+ * التأكد من تحميل خطوط Cairo العربية قبل التقاط الصفحات بـ html2canvas
+ */
+export async function ensureCairoFontsLoaded() {
+  try {
+    if (typeof document !== 'undefined' && document.fonts) {
+      if (typeof document.fonts.load === 'function') {
+        await Promise.allSettled([
+          document.fonts.load('400 12px "Cairo"'),
+          document.fonts.load('600 12px "Cairo"'),
+          document.fonts.load('700 12px "Cairo"'),
+          document.fonts.load('800 12px "Cairo"'),
+          document.fonts.load('900 12px "Cairo"')
+        ]);
+      }
+      await Promise.race([
+        document.fonts.ready,
+        new Promise((res) => setTimeout(res, 1500))
+      ]);
+    }
+  } catch (_) {}
+}
+
+/**
+ * قراءة الأبعاد الطبيعية لصورة (naturalWidth, naturalHeight) لاستخدامها في تحجيم الإطار بدقة
+ */
+function loadPdfImageDimension(src) {
+  return new Promise((resolve) => {
+    if (!src || typeof src !== 'string' || typeof Image === 'undefined') {
+      return resolve(null);
+    }
+    const clean = safeImgSrc(src, '');
+    if (!clean) return resolve(null);
+    try {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        const w = img.naturalWidth || img.width || 0;
+        const h = img.naturalHeight || img.height || 0;
+        resolve(w > 0 && h > 0 ? { w, h } : null);
+      };
+      img.onerror = () => resolve(null);
+      setTimeout(() => resolve(null), 2000);
+      img.src = clean;
+    } catch (_) {
+      resolve(null);
+    }
+  });
+}
+
+async function preloadPdfImageDimensions(sections = []) {
+  const map = new Map();
+  const tasks = [];
+  sections.forEach((sec) => {
+    [sec?.beforeImg, sec?.afterImg].forEach((src) => {
+      if (src && typeof src === 'string' && !map.has(src)) {
+        map.set(src, null);
+        tasks.push(
+          loadPdfImageDimension(src).then((dim) => {
+            if (dim) map.set(src, dim);
+          })
+        );
+      }
+    });
+  });
+  await Promise.allSettled(tasks);
+  return map;
+}
+
+/**
+ * حساب الأبعاد الدقيقة داخل الحاوية مع الحفاظ الكامل على نسبة أبعاد الصورة الطبيعية
+ */
+export function fitPdfContainDimensions(maxW, maxH, natW, natH) {
+  if (!natW || !natH || natW <= 0 || natH <= 0) {
+    return { w: Math.round(maxW), h: Math.round(maxH), known: false };
+  }
+  const boxRatio = maxW / maxH;
+  const imgRatio = natW / natH;
+  let w = maxW;
+  let h = maxH;
+  if (imgRatio > boxRatio) {
+    w = maxW;
+    h = maxW / imgRatio;
+  } else {
+    h = maxH;
+    w = maxH * imgRatio;
+  }
+  return {
+    w: Math.max(40, Math.round(w)),
+    h: Math.max(40, Math.round(h)),
+    known: true
+  };
+}
+
+/**
+ * أدوات مساعدة نصية محفوظة للتوافق البرمجي الخارجي (بدون تقسيم قسري للملخص أو الأقسام)
  */
 export function splitLongPdfTextItem(text, maxChars = 220) {
   const clean = String(text || '').replace(/\s+/g, ' ').trim();
@@ -52,19 +169,12 @@ export function expandLongPdfStringItems(items, maxCharsPerItem = 220) {
   for (const raw of items) {
     const parts = splitLongPdfTextItem(raw, maxCharsPerItem);
     parts.forEach((p, idx) => {
-      if (parts.length > 1 && idx > 0) {
-        expanded.push(`(تابع) ${p}`);
-      } else {
-        expanded.push(p);
-      }
+      expanded.push(parts.length > 1 && idx > 0 ? `${p}` : p);
     });
   }
   return expanded;
 }
 
-/**
- * تقسيم قائمة بنود (عناصر نصية أو كائنات تقارير) إلى صفحات A4 أفقية
- */
 function paginateTextItems(items, maxItemsPerPage = 10, maxCharsPerPage = 1100) {
   if (!Array.isArray(items) || items.length === 0) return [];
   const pages = [];
@@ -90,62 +200,544 @@ export function paginatePdfStringItems(items, maxItemsPerPage = 10, maxCharsPerP
   return paginateTextItems(expanded, maxItemsPerPage, maxCharsPerPage);
 }
 
-/**
- * توزيع ملاحظات القسم بين البطاقة الأساسية وصفحات التتمة وفق عدد البنود والوزن الحرفي الفعلي
- */
 export function packPdfSectionJustifications(rawJustifications, checklist = []) {
-  const expanded = expandLongPdfStringItems(rawJustifications || [], 205);
-  const checklistChars = Array.isArray(checklist) ? checklist.join('').length : 0;
-  const maxPrimaryItems = checklistChars > 260 || (checklist && checklist.length >= 6) ? 4 : 5;
-  const maxPrimaryChars = checklistChars > 260 || (checklist && checklist.length >= 6) ? 330 : 410;
+  const cleanList = Array.isArray(rawJustifications) ? rawJustifications.slice() : [];
+  return {
+    expanded: cleanList,
+    firstSlice: cleanList,
+    remaining: [],
+    contChunks: [],
+    checklistCount: Array.isArray(checklist) ? checklist.length : 0
+  };
+}
 
-  const firstSlice = [];
-  let accChars = 0;
-  for (const item of expanded) {
-    const itemWeight = item.length + 24;
-    if (firstSlice.length > 0 && (firstSlice.length >= maxPrimaryItems || (accChars + itemWeight) > maxPrimaryChars)) {
-      break;
+function summarizePdfMatrixText(text, maxChars = 110) {
+  const s = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!s || s.length <= maxChars) return s;
+  const clauses = s.split(/\s*(?:•|؛|\|)\s*|\.\s+/).map(c => c.trim()).filter(Boolean);
+  if (clauses.length > 1) {
+    let acc = '';
+    for (const cl of clauses) {
+      const candidate = acc ? `${acc} • ${cl}` : cl;
+      if (candidate.length <= maxChars) acc = candidate;
+      else if (!acc) { acc = cl; break; }
+      else break;
     }
-    firstSlice.push(item);
-    accChars += itemWeight;
+    if (acc && acc.length <= maxChars) return acc;
   }
+  const cut = s.slice(0, maxChars - 1);
+  const lastSpace = cut.lastIndexOf(' ');
+  const safe = lastSpace > Math.floor(maxChars * 0.55) ? cut.slice(0, lastSpace) : cut;
+  return `${safe.replace(/[،:\-\s•]+$/, '')}…`;
+}
 
-  const remaining = expanded.slice(firstSlice.length);
-  const contChunks = remaining.length > 0 ? paginatePdfStringItems(remaining, 12, 1080, 250) : [];
-  return { expanded, firstSlice, remaining, contChunks };
+function getReadinessScoreStyle(scoreResult, hasSections) {
+  if (!hasSections || !scoreResult || scoreResult.label === '—') {
+    return { bg: '#f1f5f9', border: '#cbd5e1', color: '#475569' };
+  }
+  const pct = Number(scoreResult.percent || 0);
+  if (pct >= 88) {
+    return { bg: '#d1fae5', border: '#6ee7b7', color: '#065f46' };
+  }
+  if (pct >= 75) {
+    return { bg: '#fef3c7', border: '#fcd34d', color: '#92400e' };
+  }
+  return { bg: '#ffe4e6', border: '#fda4af', color: '#9f1239' };
 }
 
 /**
- * دالة مساعدة لتوليد HTML بطاقة القسم الميداني الموثق بتصميم مؤسسي متوازن وعالي الدقة
- * مع دعم شارات كبسولية موحدة، حساب ديناميكي للأبعاد لمنع الفراغات أو الاقتطاع، ومبررات مخصصة
+ * بناء HTML ترويسة الصفحة الموحدة بمقاس A4 أفقي
  */
-function renderPdfSectionCardHtml(sec, globalIndex, isSingleOnPage = true, hasSignatures = false, hasSummary = false, customJustifications = null, hasMoreJustifications = false) {
+function renderPdfPageHeaderHtml({
+  isFirstPage,
+  companyName,
+  companySubtitle,
+  branchName,
+  auditorName,
+  auditDate,
+  totalSections,
+  officialLogo,
+  secIndex,
+  showReadinessScore,
+  readinessResult
+}) {
+  const escCompanyName = wrapEnglishBidiHtml(companyName);
+  const escCompanySubtitle = wrapEnglishBidiHtml(companySubtitle);
+  const escBranch = wrapEnglishBidiHtml(branchName);
+  const escAuditor = wrapEnglishBidiHtml(auditorName);
+  const escDate = escapeHtml(auditDate);
+  const safeLogo = escapeHtml(safeImgSrc(officialLogo, ALSHIAK_LOGO_BASE64));
+
+  const scoreStyle = getReadinessScoreStyle(readinessResult, totalSections > 0);
+  const scoreDisplay = totalSections === 0 ? '—' : (readinessResult?.text || `${readinessResult?.percent ?? 0}%`);
+
+  const readinessRowHtml = (isFirstPage && showReadinessScore) ? `
+    <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; padding-top: 2px; border-top: 1px solid #e2e8f0;">
+      <span style="color: #475569; font-weight: 700; white-space: nowrap;">مؤشر الجاهزية:</span>
+      <strong style="color: ${scoreStyle.color}; font-weight: 900; font-size: 8.5px; background: ${scoreStyle.bg}; padding: 1px 6px; border-radius: 4px; border: 1px solid ${scoreStyle.border}; white-space: nowrap;" dir="rtl">${wrapEnglishBidiHtml(scoreDisplay)}</strong>
+    </div>
+  ` : '';
+
+  const counterLabel = isFirstPage ? 'إجمالي الأقسام:' : 'القسم الموثق:';
+  const counterBadge = isFirstPage
+    ? `<strong style="color: #9a3412; font-weight: 900; font-size: 9px; background: #ffedd5; padding: 1px 7px; border-radius: 4px; border: 1px solid #fdba74; white-space: nowrap; font-variant-numeric: tabular-nums;">${totalSections} أقسام</strong>`
+    : `<strong style="color: #854d0e; font-weight: 900; font-size: 9px; background: #fef08a; padding: 1px 7px; border-radius: 4px; border: 1px solid #facc15; white-space: nowrap; font-variant-numeric: tabular-nums;">القسم ${secIndex + 1} من ${totalSections}</strong>`;
+
+  return `
+    <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 2.5px solid #0f172a; padding-bottom: ${isFirstPage ? '8px' : '6px'}; margin-bottom: ${isFirstPage ? '8px' : '6px'}; width: 100%; flex-shrink: 0;">
+      <div style="display: flex; flex-direction: column; align-items: flex-start; text-align: right; min-width: 220px; flex-shrink: 0;" dir="rtl">
+        <div style="display: inline-flex; align-items: center; gap: 5px; background: #0f172a; color: #facc15; font-size: ${isFirstPage ? '9.5px' : '9px'}; font-weight: 900; padding: 2px 9px; border-radius: 9999px; border: 1.5px solid #1e293b; margin-bottom: 3px; white-space: nowrap;">
+          <span style="color: #facc15;">${escCompanyName}</span>
+          <span style="color: #64748b; font-weight: normal;">|</span>
+          <span style="color: #cbd5e1; font-weight: 700;">تدقيق أسبوعي</span>
+        </div>
+        <h2 style="margin: 0; font-size: ${isFirstPage ? '17px' : '15px'}; font-weight: 900; color: #020617; letter-spacing: -0.2px; line-height: 1.2;">
+          ${escBranch}
+        </h2>
+        <p style="margin: 1.5px 0 0 0; font-size: ${isFirstPage ? '10px' : '9px'}; color: #334155; font-weight: 700; line-height: 1.25;">
+          ${escCompanySubtitle}
+        </p>
+        <p style="margin: 1px 0 0 0; font-size: ${isFirstPage ? '8px' : '7.5px'}; color: #64748b; font-weight: 500; letter-spacing: 0.25px; line-height: 1.15; direction: ltr; text-align: right;">
+          Visual Merchandising &amp; Commercial Styling
+        </p>
+      </div>
+
+      <div style="flex: 1; display: flex; align-items: center; justify-content: center; padding: 0 12px; min-width: 0;">
+        <img src="${safeLogo}" alt="${escapeHtml(companyName)}" style="max-height: ${isFirstPage ? '50px' : '42px'}; max-width: 205px; width: auto; height: auto; object-fit: contain; display: block;" />
+      </div>
+
+      <div style="text-align: right; direction: rtl; font-size: 8.5px; line-height: 1.4; background: #f8fafc; padding: 5px 10px; border-radius: 9px; border: 1.5px solid #cbd5e1; min-width: 198px; flex-shrink: 0; display: flex; flex-direction: column; gap: 2.5px; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+          <span style="color: #475569; font-weight: 700; white-space: nowrap;">اسم المعرض:</span>
+          <strong style="color: #020617; font-weight: 900; font-size: 9px;">${escBranch}</strong>
+        </div>
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+          <span style="color: #475569; font-weight: 700; white-space: nowrap;">أخصائي الـ <bdi dir="ltr">VM</bdi>:</span>
+          <strong style="color: #020617; font-weight: 900; font-size: 9px;">${escAuditor}</strong>
+        </div>
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+          <span style="color: #475569; font-weight: 700; white-space: nowrap;">تاريخ التدقيق:</span>
+          <strong style="color: #020617; font-weight: 900; font-size: 9px; font-variant-numeric: tabular-nums;" dir="ltr">${escDate}</strong>
+        </div>
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+          <span style="color: #475569; font-weight: 700; white-space: nowrap;">${counterLabel}</span>
+          ${counterBadge}
+        </div>
+        ${readinessRowHtml}
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * توليد HTML تذييل التقرير القانوني المعتمد (يوضع في أسفل آخر شريحة/صفحة تحتوي على محتوى فقط)
+ */
+function renderPdfComplianceFooterHtml(footerDisclaimer, showFooterCompliance) {
+  if (!showFooterCompliance || !footerDisclaimer || !footerDisclaimer.trim()) return '';
+  return `
+    <div style="width: 100%; border-top: 1px dashed #cbd5e1; padding-top: 4px; margin-top: 4px; text-align: center; font-size: 8.5px; color: #64748b; font-weight: 600; flex-shrink: 0; direction: rtl;">
+      ${wrapEnglishBidiHtml(footerDisclaimer.trim())}
+    </div>
+  `;
+}
+
+/**
+ * بناء HTML بطاقة التوقيعات الرسمية (لصفحة التقرير الأخيرة فقط عندما يكون خيار التوقيعات مفعلاً)
+ */
+function renderPdfSignaturesBlockHtml({ auditorName, branchName, auditDate, compact = false }) {
+  const escAuditor = wrapEnglishBidiHtml(auditorName);
+  const escBranch = wrapEnglishBidiHtml(branchName);
+  const escDate = escapeHtml(auditDate);
+  const pad = compact ? '6px 10px' : '8px 12px';
+  const boxH = compact ? '28px' : '36px';
+
+  return `
+    <div style="border: 1.5px solid #cbd5e1; border-radius: 10px; background: #ffffff; padding: ${pad}; margin-top: 5px; width: 100%; box-sizing: border-box; flex-shrink: 0;">
+      <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #e2e8f0; padding-bottom: 3px; margin-bottom: 5px;">
+        <div style="display: flex; align-items: center; gap: 6px; font-weight: 800; font-size: 9.5px; color: #0f172a;">
+          <span style="display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; border-radius: 4px; background: #0f172a; color: #facc15; font-size: 8.5px;">✍</span>
+          <span>محضر الاعتماد الميداني والتسليم الرسمي (<bdi dir="ltr">Official VM Sign-off</bdi>)</span>
+        </div>
+        <span style="font-size: 8px; color: #64748b; font-weight: 600;">معتمد ومطابق للمعايير</span>
+      </div>
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 5px 8px; display: flex; flex-direction: column; justify-content: space-between;">
+          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px;">
+            <strong style="color: #0f172a; font-size: 9px;">إعداد واعتماد أخصائي الـ <bdi dir="ltr">VM</bdi>:</strong>
+            <span style="font-size: 8px; color: #334155;">الأخصائي: <strong>${escAuditor}</strong> • <span dir="ltr">${escDate}</span></span>
+          </div>
+          <div style="height: ${boxH}; border: 1.5px dashed #94a3b8; border-radius: 6px; background: #ffffff; display: flex; align-items: flex-end; justify-content: space-between; padding: 3px 7px; font-size: 7.5px; color: #94a3b8;">
+            <span>التوقيع الميداني / الرقمي</span>
+            <span>............................</span>
+          </div>
+        </div>
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 5px 8px; display: flex; flex-direction: column; justify-content: space-between;">
+          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px;">
+            <strong style="color: #0f172a; font-size: 9px;">ملاحظات واعتماد مدير المعرض:</strong>
+            <span style="font-size: 8px; color: #334155;">المعرض: <strong>${escBranch}</strong></span>
+          </div>
+          <div style="height: ${boxH}; border: 1.5px dashed #94a3b8; border-radius: 6px; background: #ffffff; display: flex; align-items: center; justify-content: center; padding: 3px 7px; font-size: 7.5px; color: #94a3b8; text-align: center;">
+            <span>مكان الختم الرسمي لإدارة المعرض والتوقيع</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * توليد HTML صفحة الملخص التنفيذي الكاملة (صفحة واحدة فقط بدون تجزئة، مع دعم عمود واحد أو عمودين تلقائياً)
+ */
+function renderPdfSummaryPageContentHtml(visitSummaryPoints, {
+  twoCol = false,
+  fontPt = 9.8,
+  gapPx = 4,
+  lineHeight = 1.35
+} = {}) {
+  const count = visitSummaryPoints.length;
+  const badgeStyle = `display: inline-flex; align-items: center; justify-content: center; min-width: 19px; width: auto; height: 17px; padding: 0 4px; border-radius: 9999px; background: #0f172a; color: #facc15; font-size: 8.5px; font-weight: 900; line-height: 1; flex-shrink: 0; margin-top: 2px; white-space: nowrap; font-variant-numeric: tabular-nums; box-sizing: border-box;`;
+
+  const renderItem = (pt, num) => `
+    <div style="display: flex; align-items: flex-start; gap: 7px; font-size: ${fontPt}px; color: #1e293b; line-height: ${lineHeight}; text-align: right; direction: rtl; padding: 1.5px 0; min-width: 0;">
+      <span dir="ltr" style="${badgeStyle}">${num}</span>
+      <div style="flex: 1; min-width: 0; text-align: right; direction: rtl; word-break: break-word; overflow-wrap: break-word;">${formatSummaryPointHtml(pt)}</div>
+    </div>
+  `;
+
+  let bodyHtml = '';
+  if (count === 0) {
+    bodyHtml = `<div style="text-align: center; color: #64748b; font-size: 10.5px; padding: 18px 0;">لم يتم تدوين نقاط ملخص للزيارة الميدانية في هذا التقرير حتى الآن.</div>`;
+  } else if (!twoCol) {
+    bodyHtml = `
+      <div style="display: flex; flex-direction: column; gap: ${gapPx}px;">
+        ${visitSummaryPoints.map((pt, i) => renderItem(pt, i + 1)).join('')}
+      </div>
+    `;
+  } else {
+    const midIdx = Math.ceil(count / 2);
+    const rightCol = visitSummaryPoints.slice(0, midIdx);
+    const leftCol = visitSummaryPoints.slice(midIdx);
+    bodyHtml = `
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; direction: rtl;">
+        <div style="display: flex; flex-direction: column; gap: ${gapPx}px; border-left: 1px solid #e2e8f0; padding-left: 12px;">
+          ${rightCol.map((pt, i) => renderItem(pt, i + 1)).join('')}
+        </div>
+        <div style="display: flex; flex-direction: column; gap: ${gapPx}px;">
+          ${leftCol.map((pt, i) => renderItem(pt, midIdx + i + 1)).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  return `
+    <div style="width: 100%; box-sizing: border-box; background: #ffffff; border: 1.5px solid #cbd5e1; border-top: 4px solid #0f172a; border-radius: 12px; padding: 12px 16px; margin: auto 0; box-shadow: 0 1px 3px rgba(0,0,0,0.03); direction: rtl;">
+      <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 1.5px solid #e2e8f0; padding-bottom: 6px; margin-bottom: 8px;">
+        <div style="display: flex; align-items: center; gap: 7px; font-weight: 900; font-size: 13px; color: #0f172a;">
+          <span style="display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; background: #0f172a; color: #facc15; font-size: 11px; font-weight: 900;">★</span>
+          <span>ملخص إنجازات وتعديلات الزيارة الميدانية <bdi dir="ltr" style="font-size: 11px; color: #64748b; font-weight: 600;">(Executive Visit Summary)</bdi></span>
+        </div>
+        <span style="display: inline-flex; align-items: center; gap: 5px; font-size: 9.5px; color: #15803d; font-weight: 800; background: #dcfce7; border: 1px solid #86efac; padding: 2px 9px; border-radius: 9999px; white-space: nowrap; font-variant-numeric: tabular-nums;">
+          <span style="display: inline-block; width: 6px; height: 6px; border-radius: 9999px; background: #16a34a; flex-shrink: 0;"></span>
+          <span>${count} نقاط</span>
+        </span>
+      </div>
+      ${bodyHtml}
+    </div>
+  `;
+}
+
+/**
+ * توليد HTML صفحة مصفوفة التدقيق التنفيذي المزدوجة (M2) في صفحة A4 واحدة فقط
+ */
+export function renderPdfExecutiveMatrixPageHtml(audit, sections = [], {
+  compactLevel = 0
+} = {}) {
+  const RESOLVED_FLAW_PREFIX_REGEX = /^(تداخل|عشوائية|تكدس|خاطئة|ازدحام|تبعثر|تراكم|فوضى|اختلاط|عدم\s+ترتيب|سوء\s+تنظيم)(?:\s|$)/i;
+  const formatResolvedStrengthClause = (clause) => {
+    const cleanClause = (clause || '').trim();
+    if (!cleanClause) return '';
+    if (/^(?:تمت\s+معالجة|تم\s+إنجاز|تمت\s+إزالة|معالجة\s+وإنهاء)/i.test(cleanClause)) {
+      return cleanClause;
+    }
+    if (RESOLVED_FLAW_PREFIX_REGEX.test(cleanClause)) {
+      return `تمت معالجة وإنهاء ملاحظة: ${cleanClause}`;
+    }
+    return cleanClause;
+  };
+
+  const strengthsList = [];
+  const pendingList = [];
+
+  sections.forEach((sec, idx) => {
+    const sem = analyzeSectionSemantics(sec, idx);
+    if (sem.executedAchievements.length > 0 && sem.nature !== 'negative') {
+      const framedAchievements = sem.executedAchievements.map(formatResolvedStrengthClause).filter(Boolean);
+      const achSummary = framedAchievements.join(' • ');
+      const tagsLine = sem.tags.length > 0 ? sem.tags.join(' • ') : '';
+      const displaySummary = achSummary || tagsLine;
+      if (displaySummary) {
+        const isDual = sem.nature === 'dual';
+        strengthsList.push({
+          num: idx + 1,
+          title: sem.cleanTitle,
+          standardsSummary: displaySummary,
+          statusText: isDual ? 'منجز + متابعة' : 'منجز ميدانياً',
+          isDual
+        });
+      }
+    }
+    if (sem.nature === 'dual' || sem.nature === 'negative') {
+      pendingList.push({
+        num: idx + 1,
+        title: sem.cleanTitle,
+        actionNotes: sem.fullPendingText || sem.primaryPending || 'متابعة المعايير اليومية والتشغيلية بالقسم',
+        assignee: sem.assignee,
+        dueDate: sem.dueDate || 'خلال أسبوع',
+        statusLabel: sem.isAction ? 'طلب صيانة / إدارة' : 'متابعة المعرض',
+        isAction: Boolean(sem.isAction)
+      });
+    }
+  });
+
+  const branchName = sanitizeCorporateText(audit?.branchName, 'معرض غير محدد');
+  const auditDate = audit?.auditDate || new Date().toISOString().split('T')[0];
+  const auditWeek = audit?.auditWeek || (typeof calculateCurrentWeek === 'function' ? calculateCurrentWeek() : '');
+
+  const fontMap = [9.2, 8.4, 7.7, 7.0];
+  const padMap = ['4.5px 6px', '3px 5px', '2px 4px', '1.5px 3.5px'];
+  const fPt = fontMap[Math.min(compactLevel, fontMap.length - 1)];
+  const cellPad = padMap[Math.min(compactLevel, padMap.length - 1)];
+  const summarizeRows = compactLevel >= 3;
+
+  return `
+    <div style="width: 100%; display: flex; flex-direction: column; justify-content: flex-start; direction: rtl;">
+      <!-- شريط الترويسة للمصفوفة M2 -->
+      <div style="display: flex; align-items: center; justify-content: space-between; padding-bottom: 6px; margin-bottom: 8px; border-bottom: 2px solid #0f172a; gap: 10px;">
+        <div style="display: flex; align-items: center; gap: 8px; min-width: 0;">
+          <span dir="ltr" style="min-width: 32px; width: auto; height: 26px; padding: 0 6px; border-radius: 7px; background: #0f172a; color: #facc15; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 900; border: 1px solid #f59e0b; white-space: nowrap; font-variant-numeric: tabular-nums; flex-shrink: 0;">M2</span>
+          <div style="min-width: 0;">
+            <div style="display: flex; align-items: center; gap: 7px; flex-wrap: wrap;">
+              <h3 style="margin: 0; font-size: 13px; font-weight: 900; color: #0f172a; line-height: 1.2;">مصفوفة التدقيق التنفيذي: نقاط القوة والبنود المعلقة</h3>
+              <span style="display: inline-flex; align-items: center; gap: 5px; background: #0f172a; color: #fcd34d; border: 1px solid #f59e0b; padding: 1.5px 7px; border-radius: 5px; font-size: 9px; font-weight: 700; white-space: nowrap;">
+                <span style="display: inline-block; width: 5px; height: 5px; border-radius: 9999px; background: #fbbf24;"></span>
+                <span>${wrapEnglishBidiHtml(branchName)}</span>
+                <span style="color: #64748b;">|</span>
+                <span dir="ltr" style="color: #e2e8f0; font-variant-numeric: tabular-nums;">${escapeHtml(auditDate)}</span>
+                ${auditWeek ? `<span style="color: #64748b;">|</span><span style="color: #fcd34d;">${wrapEnglishBidiHtml(auditWeek)}</span>` : ''}
+              </span>
+            </div>
+            <p style="margin: 1px 0 0 0; font-size: 8.5px; color: #64748b; font-weight: 500;">
+              <bdi dir="ltr">Executive Action Matrix</bdi> • مقارنة متوازنة للإنجازات الميدانية المعتمدة وبنود المتابعة والتكليف
+            </p>
+          </div>
+        </div>
+
+        <div style="display: flex; align-items: center; gap: 6px; font-size: 9px; font-weight: 700; flex-shrink: 0;">
+          <span style="display: inline-flex; align-items: center; gap: 4px; background: #f1f5f9; color: #1e293b; border: 1px solid #cbd5e1; padding: 3px 8px; border-radius: 6px; white-space: nowrap;">
+            <span style="display: inline-block; width: 6px; height: 6px; border-radius: 9999px; background: #475569;"></span>
+            <span>إجمالي الأقسام:</span>
+            <strong dir="ltr" style="font-weight: 900; font-variant-numeric: tabular-nums;">${sections.length}</strong>
+          </span>
+          <span style="display: inline-flex; align-items: center; gap: 4px; background: #ecfdf5; color: #064e3b; border: 1px solid #6ee7b7; padding: 3px 8px; border-radius: 6px; white-space: nowrap;">
+            <span style="display: inline-block; width: 6px; height: 6px; border-radius: 9999px; background: #059669;"></span>
+            <span>المكتمل:</span>
+            <strong dir="ltr" style="font-weight: 900; font-variant-numeric: tabular-nums;">${strengthsList.length}</strong>
+          </span>
+          <span style="display: inline-flex; align-items: center; gap: 4px; background: #fffbeb; color: #78350f; border: 1px solid #fcd34d; padding: 3px 8px; border-radius: 6px; white-space: nowrap;">
+            <span style="display: inline-block; width: 6px; height: 6px; border-radius: 9999px; background: #f59e0b;"></span>
+            <span>المعلقات:</span>
+            <strong dir="ltr" style="font-weight: 900; font-variant-numeric: tabular-nums;">${pendingList.length}</strong>
+          </span>
+        </div>
+      </div>
+
+      <!-- الجدولان المتجاوران -->
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; width: 100%;" dir="rtl">
+        <!-- جدول نقاط القوة (يمين) -->
+        <div style="border: 1.5px solid #6ee7b7; border-radius: 10px; background: #ffffff; overflow: hidden;">
+          <div style="background: linear-gradient(90deg, #064e3b, #065f46, #115e59); color: #ffffff; padding: 5px 10px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #047857;">
+            <span style="font-weight: 900; font-size: 10px; display: inline-flex; align-items: center; gap: 5px;">
+              <span style="display: inline-block; width: 6px; height: 6px; border-radius: 9999px; background: #6ee7b7;"></span>
+              <span>نقاط القوة والإنجازات الميدانية</span>
+            </span>
+            <span style="background: rgba(2,44,34,0.75); color: #a7f3d0; font-size: 8.5px; font-weight: 800; padding: 1px 6px; border-radius: 4px; border: 1px solid rgba(16,185,129,0.5); white-space: nowrap; font-variant-numeric: tabular-nums;">${strengthsList.length} بنود</span>
+          </div>
+          ${strengthsList.length === 0 ? `
+            <div style="padding: 18px; text-align: center; color: #94a3b8; font-size: 10px;">لم تُسجل بنود إنجاز ميداني مكتملة حتى الآن في هذه الجولة</div>
+          ` : `
+            <table style="width: 100%; border-collapse: collapse; table-layout: fixed; text-align: right;">
+              <thead>
+                <tr style="background: #d1fae5; border-bottom: 1.5px solid #6ee7b7; color: #022c22; font-size: 8.5px; font-weight: 900;">
+                  <th style="padding: ${cellPad}; text-align: center; width: 24px;">#</th>
+                  <th style="padding: ${cellPad}; width: 20%;">القسم</th>
+                  <th style="padding: ${cellPad}; width: 62%;">أبرز الإنجازات والمعايير</th>
+                  <th style="padding: ${cellPad}; text-align: center; width: 18%;">الحالة</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${strengthsList.map((item, rIdx) => {
+                  const summaryTxt = summarizeRows ? summarizePdfMatrixText(item.standardsSummary, 88) : item.standardsSummary;
+                  return `
+                    <tr style="border-bottom: 1px solid #d1fae5; background: ${rIdx % 2 === 1 ? '#f7fefa' : '#ffffff'}; vertical-align: top;">
+                      <td style="padding: ${cellPad}; text-align: center; font-weight: 800; color: #065f46; font-size: ${fPt}px; font-variant-numeric: tabular-nums;" dir="ltr">${item.num}</td>
+                      <td style="padding: ${cellPad}; font-weight: 900; color: #0f172a; font-size: ${fPt}px; line-height: 1.28; word-break: break-word;">${wrapEnglishBidiHtml(item.title)}</td>
+                      <td style="padding: ${cellPad}; color: #334155; font-weight: 600; font-size: ${fPt}px; line-height: 1.3; word-break: break-word;">${wrapEnglishBidiHtml(summaryTxt)}</td>
+                      <td style="padding: ${cellPad}; text-align: center; vertical-align: middle;">
+                        <span style="display: inline-flex; align-items: center; justify-content: center; gap: 3px; font-size: ${Math.max(7, fPt - 1)}px; font-weight: 800; padding: 1.5px 5px; border-radius: 4px; background: ${item.isDual ? '#f0fdfa' : '#ecfdf5'}; color: ${item.isDual ? '#115e59' : '#065f46'}; border: 1px solid ${item.isDual ? '#5eead4' : '#6ee7b7'}; white-space: nowrap;">
+                          ${escapeHtml(item.statusText)}
+                        </span>
+                      </td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          `}
+        </div>
+
+        <!-- جدول البنود المعلقة والمتابعة (يسار) -->
+        <div style="border: 1.5px solid #fcd34d; border-radius: 10px; background: #ffffff; overflow: hidden;">
+          <div style="background: linear-gradient(90deg, #0f172a, #451a03, #4c0519); color: #ffffff; padding: 5px 10px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #92400e;">
+            <span style="font-weight: 900; font-size: 10px; display: inline-flex; align-items: center; gap: 5px;">
+              <span style="display: inline-block; width: 6px; height: 6px; border-radius: 9999px; background: #fbbf24;"></span>
+              <span>البنود المعلقة وجدول التكليف والمتابعة</span>
+            </span>
+            <span style="background: rgba(2,6,23,0.8); color: #fcd34d; font-size: 8.5px; font-weight: 800; padding: 1px 6px; border-radius: 4px; border: 1px solid rgba(245,158,11,0.45); white-space: nowrap; font-variant-numeric: tabular-nums;">${pendingList.length} بنود</span>
+          </div>
+          ${pendingList.length === 0 ? `
+            <div style="padding: 18px; text-align: center; color: #15803d; font-size: 10px; font-weight: 800; background: #f0fdf4;">جاهزية ميدانية كاملة 100% — لا توجد بنود معلقة أو ملاحظات تصحيحية حرجة</div>
+          ` : `
+            <table style="width: 100%; border-collapse: collapse; table-layout: fixed; text-align: right;">
+              <thead>
+                <tr style="background: #fef3c7; border-bottom: 1.5px solid #fcd34d; color: #451a03; font-size: 8.5px; font-weight: 900;">
+                  <th style="padding: ${cellPad}; text-align: center; width: 24px;">#</th>
+                  <th style="padding: ${cellPad}; width: 20%;">القسم</th>
+                  <th style="padding: ${cellPad}; width: 60%;">الإجراء والملاحظة المطلوبة</th>
+                  <th style="padding: ${cellPad}; text-align: center; width: 20%;">التكليف والموعد</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${pendingList.map((item, rIdx) => {
+                  const noteTxt = summarizeRows ? summarizePdfMatrixText(item.actionNotes, 94) : item.actionNotes;
+                  return `
+                    <tr style="border-bottom: 1px solid #fef3c7; background: ${rIdx % 2 === 1 ? '#fffcf5' : '#ffffff'}; vertical-align: top;">
+                      <td style="padding: ${cellPad}; text-align: center; font-weight: 800; color: #92400e; font-size: ${fPt}px; font-variant-numeric: tabular-nums;" dir="ltr">${item.num}</td>
+                      <td style="padding: ${cellPad}; font-weight: 900; color: #0f172a; font-size: ${fPt}px; line-height: 1.28; word-break: break-word;">${wrapEnglishBidiHtml(item.title)}</td>
+                      <td style="padding: ${cellPad}; color: #881337; font-weight: 700; font-size: ${fPt}px; line-height: 1.3; word-break: break-word;">${wrapEnglishBidiHtml(noteTxt)}</td>
+                      <td style="padding: ${cellPad}; text-align: center; vertical-align: middle;">
+                        <div style="display: flex; flex-direction: column; align-items: center; gap: 1px;">
+                          <span style="display: inline-flex; align-items: center; gap: 2px; font-size: ${Math.max(6.8, fPt - 1.2)}px; font-weight: 800; padding: 1px 4px; border-radius: 4px; background: ${item.isAction ? '#fef2f2' : '#fffbeb'}; color: ${item.isAction ? '#9f1239' : '#92400e'}; border: 1px solid ${item.isAction ? '#fca5a5' : '#fcd34d'}; white-space: nowrap;">
+                            ${escapeHtml(item.statusLabel)}
+                          </span>
+                          <span style="font-size: ${Math.max(7, fPt - 1.0)}px; font-weight: 800; color: #1e293b;">${wrapEnglishBidiHtml(item.assignee)}</span>
+                          <span dir="ltr" style="font-size: ${Math.max(6.8, fPt - 1.2)}px; font-weight: 600; color: #64748b; font-variant-numeric: tabular-nums;">${wrapEnglishBidiHtml(item.dueDate)}</span>
+                        </div>
+                      </td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          `}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * بناء إطار صورة متكيف بدقة مع النسبة الطبيعية (Shrink-wrapped بدون مساحات رمادية فارغة أو قص غير مطلوب)
+ */
+function renderAdaptivePdfPhotoSlot({
+  src,
+  dim,
+  maxW,
+  maxH,
+  cfg,
+  badgeSpec,
+  emptyLabel
+}) {
+  const safeSrc = escapeHtml(safeImgSrc(src, ''));
+  if (!safeSrc) {
+    return `
+      <div style="width: ${Math.round(maxW)}px; height: ${Math.min(Math.round(maxH), 165)}px; border-radius: 11px; border: 1.5px dashed #cbd5e1; background: #f8fafc; position: relative; display: flex; align-items: center; justify-content: center; color: #94a3b8; font-size: 10px; font-weight: 700;">
+        ${badgeSpec ? badgeSpec.html : ''}
+        <span>${escapeHtml(emptyLabel)}</span>
+      </div>
+    `;
+  }
+
+  const config = cfg || { aspectRatio: 'standard', scale: 100, align: 'center' };
+  const scale = (typeof config.scale === 'number' ? config.scale : 100) / 100;
+  const align = config.align || 'center';
+  const pos = align === 'top' ? 'top center' : (align === 'bottom' ? 'bottom center' : 'center center');
+  const isManualZoom = Math.abs(scale - 1) > 0.02;
+
+  if (isManualZoom) {
+    return `
+      <div style="width: ${Math.round(maxW)}px; height: ${Math.round(maxH)}px; border-radius: 11px; overflow: hidden; position: relative; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(15,23,42,0.12); background: #f8fafc; box-shadow: 0 3px 10px rgba(0,0,0,0.06);">
+        ${badgeSpec ? badgeSpec.html : ''}
+        <img src="${safeSrc}" alt="" style="width: 100%; height: 100%; object-fit: cover; object-position: ${pos}; transform: scale(${scale}); transform-origin: ${pos}; display: block;" />
+      </div>
+    `;
+  }
+
+  const fitted = dim ? fitPdfContainDimensions(maxW, maxH, dim.w, dim.h) : { w: maxW, h: maxH, known: false };
+  const frameStyle = fitted.known
+    ? `width: ${fitted.w}px; height: ${fitted.h}px; border-radius: 11px; overflow: hidden; position: relative; display: inline-flex; align-items: center; justify-content: center; border: 1px solid rgba(15,23,42,0.12); background: #f8fafc; box-shadow: 0 3px 10px rgba(0,0,0,0.06);`
+    : `max-width: ${Math.round(maxW)}px; max-height: ${Math.round(maxH)}px; border-radius: 11px; overflow: hidden; position: relative; display: inline-flex; align-items: center; justify-content: center; border: 1px solid rgba(15,23,42,0.12); background: #f8fafc; box-shadow: 0 3px 10px rgba(0,0,0,0.06);`;
+
+  const imgStyle = fitted.known
+    ? `width: 100%; height: 100%; object-fit: contain; display: block;`
+    : `width: auto; height: auto; max-width: ${Math.round(maxW)}px; max-height: ${Math.round(maxH)}px; object-fit: contain; display: block;`;
+
+  return `
+    <div style="${frameStyle}">
+      ${badgeSpec ? badgeSpec.html : ''}
+      <img src="${safeSrc}" alt="" style="${imgStyle}" />
+    </div>
+  `;
+}
+
+/**
+ * توليد HTML بطاقة القسم الميداني الموثق كاملة (شريحة/صفحة واحدة لكل قسم — بدون أي تتمة أو قص للنصوص)
+ */
+export function renderPdfSectionCardHtml(sec, globalIndex, {
+  hasSignatures = false,
+  dimsMap = null,
+  overrideImgMaxH = null,
+  overrideStackedMaxH = null,
+  justFontPtOverride = null,
+  chipFontPtOverride = null
+} = {}) {
   const layout = sec.layoutType || 'comparison';
   const isDualStacked = (layout === 'dual_panorama' && sec.panoramaOrientation === 'stacked_vertical');
   const checklistCount = (sec.checklist && sec.checklist.length) || 0;
   const secStatuses = getSectionStatuses(sec);
   const hasAction = Boolean(secStatuses.includes('store_followup') || secStatuses.includes('management_action'));
   const allJustifications = getDynamicJustifications(sec);
-  const justificationsList = Array.isArray(customJustifications) ? customJustifications : allJustifications;
-  const totalNotesChars = justificationsList.reduce((acc, s) => acc + String(s || '').length, 0) + (sec.checklist || []).join('').length;
-  const isDenseContent = justificationsList.length >= 5 || checklistCount >= 5 || totalNotesChars >= 360 || hasAction;
-  const isUltraDenseContent = justificationsList.length >= 7 || checklistCount >= 7 || totalNotesChars >= 540;
+  const totalNotesChars = allJustifications.reduce((acc, s) => acc + String(s || '').length, 0) + (sec.checklist || []).join('').length;
+  const isDenseContent = allJustifications.length >= 5 || checklistCount >= 5 || totalNotesChars >= 360 || hasAction;
+  const isUltraDenseContent = allJustifications.length >= 8 || checklistCount >= 7 || totalNotesChars >= 560;
 
-  // حساب الأبعاد المحسوبة للعرض الأفقي A4 Landscape (ارتفاع الصفحة الكلي 794px)
   let imgHeight;
   let stackedImgHeight;
-
-  if (hasSignatures) {
-    imgHeight = isUltraDenseContent ? 225 : (isDenseContent ? 275 : 330);
-    stackedImgHeight = isUltraDenseContent ? 110 : (isDenseContent ? 132 : 160);
+  if (typeof overrideImgMaxH === 'number' && overrideImgMaxH > 0) {
+    imgHeight = overrideImgMaxH;
+    stackedImgHeight = overrideStackedMaxH || Math.round(overrideImgMaxH * 0.47);
+  } else if (hasSignatures) {
+    imgHeight = isUltraDenseContent ? 215 : (isDenseContent ? 265 : 320);
+    stackedImgHeight = isUltraDenseContent ? 105 : (isDenseContent ? 128 : 155);
   } else {
-    imgHeight = isUltraDenseContent ? 335 : (isDenseContent ? 395 : 460);
-    stackedImgHeight = isUltraDenseContent ? 162 : (isDenseContent ? 192 : 230);
+    imgHeight = isUltraDenseContent ? 305 : (isDenseContent ? 365 : 430);
+    stackedImgHeight = isUltraDenseContent ? 148 : (isDenseContent ? 176 : 210);
   }
 
-  // توليد شارات الحالة الملونة الموحدة متعددة التحديد مع الخيارات الفرعية الذكية
-  const statuses = getSectionStatuses(sec);
-  const statusBadges = statuses.map(st => {
+  const justFontPt = justFontPtOverride || (isUltraDenseContent ? 8.6 : (isDenseContent ? 9.3 : 9.8));
+  const chipFontPt = chipFontPtOverride || (isUltraDenseContent ? 8.0 : 8.7);
+
+  // شارات الحالة الموحدة
+  const statusBadgeHtml = secStatuses.map(st => {
     const rawSubs = getSectionSubOptions(sec, st);
     const subOptions = (st === 'resolved')
       ? rawSubs.filter(s => s !== 'معالجة كاملة 100%' && s !== 'معالجة كاملة' && !s.includes('100%'))
@@ -155,218 +747,169 @@ function renderPdfSectionCardHtml(sec, globalIndex, isSingleOnPage = true, hasSi
     if (st === 'resolved') {
       const text = hasSub ? `تم المعالجة ميدانياً: ${subOptions.join('، ')}` : 'تم المعالجة ميدانياً';
       return `
-        <span style="display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 2.5px 10px; border-radius: 9999px; font-size: 9.5px; font-weight: 800; line-height: 1.2; background: #f0fdf4; color: #15803d; border: 1.5px solid #86efac; white-space: nowrap; direction: rtl; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
-          <span>${escapeHtml(text)}</span>
-          <span style="font-size: 8.5px;">✅</span>
+        <span style="display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 2px 9px; border-radius: 9999px; font-size: 9px; font-weight: 800; line-height: 1.2; background: #f0fdf4; color: #15803d; border: 1.5px solid #86efac; white-space: nowrap; direction: rtl;">
+          <span>${wrapEnglishBidiHtml(text)}</span>
+          <span style="font-size: 8px;">✅</span>
         </span>
       `;
     } else if (st === 'store_followup') {
       const text = hasSub ? `متابعة الفرع: ${subOptions.join('، ')}` : 'متابعة الفرع';
       return `
-        <span style="display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 2.5px 10px; border-radius: 9999px; font-size: 9.5px; font-weight: 800; line-height: 1.2; background: #fffbeb; color: #b45309; border: 1.5px solid #fde68a; white-space: nowrap; direction: rtl; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
-          <span>${escapeHtml(text)}</span>
-          <span style="font-size: 8.5px;">⏳</span>
+        <span style="display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 2px 9px; border-radius: 9999px; font-size: 9px; font-weight: 800; line-height: 1.2; background: #fffbeb; color: #b45309; border: 1.5px solid #fde68a; white-space: nowrap; direction: rtl;">
+          <span>${wrapEnglishBidiHtml(text)}</span>
+          <span style="font-size: 8px;">⏳</span>
         </span>
       `;
     } else if (st === 'management_action') {
       const text = hasSub ? `تتطلب صيانة/إدارة: ${subOptions.join('، ')}` : 'طلب صيانة / إدارة';
       return `
-        <span style="display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 2.5px 10px; border-radius: 9999px; font-size: 9.5px; font-weight: 800; line-height: 1.2; background: #fef2f2; color: #b91c1c; border: 1.5px solid #fca5a5; white-space: nowrap; direction: rtl; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
-          <span>${escapeHtml(text)}</span>
-          <span style="font-size: 8.5px;">⚠️</span>
+        <span style="display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 2px 9px; border-radius: 9999px; font-size: 9px; font-weight: 800; line-height: 1.2; background: #fef2f2; color: #b91c1c; border: 1.5px solid #fca5a5; white-space: nowrap; direction: rtl;">
+          <span>${wrapEnglishBidiHtml(text)}</span>
+          <span style="font-size: 8px;">⚠️</span>
         </span>
       `;
     }
     return '';
-  }).filter(Boolean);
+  }).filter(Boolean).join(' ');
 
-  const statusBadgeHtml = statusBadges.join(' ');
-
-  // وسوم الأقسام ككبسولات موحدة متناسقة
   const tagsHtml = (sec.tags || []).map(t => `
-    <span style="display: inline-flex; align-items: center; justify-content: center; padding: 2px 8px; border-radius: 9999px; font-size: 9px; font-weight: 700; line-height: 1.2; background: #f8fafc; color: #334155; border: 1.5px solid #cbd5e1; white-space: nowrap; box-shadow: 0 1px 2px rgba(0,0,0,0.02);">
-      ${escapeHtml(t)}
+    <span style="display: inline-flex; align-items: center; justify-content: center; padding: 2px 8px; border-radius: 9999px; font-size: 8.5px; font-weight: 700; line-height: 1.2; background: #f8fafc; color: #334155; border: 1px solid #cbd5e1; white-space: nowrap;">
+      ${wrapEnglishBidiHtml(t)}
     </span>
   `).join(' ');
 
-  // استخراج أسلوب عرض وتنسيق كل صورة مع منع قص الصور الافتراضي عبر contain
-  const getPdfImgStyle = (cfg) => {
-    const config = cfg || { aspectRatio: 'standard', scale: 100, align: 'center' };
-    const scale = (typeof config.scale === 'number' ? config.scale : 100) / 100;
-    const align = config.align || 'center';
-    const pos = (align === 'top') ? 'top center' : (align === 'bottom' ? 'bottom center' : 'center center');
-    const fitMode = Math.abs(scale - 1) > 0.02 ? 'cover' : 'contain';
-    return `width: 100%; height: 100%; object-fit: ${fitMode}; object-position: ${pos}; transform: scale(${scale}); transform-origin: ${pos}; display: block; border-radius: 12px; background: #f8fafc;`;
+  const beforeDim = dimsMap ? dimsMap.get(sec.beforeImg) : null;
+  const afterDim = dimsMap ? dimsMap.get(sec.afterImg) : null;
+  const panoSrc = sec.afterImg || sec.beforeImg;
+  const panoDim = dimsMap ? dimsMap.get(panoSrc) : (afterDim || beforeDim);
+
+  const stageFullW = 1042;
+  const stageHalfW = 510;
+
+  const beforeBadge = {
+    html: `<div style="position: absolute; top: 8px; right: 8px; z-index: 5; padding: 2.5px 12px; border-radius: 9999px; background: rgba(136,19,55,0.92); color: #ffffff; border: 1px solid rgba(244,63,94,0.85); font-size: 9px; font-weight: 800; line-height: 1.2; white-space: nowrap; direction: ltr;">Before</div>`
+  };
+  const afterBadge = {
+    html: `<div style="position: absolute; top: 8px; left: 8px; z-index: 5; padding: 2.5px 12px; border-radius: 9999px; background: rgba(6,78,59,0.92); color: #ffffff; border: 1px solid rgba(16,185,129,0.85); font-size: 9px; font-weight: 800; line-height: 1.2; white-space: nowrap; direction: ltr;">After</div>`
   };
 
-  const beforeStyle = getPdfImgStyle(sec.beforeConfig);
-  const afterStyle = getPdfImgStyle(sec.afterConfig);
-  const panoStyle = getPdfImgStyle(sec.afterConfig || sec.beforeConfig);
-
-  // ساحة الصور العريضة مع شارات عائمة مثبتة في زوايا الصور وإطارات فاخرة
-  const safeBeforeImg = escapeHtml(safeImgSrc(sec.beforeImg, ''));
-  const safeAfterImg = escapeHtml(safeImgSrc(sec.afterImg, ''));
-  const safePanoImg = escapeHtml(safeImgSrc(sec.afterImg || sec.beforeImg, ''));
   let imagesHtml = '';
-
   if (layout === 'dual_panorama') {
-    const customTitle = escapeHtml(sec.panoramaTitle && sec.panoramaTitle.trim() ? sec.panoramaTitle.trim() : 'عرض بانورامي مزدوج (Dual Panorama View)');
-    
+    const customTitle = wrapEnglishBidiHtml(sec.panoramaTitle && sec.panoramaTitle.trim() ? sec.panoramaTitle.trim() : 'عرض بانورامي مزدوج (Dual Panorama View)');
+    const titlePill = `<div style="position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 6; display: inline-flex; align-items: center; gap: 5px; padding: 2.5px 13px; border-radius: 9999px; background: rgba(15,23,42,0.92); color: #fde68a; border: 1px solid rgba(245,158,11,0.8); font-size: 9px; font-weight: 800; white-space: nowrap; direction: rtl;">${customTitle}</div>`;
     if (isDualStacked) {
       imagesHtml = `
-        <div style="display: flex; flex-direction: column; gap: 10px; width: 100%; position: relative; margin: 4px 0; justify-content: center;">
-          <div style="position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 5; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 3px 16px; border-radius: 9999px; background: rgba(15, 23, 42, 0.90); color: #fde68a; border: 1.5px solid rgba(245, 158, 11, 0.8); font-size: 9.5px; font-weight: 800; line-height: 1.2; box-shadow: 0 2px 4px rgba(0,0,0,0.25); white-space: nowrap; direction: rtl; pointer-events: none; backdrop-filter: blur(6px);">
-            <span style="display: inline-block; width: 5px; height: 5px; border-radius: 9999px; background: #fbbf24;"></span>
-            <span>${customTitle}</span>
-          </div>
-          <div style="width: 100%; height: ${stackedImgHeight}px; border-radius: 12px; overflow: hidden; position: relative; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(15, 23, 42, 0.08); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);">
-            <img src="${safeBeforeImg}" alt="Panorama View 1" style="${beforeStyle}" />
-          </div>
-          <div style="width: 100%; height: ${stackedImgHeight}px; border-radius: 12px; overflow: hidden; position: relative; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(15, 23, 42, 0.08); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);">
-            <img src="${safeAfterImg}" alt="Panorama View 2" style="${afterStyle}" />
-          </div>
+        <div style="display: flex; flex-direction: column; gap: 8px; width: 100%; position: relative; align-items: center; justify-content: center;">
+          ${titlePill}
+          ${renderAdaptivePdfPhotoSlot({ src: sec.beforeImg, dim: beforeDim, maxW: stageFullW, maxH: stackedImgHeight, cfg: sec.beforeConfig, emptyLabel: 'لا توجد صورة للعرض الأول' })}
+          ${renderAdaptivePdfPhotoSlot({ src: sec.afterImg, dim: afterDim, maxW: stageFullW, maxH: stackedImgHeight, cfg: sec.afterConfig, emptyLabel: 'لا توجد صورة للعرض الثاني' })}
         </div>
       `;
     } else {
       imagesHtml = `
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px; width: 100%; position: relative; margin: 4px 0; align-items: center;">
-          <div style="position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 5; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 3px 16px; border-radius: 9999px; background: rgba(15, 23, 42, 0.90); color: #fde68a; border: 1.5px solid rgba(245, 158, 11, 0.8); font-size: 9.5px; font-weight: 800; line-height: 1.2; box-shadow: 0 2px 4px rgba(0,0,0,0.25); white-space: nowrap; direction: rtl; pointer-events: none; backdrop-filter: blur(6px);">
-            <span style="display: inline-block; width: 5px; height: 5px; border-radius: 9999px; background: #fbbf24;"></span>
-            <span>${customTitle}</span>
-          </div>
-          <div style="width: 100%; height: ${imgHeight}px; border-radius: 12px; overflow: hidden; position: relative; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(15, 23, 42, 0.08); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);">
-            <img src="${safeBeforeImg}" alt="Panorama View 1" style="${beforeStyle}" />
-          </div>
-          <div style="width: 100%; height: ${imgHeight}px; border-radius: 12px; overflow: hidden; position: relative; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(15, 23, 42, 0.08); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);">
-            <img src="${safeAfterImg}" alt="Panorama View 2" style="${afterStyle}" />
-          </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px; width: 100%; position: relative; align-items: center; justify-items: center;">
+          ${titlePill}
+          ${renderAdaptivePdfPhotoSlot({ src: sec.beforeImg, dim: beforeDim, maxW: stageHalfW, maxH: imgHeight, cfg: sec.beforeConfig, emptyLabel: 'لا توجد صورة (1)' })}
+          ${renderAdaptivePdfPhotoSlot({ src: sec.afterImg, dim: afterDim, maxW: stageHalfW, maxH: imgHeight, cfg: sec.afterConfig, emptyLabel: 'لا توجد صورة (2)' })}
         </div>
       `;
     }
   } else if (layout === 'single_panorama') {
-    const customTitle = escapeHtml(sec.panoramaTitle && sec.panoramaTitle.trim() ? sec.panoramaTitle.trim() : 'بانوراما شاملة (Panorama View)');
+    const customTitle = wrapEnglishBidiHtml(sec.panoramaTitle && sec.panoramaTitle.trim() ? sec.panoramaTitle.trim() : 'نظرة بانورامية شاملة (Panorama View)');
+    const panoBadge = {
+      html: `<div style="position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 6; display: inline-flex; align-items: center; gap: 5px; padding: 2.5px 13px; border-radius: 9999px; background: rgba(15,23,42,0.92); color: #fde68a; border: 1px solid rgba(245,158,11,0.8); font-size: 9px; font-weight: 800; white-space: nowrap; direction: rtl;">${customTitle}</div>`
+    };
     imagesHtml = `
-      <div style="position: relative; width: 100%; margin: 4px 0; display: flex; align-items: center; justify-content: center;">
-        <div style="position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 5; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 3px 16px; border-radius: 9999px; background: rgba(15, 23, 42, 0.90); color: #fde68a; border: 1.5px solid rgba(245, 158, 11, 0.8); font-size: 9.5px; font-weight: 800; line-height: 1.2; box-shadow: 0 2px 4px rgba(0,0,0,0.25); white-space: nowrap; direction: rtl; pointer-events: none; backdrop-filter: blur(6px);">
-          <span style="display: inline-block; width: 5px; height: 5px; border-radius: 9999px; background: #fbbf24;"></span>
-          <span>${customTitle}</span>
-        </div>
-        <div style="width: 100%; height: ${imgHeight}px; border-radius: 12px; overflow: hidden; position: relative; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(15, 23, 42, 0.08); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);">
-          <img src="${safePanoImg}" alt="${customTitle}" style="${panoStyle}" />
-        </div>
+      <div style="width: 100%; display: flex; align-items: center; justify-content: center;">
+        ${renderAdaptivePdfPhotoSlot({ src: panoSrc, dim: panoDim, maxW: stageFullW, maxH: imgHeight, cfg: sec.afterConfig || sec.beforeConfig, badgeSpec: panoBadge, emptyLabel: 'لا توجد صورة مسجلة للبانوراما' })}
       </div>
     `;
   } else if (layout === 'stacked_panorama') {
-    const customTitle = sec.panoramaTitle && sec.panoramaTitle.trim() ? escapeHtml(sec.panoramaTitle.trim()) : null;
-    const optionalTitleHtml = customTitle ? `
-      <div style="position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 5; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 2.5px 14px; border-radius: 9999px; background: rgba(15, 23, 42, 0.90); color: #fde68a; border: 1.5px solid rgba(245, 158, 11, 0.8); font-size: 9px; font-weight: 800; line-height: 1.2; box-shadow: 0 2px 4px rgba(0,0,0,0.25); white-space: nowrap; direction: rtl; pointer-events: none; backdrop-filter: blur(6px);">
-        <span>${customTitle}</span>
-      </div>
-    ` : '';
+    const customTitle = sec.panoramaTitle && sec.panoramaTitle.trim() ? wrapEnglishBidiHtml(sec.panoramaTitle.trim()) : null;
+    const optionalPill = customTitle
+      ? `<div style="position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 6; padding: 2px 12px; border-radius: 9999px; background: rgba(15,23,42,0.92); color: #fde68a; border: 1px solid rgba(245,158,11,0.8); font-size: 8.5px; font-weight: 800; white-space: nowrap;">${customTitle}</div>`
+      : '';
     imagesHtml = `
-      <div style="display: flex; flex-direction: column; gap: 10px; width: 100%; position: relative; margin: 4px 0; justify-content: center;">
-        ${optionalTitleHtml}
-        <!-- قبل -->
-        <div style="width: 100%; height: ${stackedImgHeight}px; border-radius: 12px; overflow: hidden; position: relative; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(15, 23, 42, 0.08); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);">
-          <div style="position: absolute; top: 10px; right: 10px; z-index: 5; padding: 2.5px 12px; border-radius: 9999px; background: rgba(136, 19, 55, 0.90); color: #ffffff; border: 1px solid rgba(239, 68, 68, 0.8); font-size: 9px; font-weight: 800; line-height: 1.2; box-shadow: 0 1px 3px rgba(0,0,0,0.2); white-space: nowrap; direction: ltr; backdrop-filter: blur(6px);">
-            Before
-          </div>
-          <img src="${safeBeforeImg}" alt="Before" style="${beforeStyle}" />
-        </div>
-        <!-- بعد -->
-        <div style="width: 100%; height: ${stackedImgHeight}px; border-radius: 12px; overflow: hidden; position: relative; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(15, 23, 42, 0.08); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);">
-          <div style="position: absolute; top: 10px; left: 10px; z-index: 5; padding: 2.5px 12px; border-radius: 9999px; background: rgba(6, 78, 59, 0.90); color: #ffffff; border: 1px solid rgba(16, 185, 129, 0.8); font-size: 9px; font-weight: 800; line-height: 1.2; box-shadow: 0 1px 3px rgba(0,0,0,0.2); white-space: nowrap; direction: ltr; backdrop-filter: blur(6px);">
-            After
-          </div>
-          <img src="${safeAfterImg}" alt="After" style="${afterStyle}" />
-        </div>
+      <div style="display: flex; flex-direction: column; gap: 8px; width: 100%; position: relative; align-items: center; justify-content: center;">
+        ${optionalPill}
+        ${renderAdaptivePdfPhotoSlot({ src: sec.beforeImg, dim: beforeDim, maxW: stageFullW, maxH: stackedImgHeight, cfg: sec.beforeConfig, badgeSpec: beforeBadge, emptyLabel: 'لا توجد صورة سابقة مسجلة' })}
+        ${renderAdaptivePdfPhotoSlot({ src: sec.afterImg, dim: afterDim, maxW: stageFullW, maxH: stackedImgHeight, cfg: sec.afterConfig, badgeSpec: afterBadge, emptyLabel: 'لا توجد صورة بعد التعديل مسجلة' })}
       </div>
     `;
   } else {
-    // مقارنة جانبية عريضة Side-by-Side مع شارات Before / After عائمة بالأعلى بدون صناديق رمادية
     imagesHtml = `
-      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px; width: 100%; position: relative; margin: 4px 0; align-items: center;">
-        <!-- اليمين: قبل التعديل مع شارة عائمة -->
-        <div style="width: 100%; height: ${imgHeight}px; border-radius: 12px; overflow: hidden; position: relative; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(15, 23, 42, 0.08); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);">
-          <div style="position: absolute; top: 10px; right: 10px; z-index: 5; padding: 3px 14px; border-radius: 9999px; background: rgba(136, 19, 55, 0.90); color: #ffffff; border: 1.5px solid rgba(244, 63, 94, 0.8); font-size: 9.5px; font-weight: 800; line-height: 1.2; box-shadow: 0 2px 4px rgba(0,0,0,0.25); white-space: nowrap; direction: ltr; pointer-events: none; backdrop-filter: blur(6px);">
-            Before
-          </div>
-          <img src="${safeBeforeImg}" alt="Before" style="${beforeStyle}" />
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px; width: 100%; position: relative; align-items: center; justify-items: center;">
+        <div style="display: flex; align-items: center; justify-content: center; width: 100%;">
+          ${renderAdaptivePdfPhotoSlot({ src: sec.beforeImg, dim: beforeDim, maxW: stageHalfW, maxH: imgHeight, cfg: sec.beforeConfig, badgeSpec: beforeBadge, emptyLabel: 'لا توجد صورة سابقة مسجلة' })}
         </div>
-
-        <!-- اليسار: بعد التنفيذ والتعديل مع شارة عائمة -->
-        <div style="width: 100%; height: ${imgHeight}px; border-radius: 12px; overflow: hidden; position: relative; display: flex; align-items: center; justify-content: center; border: 1px solid rgba(15, 23, 42, 0.08); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06);">
-          <div style="position: absolute; top: 10px; left: 10px; z-index: 5; padding: 3px 14px; border-radius: 9999px; background: rgba(6, 78, 59, 0.90); color: #ffffff; border: 1.5px solid rgba(16, 185, 129, 0.8); font-size: 9.5px; font-weight: 800; line-height: 1.2; box-shadow: 0 2px 4px rgba(0,0,0,0.25); white-space: nowrap; direction: ltr; pointer-events: none; backdrop-filter: blur(6px);">
-            After
-          </div>
-          <img src="${safeAfterImg}" alt="After" style="${afterStyle}" />
+        <div style="display: flex; align-items: center; justify-content: center; width: 100%;">
+          ${renderAdaptivePdfPhotoSlot({ src: sec.afterImg, dim: afterDim, maxW: stageHalfW, maxH: imgHeight, cfg: sec.afterConfig, badgeSpec: afterBadge, emptyLabel: 'لا توجد صورة بعد التعديل مسجلة' })}
         </div>
       </div>
     `;
   }
 
+  const cleanSecTitle = sanitizeSectionTitle(sec.title || `القسم ${globalIndex}`, globalIndex - 1);
+
   return `
-    <div style="border: 1.5px solid #cbd5e1; border-radius: 12px; padding: 10px 14px; background: #ffffff; box-shadow: 0 1px 4px rgba(0,0,0,0.03); direction: rtl; box-sizing: border-box; width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: space-between; page-break-inside: avoid; break-inside: avoid;">
-      <!-- 1. ترويسة القسم المكونة من سطرين متناسقين -->
+    <div style="border: 1.5px solid #cbd5e1; border-radius: 12px; padding: 9px 14px; background: #ffffff; box-shadow: 0 1px 4px rgba(0,0,0,0.03); direction: rtl; box-sizing: border-box; width: 100%; display: flex; flex-direction: column; justify-content: space-between; gap: 6px;">
+      <!-- 1. ترويسة القسم -->
       <div style="width: 100%; flex-shrink: 0;">
-        <!-- السطر الأول: رقم القسم واسمه المستقل -->
         <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px; width: 100%;">
-          <span style="width: 24px; height: 24px; border-radius: 7px; background: #0f172a; color: #facc15; font-size: 11.5px; font-weight: 900; display: inline-flex; align-items: center; justify-content: center; text-align: center; line-height: 1; flex-shrink: 0; box-shadow: 0 1px 2px rgba(0,0,0,0.12); border: 1px solid #1e293b;">
+          <span dir="ltr" style="min-width: 26px; width: auto; height: 24px; padding: 0 6px; border-radius: 7px; background: #0f172a; color: #facc15; font-size: 11px; font-weight: 900; display: inline-flex; align-items: center; justify-content: center; text-align: center; line-height: 1; flex-shrink: 0; border: 1px solid #1e293b; white-space: nowrap; font-variant-numeric: tabular-nums;">
             ${globalIndex}
           </span>
-          <h4 style="margin: 0; font-size: 15px; font-weight: 900; color: #0f172a; letter-spacing: -0.2px;">
-            ${escapeHtml(sec.title)}
+          <h4 style="margin: 0; font-size: 14.5px; font-weight: 900; color: #0f172a; letter-spacing: -0.2px; line-height: 1.25;">
+            ${wrapEnglishBidiHtml(cleanSecTitle)}
           </h4>
         </div>
-        <!-- السطر الثاني: شريط مقسم يضم شارات الحالة على اليمين والوسوم على اليسار -->
-        <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; width: 100%; border-bottom: 1.5px solid #f1f5f9; padding-bottom: 6px; flex-shrink: 0;">
-          <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+        <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; width: 100%; border-bottom: 1.5px solid #f1f5f9; padding-bottom: 5px;">
+          <div style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap;">
             ${statusBadgeHtml}
           </div>
-          <div style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap;">
+          <div style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap;">
             ${tagsHtml}
           </div>
         </div>
       </div>
 
-      <!-- 2. ساحة الصور العريضة (تشغل ~70% من الصفحة مع object-cover وشارات عائمة) -->
-      <div style="flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; width: 100%;">
+      <!-- 2. ساحة الصور المتكيفة -->
+      <div style="width: 100%; display: flex; align-items: center; justify-content: center; padding: 2px 0;">
         ${imagesHtml}
       </div>
 
-      <!-- 3. اللوحة السفلية المدمجة من عمودين (Right: 42% VM Standards + Action, Left: 58% Field Justifications) -->
-      <div style="display: grid; grid-template-columns: 42% 58%; gap: 14px; border-top: 1.5px solid #e2e8f0; padding-top: 6px; box-sizing: border-box; width: 100%; margin-top: auto; flex-shrink: 0; line-height: 1.35; font-size: 11.5px;">
-        <!-- العمود الأيمن (42%): معايير الـ VM المعتمدة المطبقة + تكليف المتابعة -->
-        <div style="display: flex; flex-direction: column; gap: 4px;">
-          ${sec.checklist && sec.checklist.length > 0 ? `
+      <!-- 3. اللوحة السفلية المدمجة: اليمين 42% (معايير + تكليف) | اليسار 58% (تفاصيل ومبررات كاملة) -->
+      <div style="display: grid; grid-template-columns: 42% 58%; gap: 14px; border-top: 1.5px solid #e2e8f0; padding-top: 6px; box-sizing: border-box; width: 100%; flex-shrink: 0; line-height: 1.32;">
+        <div style="display: flex; flex-direction: column; gap: 4px; min-width: 0;">
+          ${checklistCount > 0 ? `
             <div>
-              <div style="font-weight: 800; color: #334155; font-size: 10px; margin-bottom: 2.5px; display: flex; align-items: center; gap: 4px;">
+              <div style="font-weight: 800; color: #334155; font-size: 9.5px; margin-bottom: 2.5px; display: flex; align-items: center; gap: 4px;">
                 <span style="color: #ca8a04; font-weight: 900;">📋</span>
-                <span>معايير وملاحظات الـ VM (${sec.checklist.length}):</span>
+                <span>معايير وملاحظات الـ <bdi dir="ltr">VM</bdi> (${checklistCount}):</span>
               </div>
-              <div style="display: flex; flex-wrap: wrap; gap: 3.5px;">
+              <div style="display: flex; flex-wrap: wrap; gap: 3px;">
                 ${sec.checklist.map(c => {
                   const isNeg = isNegativeOrUnappliedFinding(c, null);
-                  const isResolvedSection = statuses.includes('resolved');
+                  const isResolvedSection = secStatuses.includes('resolved');
                   if (isNeg) {
                     return `
-                      <span style="display: inline-flex; align-items: center; gap: 4px; background: #fff1f2; color: #9f1239; border: 1px solid #fecdd3; padding: 1.5px 7px; border-radius: 5px; font-size: 9px; font-weight: 700; white-space: normal; word-break: break-word; overflow-wrap: break-word; max-width: 100%;">
-                        <span style="display: inline-block; width: 6px; height: 6px; border-radius: 9999px; background: #e11d48; flex-shrink: 0;"></span>
-                        <span>${escapeHtml(formatNegativeChecklistLabel(c))}</span>
+                      <span style="display: inline-flex; align-items: center; gap: 4px; background: #fff1f2; color: #9f1239; border: 1px solid #fecdd3; padding: 1.5px 6px; border-radius: 5px; font-size: ${chipFontPt}px; font-weight: 700; white-space: normal; word-break: break-word; max-width: 100%;">
+                        <span style="display: inline-block; width: 5px; height: 5px; border-radius: 9999px; background: #e11d48; flex-shrink: 0;"></span>
+                        <span>${wrapEnglishBidiHtml(formatNegativeChecklistLabel(c))}</span>
                       </span>
                     `;
                   }
                   if (!isResolvedSection) {
                     return `
-                      <span style="display: inline-flex; align-items: center; gap: 3px; background: #f8fafc; color: #334155; border: 1px solid #cbd5e1; padding: 1.5px 7px; border-radius: 5px; font-size: 9px; font-weight: 700; white-space: normal; word-break: break-word; overflow-wrap: break-word; max-width: 100%;">
-                        <span>📋 معيار فحص: ${escapeHtml(c)}</span>
+                      <span style="display: inline-flex; align-items: center; gap: 3px; background: #f8fafc; color: #334155; border: 1px solid #cbd5e1; padding: 1.5px 6px; border-radius: 5px; font-size: ${chipFontPt}px; font-weight: 700; white-space: normal; word-break: break-word; max-width: 100%;">
+                        <span>📋 معيار فحص: ${wrapEnglishBidiHtml(c)}</span>
                       </span>
                     `;
                   }
                   return `
-                    <span style="display: inline-flex; align-items: center; gap: 3px; background: #fefce8; color: #713f12; border: 1px solid #fde047; padding: 1.5px 7px; border-radius: 5px; font-size: 9px; font-weight: 700; white-space: normal; word-break: break-word; overflow-wrap: break-word; max-width: 100%;">
+                    <span style="display: inline-flex; align-items: center; gap: 3px; background: #fefce8; color: #713f12; border: 1px solid #fde047; padding: 1.5px 6px; border-radius: 5px; font-size: ${chipFontPt}px; font-weight: 700; white-space: normal; word-break: break-word; max-width: 100%;">
                       <span style="color: #ca8a04; font-weight: 900;">✓</span>
-                      <span>معيار مؤكد: ${escapeHtml(c)}</span>
+                      <span>معيار مؤكد: ${wrapEnglishBidiHtml(c)}</span>
                     </span>
                   `;
                 }).join('')}
@@ -374,44 +917,38 @@ function renderPdfSectionCardHtml(sec, globalIndex, isSingleOnPage = true, hasSi
             </div>
           ` : ''}
 
-          ${(getSectionStatuses(sec).includes('store_followup') || getSectionStatuses(sec).includes('management_action')) ? `
-            <div style="background: ${getSectionStatuses(sec).includes('management_action') ? '#fef2f2' : '#fffbeb'}; border: 1.5px solid ${getSectionStatuses(sec).includes('management_action') ? '#fca5a5' : '#fde68a'}; border-radius: 7px; padding: 4px 8px; font-size: 10px; color: ${getSectionStatuses(sec).includes('management_action') ? '#991b1b' : '#92400e'};">
-              <div style="font-weight: 800; margin-bottom: 2px;">
-                ${getSectionStatuses(sec).includes('management_action') && getSectionStatuses(sec).includes('store_followup')
+          ${hasAction ? `
+            <div style="background: ${secStatuses.includes('management_action') ? '#fef2f2' : '#fffbeb'}; border: 1.5px solid ${secStatuses.includes('management_action') ? '#fca5a5' : '#fde68a'}; border-radius: 7px; padding: 4px 8px; font-size: 9.5px; color: ${secStatuses.includes('management_action') ? '#991b1b' : '#92400e'};">
+              <div style="font-weight: 800; margin-bottom: 1.5px;">
+                ${secStatuses.includes('management_action') && secStatuses.includes('store_followup')
                   ? '⚠️ تكليف متابعة موجه لإدارة المعرض وطلب صيانة/إدارة'
-                  : (getSectionStatuses(sec).includes('management_action') ? '🚨 طلب إجراء صيانة وتدخل إداري عاجل' : '⚠️ تكليف متابعة موجه لإدارة المعرض')
+                  : (secStatuses.includes('management_action') ? '🚨 طلب إجراء صيانة وتدخل إداري عاجل' : '⚠️ تكليف متابعة موجه لإدارة المعرض')
                 }
               </div>
-              <div style="display: flex; justify-content: space-between; gap: 8px;">
-                <span>المسؤول: <strong style="text-decoration: underline;">${escapeHtml(sec.actionAssignee || 'مدير المعرض')}</strong></span>
-                <span>تاريخ الإنجاز: <strong style="text-decoration: underline;">${escapeHtml(sec.actionDueDate || 'خلال أسبوع')}</strong></span>
+              <div style="display: flex; justify-content: space-between; gap: 8px; font-size: 9px;">
+                <span>المسؤول: <strong style="text-decoration: underline;">${wrapEnglishBidiHtml(sec.actionAssignee || 'مدير المعرض')}</strong></span>
+                <span>تاريخ الإنجاز: <strong dir="ltr" style="text-decoration: underline; font-variant-numeric: tabular-nums;">${wrapEnglishBidiHtml(sec.actionDueDate || 'خلال أسبوع')}</strong></span>
               </div>
             </div>
           ` : ''}
         </div>
 
-        <!-- العمود الأيسر (58%): تفاصيل ومبررات التعديل الميداني -->
-        <div>
-          <div style="display: flex; align-items: center; gap: 5px; font-weight: 800; font-size: 10px; color: #0f172a; margin-bottom: 4px; border-bottom: 1px solid #e2e8f0; padding-bottom: 2px;">
-            <span style="display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 3px; background: #0f172a; color: #facc15; font-size: 8.5px; line-height: 1;">📋</span>
+        <div style="min-width: 0;">
+          <div style="display: flex; align-items: center; gap: 5px; font-weight: 800; font-size: 9.5px; color: #0f172a; margin-bottom: 3.5px; border-bottom: 1px solid #e2e8f0; padding-bottom: 2px;">
+            <span style="display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 3px; background: #0f172a; color: #facc15; font-size: 8px; line-height: 1;">📋</span>
             <span>تفاصيل ومبررات التعديل الميداني:</span>
           </div>
-          <div style="display: flex; flex-direction: column; gap: 3px;">
-            ${justificationsList.length === 0 ? `
-              <span style="font-size: 9.5px; color: #94a3b8; font-style: italic;">لا توجد ملاحظات تفصيلية مدونة لهذا القسم.</span>
-            ` : justificationsList.map(item => `
-              <div style="display: flex; align-items: flex-start; gap: 6px; font-size: ${isUltraDenseContent ? '9px' : '10px'}; color: #1e293b; line-height: 1.3; text-align: right; direction: rtl; min-width: 0;">
-                <span style="display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; border-radius: 9999px; background: #0f172a; color: #facc15; font-size: 7.5px; font-weight: 900; line-height: 1; flex-shrink: 0; margin-top: 1px;">
+          <div style="display: flex; flex-direction: column; gap: 2.5px;">
+            ${allJustifications.length === 0 ? `
+              <span style="font-size: 9px; color: #94a3b8; font-style: italic;">لا توجد ملاحظات تفصيلية مدونة لهذا القسم.</span>
+            ` : allJustifications.map(item => `
+              <div style="display: flex; align-items: flex-start; gap: 6px; font-size: ${justFontPt}px; color: #1e293b; line-height: 1.3; text-align: right; direction: rtl; min-width: 0;">
+                <span style="display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; border-radius: 9999px; background: #0f172a; color: #facc15; font-size: 7px; font-weight: 900; line-height: 1; flex-shrink: 0; margin-top: 1px;">
                   ✔
                 </span>
-                <span style="flex: 1; min-width: 0; font-weight: 600; word-break: break-word; overflow-wrap: anywhere;">${escapeHtml(item)}</span>
+                <span style="flex: 1; min-width: 0; font-weight: 600; word-break: break-word; overflow-wrap: break-word;">${wrapEnglishBidiHtml(item)}</span>
               </div>
             `).join('')}
-            ${hasMoreJustifications ? `
-              <div style="font-size: 9px; font-weight: 800; color: #b45309; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 2px 8px; margin-top: 2px;">
-                ◀ تتمة الملاحظات والتفاصيل الميدانية لهذا القسم في الصفحة التالية...
-              </div>
-            ` : ''}
           </div>
         </div>
       </div>
@@ -420,41 +957,7 @@ function renderPdfSectionCardHtml(sec, globalIndex, isSingleOnPage = true, hasSi
 }
 
 /**
- * بطاقة تتمة الملاحظات الميدانية الطويلة للقسم في صفحة A4 أفقية مستقلة
- */
-function renderPdfSectionContinuationHtml(sec, globalIndex, chunkItems, startIndex, statusBadgeHtml) {
-  return `
-    <div style="border: 1.5px solid #cbd5e1; border-radius: 12px; padding: 14px 18px; background: #ffffff; box-shadow: 0 1px 4px rgba(0,0,0,0.03); direction: rtl; box-sizing: border-box; width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: flex-start; gap: 10px; page-break-inside: avoid; break-inside: avoid;">
-      <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 1.5px solid #e2e8f0; padding-bottom: 8px; flex-wrap: wrap; gap: 8px;">
-        <div style="display: flex; align-items: center; gap: 8px;">
-          <span style="width: 24px; height: 24px; border-radius: 7px; background: #0f172a; color: #facc15; font-size: 11.5px; font-weight: 900; display: inline-flex; align-items: center; justify-content: center;">
-            ${globalIndex}
-          </span>
-          <h4 style="margin: 0; font-size: 15px; font-weight: 900; color: #0f172a;">
-            ${escapeHtml(sec.title)} — تتمة الملاحظات والمبررات الميدانية
-          </h4>
-        </div>
-        <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-          ${statusBadgeHtml || ''}
-        </div>
-      </div>
-      <div style="display: flex; flex-direction: column; gap: 6px;">
-        ${chunkItems.map((item, idx) => `
-          <div style="display: flex; align-items: flex-start; gap: 8px; font-size: 11px; color: #1e293b; line-height: 1.45; text-align: right; direction: rtl; padding: 4px 8px; background: ${idx % 2 === 0 ? '#f8fafc' : '#ffffff'}; border-radius: 6px; border: 1px solid #f1f5f9; min-width: 0;">
-            <span style="display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 9999px; background: #0f172a; color: #facc15; font-size: 8.5px; font-weight: 900; flex-shrink: 0; margin-top: 1px;">
-              ${startIndex + idx + 1}
-            </span>
-            <span style="flex: 1; min-width: 0; font-weight: 600; word-break: break-word; overflow-wrap: anywhere;">${escapeHtml(item)}</span>
-          </div>
-        `).join('')}
-      </div>
-    </div>
-  `;
-}
-
-/**
- * تصدير التقرير التنفيذي كملف PDF رقمي جاهز للتحميل
- * يخصص صفحة A4 مستقلة تماماً لكل قسم لضمان منع التداخل والتوسيط الرأسي والأفقي المثالي
+ * تصدير التقرير التنفيذي كملف PDF رقمي جاهز للتحميل (صفحة ملخص واحدة + M2 واحدة + صفحة واحدة لكل قسم)
  */
 export async function exportAuditToPdf() {
   const sections = currentAudit.sections || [];
@@ -469,91 +972,70 @@ export async function exportAuditToPdf() {
     btn.disabled = true;
     btn.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 animate-spin text-slate-900"></i><span>جارٍ تجهيز PDF...</span>`;
     if (window.lucide && typeof lucide.createIcons === 'function') {
-      try { lucide.createIcons(); } catch(e){}
+      try { lucide.createIcons(); } catch (e) {}
     }
   }
 
   let renderRoot = null;
 
   try {
-    showToast('📄 جارٍ بناء صفحات الـ PDF (صفحة مخصصة لكل قسم بتوسيط كامل)...', 'info');
+    showToast('📄 جارٍ بناء صفحات الـ PDF مع معايرة الأبعاد وخط Cairo...', 'info');
+    await ensureCairoFontsLoaded();
 
-    // 1. استخراج وتطهير بيانات الهوية والمعرض لمنع أي نصوص طفيلية
     const branding = getBrandingSettings();
     const companyName = branding.companyName || 'SAMX-VM';
     const companySubtitle = branding.companySubtitle || 'العرض المرئي والتنسيق التجاري';
-    const logoData = branding.logoData || null;
     const officialLogo = branding.logoData || ALSHIAK_LOGO_BASE64;
-    const showFooterCompliance = branding.showFooterCompliance !== false;
     const footerDisclaimer = (branding.footerDisclaimer && branding.footerDisclaimer.trim()) || 'تقرير تدقيق معتمد صادر من منصة العرض المرئي الميداني SAMX-VM • سري وخاص بإدارة المعارض';
+    const showFooterCompliance = branding.showFooterCompliance !== false && footerDisclaimer.length > 0;
+
+    const showReadinessEl = document.getElementById('toggle-readiness-score');
+    const showReadinessScore = showReadinessEl
+      ? showReadinessEl.checked
+      : (typeof localStorage === 'undefined' || localStorage.getItem('samx_show_readiness_score') !== 'false');
+
+    const showMatrixEl = document.getElementById('toggle-matrix-page');
+    const showMatrixPage = showMatrixEl
+      ? showMatrixEl.checked
+      : (typeof localStorage === 'undefined' || localStorage.getItem('samx_show_matrix_page') !== 'false');
+
+    const toggleSigEl = document.getElementById('toggleSignatures') || document.getElementById('toggle-print-footer');
+    const showSignatures = toggleSigEl ? Boolean(toggleSigEl.checked) : true;
 
     const cleanBranch = sanitizeCorporateText(currentAudit.branchName, 'فرع المعرض العام');
     const cleanAuditor = sanitizeCorporateText(currentAudit.auditorName, 'أخصائي العرض المرئي');
     const cleanDate = currentAudit.auditDate || new Date().toISOString().split('T')[0];
     const totalSections = sections.length;
+    const readinessResult = calculateReadinessScore(currentAudit);
 
-    const escCompanyName = escapeHtml(companyName);
-    const escCompanySubtitle = escapeHtml(companySubtitle);
-    const escBranch = escapeHtml(cleanBranch);
-    const escAuditor = escapeHtml(cleanAuditor);
-    const escDate = escapeHtml(cleanDate);
-    const escFooterDisclaimer = escapeHtml(footerDisclaimer);
-    const safeOfficialLogo = escapeHtml(safeImgSrc(officialLogo, ALSHIAK_LOGO_BASE64));
-
-    // مزامنة أي تحرير يدوي نشط في حقل الإدخال المباشر لملخص الزيارة قبل تجميع الـ PDF
     const liveSummaryInput = document.getElementById('report-visit-summary-input');
     if (liveSummaryInput && liveSummaryInput.value && liveSummaryInput.value.trim()) {
       currentAudit.visitSummary = liveSummaryInput.value.trim();
       saveAuditToStorage();
     }
-
     const visitSummaryPoints = getEffectiveVisitSummary(currentAudit);
-    const hasVisitSummary = Boolean(visitSummaryPoints && visitSummaryPoints.length > 0);
 
-    // 2. تقسيم الصفحات بتدفق ديناميكي: ترقيم ملخص الزيارة + الأقسام مع ترحيل الملاحظات الطويلة لصفحات تتمة مستقلة
-    const pageDescriptors = [];
-    if (hasVisitSummary) {
-      const summaryChunks = paginatePdfStringItems(visitSummaryPoints, 12, 1050, 220);
-      let runningStart = 0;
-      summaryChunks.forEach((chunk, cIdx) => {
-        pageDescriptors.push({
-          type: 'summary',
-          items: chunk,
-          startIndex: runningStart,
-          chunkIdx: cIdx,
-          totalChunks: summaryChunks.length
-        });
-        runningStart += chunk.length;
-      });
+    // تحميل الأبعاد الحقيقية لكافة الصور مسبقاً
+    const dimsMap = await preloadPdfImageDimensions(sections);
+
+    // بناء جدول الصفحات الصارم: الصفحة 1 ملخص + الصفحة 2 مصفوفة M2 (إن فُعّلت) + صفحة واحدة لكل قسم
+    const pageDescriptors = [{ type: 'summary' }];
+    if (showMatrixPage) {
+      pageDescriptors.push({ type: 'matrix' });
     }
-
     sections.forEach((sec, secIdx) => {
-      const allJusts = getDynamicJustifications(sec);
-      const { firstSlice, remaining, contChunks } = packPdfSectionJustifications(allJusts, sec.checklist || []);
-      pageDescriptors.push({ type: 'section', sec, secIndex: secIdx, justSlice: firstSlice, hasMore: remaining.length > 0 });
-      let offset = firstSlice.length;
-      contChunks.forEach((chunk) => {
-        pageDescriptors.push({
-          type: 'section_cont',
-          sec,
-          secIndex: secIdx,
-          items: chunk,
-          startIndex: offset
-        });
-        offset += chunk.length;
-      });
+      pageDescriptors.push({ type: 'section', sec, secIndex: secIdx });
     });
 
     const totalPages = pageDescriptors.length;
 
-    // 3. إنشاء حاوية التقديم خارج الشاشة بنظام العرض الأفقي (1123px × 794px)
     renderRoot = document.createElement('div');
     renderRoot.id = 'single-pdf-render-root';
     renderRoot.style.cssText = `
       position: absolute;
       left: -9999px;
       top: 0;
-      width: 1123px;
+      width: ${A4_PDF_WIDTH_PX}px;
       background: #ffffff;
       color: #0f172a;
       direction: rtl;
@@ -561,16 +1043,18 @@ export async function exportAuditToPdf() {
     `;
     document.body.appendChild(renderRoot);
 
-    // 4. بناء كل صفحة A4 كعنصر مستقل تماماً بمقاس أفقي كامل (1123px × 794px) مع توسيط محكم
     for (let p = 0; p < totalPages; p++) {
       const desc = pageDescriptors[p];
+      const isFirstPage = (p === 0);
+      const isLastPage = (p === totalPages - 1);
+
       const pageEl = document.createElement('div');
       pageEl.className = 'single-pdf-page';
       pageEl.style.cssText = `
-        width: 1123px;
-        height: 794px;
+        width: ${A4_PDF_WIDTH_PX}px;
+        height: ${A4_PDF_HEIGHT_PX}px;
         box-sizing: border-box;
-        padding: 16px 24px;
+        padding: 14px 22px;
         background: #ffffff;
         display: flex;
         flex-direction: column;
@@ -578,259 +1062,110 @@ export async function exportAuditToPdf() {
         align-items: stretch;
         position: relative;
         overflow: hidden;
-        page-break-before: ${p === 0 ? 'auto' : 'always'};
-        break-before: ${p === 0 ? 'auto' : 'page'};
-        page-break-inside: avoid;
-        break-inside: avoid;
-        page-break-after: ${p === totalPages - 1 ? 'auto' : 'always'};
-        break-after: ${p === totalPages - 1 ? 'auto' : 'page'};
       `;
-
-      const isExecutiveSummaryPage = (desc.type === 'summary');
-      const secIndex = typeof desc.secIndex === 'number' ? desc.secIndex : 0;
-      const sec = desc.sec || null;
-      const isFirstPage = (p === 0);
-      const isLastPage = (p === totalPages - 1);
-
-      // --- هيدر الصفحة الموحد والمطهر: الشعار بالوسط تماماً، بطاقة البيانات على اليسار، والهوية على اليمين ---
-      let headerHtml = '';
-      if (isFirstPage) {
-        // الصفحة الأولى: الترويسة التنفيذية الرسمية
-        headerHtml = `
-          <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 2.5px solid #0f172a; padding-bottom: 10px; margin-bottom: 9px; width: 100%;">
-            <!-- 1. الطرف الأيمن: كتلة الهوية واسم المعرض والمسمى الإداري -->
-            <div style="display: flex; flex-direction: column; align-items: flex-start; text-align: right; min-width: 220px; flex-shrink: 0;" dir="rtl">
-              <div style="display: inline-flex; align-items: center; gap: 5px; background: #0f172a; color: #facc15; font-size: 9.5px; font-weight: 900; padding: 2px 9px; border-radius: 9999px; border: 1.5px solid #1e293b; margin-bottom: 3px; box-shadow: 0 1px 2px rgba(0,0,0,0.1);">
-                <span style="color: #facc15;">${escCompanyName}</span>
-                <span style="color: #64748b; font-weight: normal;">|</span>
-                <span style="color: #cbd5e1; font-weight: 700;">تدقيق أسبوعي</span>
-              </div>
-              <h2 style="margin: 0; font-size: 18px; font-weight: 900; color: #020617; letter-spacing: -0.3px; line-height: 1.2;">
-                ${escBranch}
-              </h2>
-              <p style="margin: 2px 0 0 0; font-size: 10px; color: #334155; font-weight: 700; line-height: 1.3;">
-                ${escCompanySubtitle}
-              </p>
-              <p style="margin: 1.5px 0 0 0; font-size: 8px; color: #64748b; font-weight: 500; letter-spacing: 0.3px; line-height: 1.2; direction: ltr; text-align: right;">
-                Visual Merchandising & Commercial Styling
-              </p>
-            </div>
-
-            <!-- 2. الوسط المطلق: الشعار الرسمي للشركة (توسيط كامل ونقي) -->
-            <div style="flex: 1; display: flex; align-items: center; justify-content: center; padding: 0 12px; min-width: 0;">
-              <img src="${safeOfficialLogo}" alt="${escCompanyName}" style="max-height: 52px; max-width: 210px; width: auto; height: auto; object-fit: contain; display: block;" />
-            </div>
-
-            <!-- 3. الطرف الأيسر: بطاقة بيانات التقرير المجمعة بنقاء تام -->
-            <div style="text-align: right; direction: rtl; font-size: 8.5px; line-height: 1.45; background: #f8fafc; padding: 6px 11px; border-radius: 9px; border: 1.5px solid #cbd5e1; min-width: 190px; flex-shrink: 0; display: flex; flex-direction: column; gap: 3px; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
-              <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
-                <span style="color: #475569; font-weight: 700; white-space: nowrap;">اسم المعرض:</span>
-                <strong style="color: #020617; font-weight: 900; font-size: 9px;">${escBranch}</strong>
-              </div>
-              <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
-                <span style="color: #475569; font-weight: 700; white-space: nowrap;">أخصائي الـ VM:</span>
-                <strong style="color: #020617; font-weight: 900; font-size: 9px;">${escAuditor}</strong>
-              </div>
-              <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
-                <span style="color: #475569; font-weight: 700; white-space: nowrap;">تاريخ التدقيق:</span>
-                <strong style="color: #020617; font-weight: 900; font-size: 9px;">${escDate}</strong>
-              </div>
-              <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
-                <span style="color: #475569; font-weight: 700; white-space: nowrap;">إجمالي الأقسام:</span>
-                <strong style="color: #9a3412; font-weight: 900; font-size: 9.5px; background: #ffedd5; padding: 1px 7px; border-radius: 4px; border: 1px solid #fdba74;">${totalSections} أقسام</strong>
-              </div>
-            </div>
-          </div>
-        `;
-      } else {
-        // الصفحات اللاحقة: تجانس تام (يمين هوية، وسط شعار، يسار بطاقة البيانات مع رقم القسم)
-        headerHtml = `
-          <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 2.5px solid #0f172a; padding-bottom: 8px; margin-bottom: 9px; width: 100%;">
-            <!-- 1. الطرف الأيمن: الترويسة المكدسة الموحدة -->
-            <div style="display: flex; flex-direction: column; align-items: flex-start; text-align: right; min-width: 200px; flex-shrink: 0;" dir="rtl">
-              <div style="display: inline-flex; align-items: center; gap: 4px; background: #0f172a; color: #facc15; font-size: 9px; font-weight: 900; padding: 1.5px 8px; border-radius: 9999px; border: 1.5px solid #1e293b; margin-bottom: 2px;">
-                <span style="color: #facc15;">${escCompanyName}</span>
-                <span style="color: #64748b; font-weight: normal;">|</span>
-                <span style="color: #cbd5e1; font-weight: 700;">تدقيق أسبوعي</span>
-              </div>
-              <h2 style="margin: 0; font-size: 15px; font-weight: 900; color: #020617; line-height: 1.2;">
-                ${escBranch}
-              </h2>
-              <p style="margin: 1px 0 0 0; font-size: 9.5px; color: #334155; font-weight: 700;">
-                ${escCompanySubtitle}
-              </p>
-              <p style="margin: 0.5px 0 0 0; font-size: 7.5px; color: #64748b; font-weight: 500; letter-spacing: 0.25px; line-height: 1.1; direction: ltr; text-align: right;">
-                Visual Merchandising & Commercial Styling
-              </p>
-            </div>
-
-            <!-- 2. الوسط المطلق: الشعار الرسمي -->
-            <div style="flex: 1; display: flex; align-items: center; justify-content: center; padding: 0 10px; min-width: 0;">
-              <img src="${safeOfficialLogo}" alt="${escCompanyName}" style="max-height: 44px; max-width: 180px; width: auto; height: auto; object-fit: contain; display: block;" />
-            </div>
-
-            <!-- 3. الطرف الأيسر: بطاقة بيانات التقرير العلوية -->
-            <div style="text-align: right; direction: rtl; font-size: 8.5px; line-height: 1.45; background: #f8fafc; padding: 5px 11px; border-radius: 9px; border: 1.5px solid #cbd5e1; min-width: 190px; flex-shrink: 0; display: flex; flex-direction: column; gap: 2.5px; box-shadow: 0 1px 2px rgba(0,0,0,0.03);">
-              <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
-                <span style="color: #475569; font-weight: 700; white-space: nowrap;">اسم المعرض:</span>
-                <strong style="color: #020617; font-weight: 900; font-size: 9px;">${escBranch}</strong>
-              </div>
-              <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
-                <span style="color: #475569; font-weight: 700; white-space: nowrap;">أخصائي الـ VM:</span>
-                <strong style="color: #020617; font-weight: 900; font-size: 9px;">${escAuditor}</strong>
-              </div>
-              <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
-                <span style="color: #475569; font-weight: 700; white-space: nowrap;">تاريخ التدقيق:</span>
-                <strong style="color: #020617; font-weight: 900; font-size: 9px;">${escDate}</strong>
-              </div>
-              <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
-                <span style="color: #475569; font-weight: 700; white-space: nowrap;">القسم الموثق:</span>
-                <strong style="color: #854d0e; font-weight: 900; font-size: 9px; background: #fef08a; padding: 1px 7px; border-radius: 4px; border: 1px solid #facc15;">القسم ${secIndex + 1} من ${totalSections}</strong>
-              </div>
-            </div>
-          </div>
-        `;
-      }
-
-      // --- محتوى الصفحة الرئيسي: إما بطاقة ملخص الزيارة المرقم، أو بطاقة القسم، أو تتمة ملاحظات القسم ---
-      let mainContentHtml = '';
-      if (isExecutiveSummaryPage) {
-        const chunkItems = desc.items || visitSummaryPoints;
-        const startNumber = desc.startIndex || 0;
-        const summarySubtitle = desc.totalChunks > 1 ? ` (الجزء ${desc.chunkIdx + 1} من ${desc.totalChunks})` : '';
-        const compactSummaryFont = chunkItems.length >= 10 ? '9.2px' : '10px';
-        mainContentHtml = `
-          <div style="width: 100%; box-sizing: border-box; background: #ffffff; border: 1.5px solid #cbd5e1; border-top: 4px solid #0f172a; border-radius: 12px; padding: 14px 18px; margin: auto 0; height: auto; box-shadow: 0 1px 3px rgba(0,0,0,0.03); page-break-inside: avoid; break-inside: avoid;">
-            <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 1.5px solid #e2e8f0; padding-bottom: 6px; margin-bottom: 10px;">
-              <div style="display: flex; align-items: center; gap: 7px; font-weight: 900; font-size: 13px; color: #0f172a;">
-                <span style="display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; background: #0f172a; color: #facc15; font-size: 11px; font-weight: 900;">⭐</span>
-                <span>ملخص إنجازات وتعديلات الزيارة الميدانية (Field Visit Summary)${summarySubtitle}:</span>
-              </div>
-              <span style="display: inline-flex; align-items: center; gap: 5px; font-size: 9.5px; color: #15803d; font-weight: 800; background: #dcfce7; border: 1px solid #86efac; padding: 2.5px 9px; border-radius: 9999px;">
-                <span style="display: inline-block; width: 6px; height: 6px; border-radius: 9999px; background: #16a34a; flex-shrink: 0;"></span>
-                <span>${visitSummaryPoints.length} بنود موثقة</span>
-              </span>
-            </div>
-            <div style="display: flex; flex-direction: column; gap: 3px;">
-              ${chunkItems.map((pt, ptIdx) => `
-                <div style="display: flex; align-items: flex-start; gap: 8px; font-size: ${compactSummaryFont}; color: #1e293b; line-height: 1.3; text-align: right; direction: rtl; padding: 2px 0; page-break-inside: avoid; break-inside: avoid;">
-                  <span style="display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 9999px; background: #0f172a; color: #facc15; font-size: 8.5px; font-weight: 900; line-height: 1; flex-shrink: 0; margin-top: 1px;">
-                    ${startNumber + ptIdx + 1}
-                  </span>
-                  <div style="flex: 1; text-align: right; direction: rtl;">${formatSummaryPointHtml(pt)}</div>
-                </div>
-              `).join('')}
-            </div>
-          </div>
-        `;
-      } else if (desc.type === 'section_cont') {
-        mainContentHtml = `
-          <div style="width: 100%; display: flex; flex-direction: column; justify-content: center; align-items: stretch; margin: auto 0; page-break-inside: avoid; break-inside: avoid;">
-            ${renderPdfSectionContinuationHtml(sec, secIndex + 1, desc.items, desc.startIndex, '')}
-          </div>
-        `;
-      } else {
-        mainContentHtml = `
-          <div style="width: 100%; display: flex; flex-direction: column; justify-content: center; align-items: stretch; margin: auto 0; page-break-inside: avoid; break-inside: avoid;">
-            ${renderPdfSectionCardHtml(sec, secIndex + 1, true, isLastPage, false, desc.justSlice, desc.hasMore)}
-          </div>
-        `;
-      }
-
-      // --- التوقيعات والاعتماد الرسمي المحسن (في الصفحة الأخيرة فقط) ---
-      let signaturesHtml = '';
-      if (isLastPage) {
-        signaturesHtml = `
-          <div style="border: 1.5px solid #cbd5e1; border-radius: 12px; background: #ffffff; padding: 9px 13px; margin-top: 8px; width: 100%; box-sizing: border-box; box-shadow: 0 1px 3px rgba(0,0,0,0.03); page-break-inside: avoid; break-inside: avoid;">
-            <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #e2e8f0; padding-bottom: 5px; margin-bottom: 7px;">
-              <div style="display: flex; align-items: center; gap: 6px; font-weight: 800; font-size: 10.5px; color: #0f172a;">
-                <span style="display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; border-radius: 5px; background: #0f172a; color: #facc15; font-size: 9.5px;">✍️</span>
-                <span>محضر الاعتماد الميداني والتسليم الرسمي (Official VM Sign-off)</span>
-              </div>
-              <span style="font-size: 8.5px; color: #64748b; font-weight: 600;">معتمد ومطابق للمعايير</span>
-            </div>
-
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
-              <!-- اعتماد أخصائي العرض المرئي -->
-              <div style="background: #f8fafc; border: 1.5px solid #e2e8f0; border-radius: 9px; padding: 7px 10px; display: flex; flex-direction: column; justify-content: space-between;">
-                <div>
-                  <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px;">
-                    <strong style="color: #0f172a; font-size: 9.5px;">إعداد واعتماد أخصائي الـ VM:</strong>
-                    <span style="background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; font-size: 8px; font-weight: 700; padding: 1px 5px; border-radius: 4px;">أخصائي معتمد</span>
-                  </div>
-                  <div style="color: #475569; font-size: 8px; line-height: 1.35; margin-bottom: 5px;">
-                    أقر بأن كافة التعديلات الميدانية الموثقة أعلاه نُفذت وطُبقت بدقة وفق معايير العلامة التجارية ودليل الـ VM.
-                  </div>
-                </div>
-                <div>
-                  <div style="display: flex; justify-content: space-between; align-items: center; font-size: 8.5px; color: #334155; margin-bottom: 4px;">
-                    <span>الأخصائي: <strong style="color: #0f172a;">${escAuditor}</strong></span>
-                    <span>التاريخ: <strong style="color: #0f172a;">${escDate}</strong></span>
-                  </div>
-                  <div style="height: 40px; border: 1.5px dashed #94a3b8; border-radius: 6px; background: #ffffff; display: flex; align-items: flex-end; justify-content: space-between; padding: 4px 8px; font-size: 8px; color: #94a3b8;">
-                    <span>التوقيع الميداني / الرقمي</span>
-                    <span>..................................</span>
-                  </div>
-                </div>
-              </div>
-
-              <!-- اعتماد وختم إدارة المعرض -->
-              <div style="background: #f8fafc; border: 1.5px solid #e2e8f0; border-radius: 9px; padding: 7px 10px; display: flex; flex-direction: column; justify-content: space-between;">
-                <div>
-                  <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 2px;">
-                    <strong style="color: #0f172a; font-size: 9.5px;">ملاحظات واعتماد مدير المعرض:</strong>
-                    <span style="background: #fef3c7; color: #92400e; border: 1px solid #fde68a; font-size: 8px; font-weight: 700; padding: 1px 5px; border-radius: 4px;">إدارة المعرض</span>
-                  </div>
-                  <div style="color: #475569; font-size: 8px; line-height: 1.35; margin-bottom: 5px;">
-                    تم الاطلاع على التغييرات والموافقة على خطة التنسيق المنفذة واستلام مهام المتابعة الدورية.
-                  </div>
-                </div>
-                <div>
-                  <div style="display: flex; justify-content: space-between; align-items: center; font-size: 8.5px; color: #334155; margin-bottom: 4px;">
-                    <span>المعرض: <strong style="color: #0f172a;">${escBranch}</strong></span>
-                    <span>الصفة: <strong>مدير / مشرف المعرض</strong></span>
-                  </div>
-                  <div style="height: 40px; border: 1.5px dashed #94a3b8; border-radius: 6px; background: #ffffff; display: flex; align-items: center; justify-content: center; padding: 4px 8px; font-size: 8px; color: #94a3b8; text-align: center;">
-                    <span>مكان الختم الرسمي لإدارة المعرض والتوقيع</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        `;
-      }
-
-      // --- تذييل الصفحة النظيف مع عبارة الاعتماد القانونية الاختيارية ---
-      const complianceFooterHtml = (isLastPage && showFooterCompliance && footerDisclaimer) ? `
-        <div style="text-align: center; font-size: 8.5px; color: #64748b; font-weight: 600; padding-top: 5px; border-top: 1px dashed #cbd5e1; margin-top: 5px;">
-          ${escFooterDisclaimer}
-        </div>
-      ` : '';
-
-      const footerHtml = `
-        <div style="width: 100%; border-top: 1px solid #e2e8f0; padding-top: 7px; margin-top: 5px;">
-          <div style="display: flex; align-items: center; justify-content: space-between; font-size: 9.5px; color: #94a3b8; width: 100%;">
-            <span>${escCompanyName} • تقرير تدقيق العرض المرئي والتنسيق التجاري</span>
-            <span>صفحة ${p + 1} من ${totalPages}</span>
-          </div>
-          ${complianceFooterHtml}
-        </div>
-      `;
-
-      // تركيب الصفحة مع التوسيط الرأسي والأفقي التام للحاوية المركزية
-      pageEl.innerHTML = `
-        ${headerHtml}
-        <div class="pdf-page-content-area" style="flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; width: 100%; min-height: 0; margin: auto 0; gap: 7px;">
-          ${mainContentHtml}
-          ${signaturesHtml}
-        </div>
-        ${footerHtml}
-      `;
-
       renderRoot.appendChild(pageEl);
+
+      const headerHtml = desc.type === 'matrix'
+        ? ''
+        : renderPdfPageHeaderHtml({
+            isFirstPage,
+            companyName,
+            companySubtitle,
+            branchName: cleanBranch,
+            auditorName: cleanAuditor,
+            auditDate: cleanDate,
+            totalSections,
+            officialLogo,
+            secIndex: typeof desc.secIndex === 'number' ? desc.secIndex : 0,
+            showReadinessScore,
+            readinessResult
+          });
+
+      const complianceHtml = isLastPage
+        ? renderPdfComplianceFooterHtml(footerDisclaimer, showFooterCompliance)
+        : '';
+
+      const pageFooterBarHtml = `
+        <div style="width: 100%; flex-shrink: 0; border-top: 1px solid #e2e8f0; padding-top: 5px; margin-top: 4px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; font-size: 9px; color: #94a3b8; width: 100%;">
+            <span>${wrapEnglishBidiHtml(companyName)} • تقرير تدقيق العرض المرئي والتنسيق التجاري</span>
+            <span dir="ltr" style="font-variant-numeric: tabular-nums;">صفحة ${p + 1} من ${totalPages}</span>
+          </div>
+          ${complianceHtml}
+        </div>
+      `;
+
+      const assemblePageHtml = (bodyHtml, signHtml = '') => {
+        pageEl.innerHTML = `
+          ${headerHtml}
+          <div style="flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: stretch; width: 100%; min-height: 0; gap: 6px;">
+            ${bodyHtml}
+            ${signHtml}
+          </div>
+          ${pageFooterBarHtml}
+        `;
+      };
+
+      if (desc.type === 'summary') {
+        const sigBlock = (isLastPage && showSignatures)
+          ? renderPdfSignaturesBlockHtml({ auditorName: cleanAuditor, branchName: cleanBranch, auditDate: cleanDate, compact: true })
+          : '';
+        const presets = [
+          { twoCol: false, fontPt: 9.8, gapPx: 4, lineHeight: 1.35 },
+          { twoCol: false, fontPt: 9.1, gapPx: 2.5, lineHeight: 1.28 },
+          { twoCol: true, fontPt: 9.2, gapPx: 4, lineHeight: 1.32 },
+          { twoCol: true, fontPt: 8.4, gapPx: 2.5, lineHeight: 1.26 },
+          { twoCol: true, fontPt: 7.7, gapPx: 2, lineHeight: 1.22 }
+        ];
+        for (const preset of presets) {
+          assemblePageHtml(renderPdfSummaryPageContentHtml(visitSummaryPoints, preset), sigBlock);
+          if (pageEl.scrollHeight <= A4_PDF_HEIGHT_PX) break;
+        }
+      } else if (desc.type === 'matrix') {
+        const sigBlock = (isLastPage && showSignatures)
+          ? renderPdfSignaturesBlockHtml({ auditorName: cleanAuditor, branchName: cleanBranch, auditDate: cleanDate, compact: true })
+          : '';
+        for (let level = 0; level <= 3; level++) {
+          assemblePageHtml(renderPdfExecutiveMatrixPageHtml(currentAudit, sections, { compactLevel: level }), sigBlock);
+          if (pageEl.scrollHeight <= A4_PDF_HEIGHT_PX) break;
+        }
+      } else {
+        const sigIncluded = Boolean(isLastPage && showSignatures);
+        const sigBlock = sigIncluded
+          ? renderPdfSignaturesBlockHtml({ auditorName: cleanAuditor, branchName: cleanBranch, auditDate: cleanDate, compact: true })
+          : '';
+
+        const presets = sigIncluded
+          ? [
+              { imgH: 315, stackedH: 152, justFontPt: 9.6, chipFontPt: 8.5 },
+              { imgH: 265, stackedH: 126, justFontPt: 9.0, chipFontPt: 8.1 },
+              { imgH: 215, stackedH: 102, justFontPt: 8.4, chipFontPt: 7.7 },
+              { imgH: 175, stackedH: 82, justFontPt: 7.9, chipFontPt: 7.3 },
+              { imgH: 145, stackedH: 68, justFontPt: 7.4, chipFontPt: 7.0 }
+            ]
+          : [
+              { imgH: 430, stackedH: 210, justFontPt: 9.8, chipFontPt: 8.7 },
+              { imgH: 365, stackedH: 176, justFontPt: 9.3, chipFontPt: 8.3 },
+              { imgH: 305, stackedH: 146, justFontPt: 8.7, chipFontPt: 7.9 },
+              { imgH: 255, stackedH: 120, justFontPt: 8.1, chipFontPt: 7.5 },
+              { imgH: 210, stackedH: 98, justFontPt: 7.5, chipFontPt: 7.1 }
+            ];
+
+        for (const preset of presets) {
+          const cardHtml = renderPdfSectionCardHtml(desc.sec, desc.secIndex + 1, {
+            hasSignatures: sigIncluded,
+            dimsMap,
+            overrideImgMaxH: preset.imgH,
+            overrideStackedMaxH: preset.stackedH,
+            justFontPtOverride: preset.justFontPt,
+            chipFontPtOverride: preset.chipFontPt
+          });
+          assemblePageHtml(cardHtml, sigBlock);
+          if (pageEl.scrollHeight <= A4_PDF_HEIGHT_PX) break;
+        }
+      }
     }
 
-    // 5. التقاط كل صفحة مستقلاً عبر html2canvas وتضمينها كصفحة A4 أفقية (A4 Landscape) في jsPDF
     const renderedPages = renderRoot.querySelectorAll('.single-pdf-page');
     const pdf = new jsPDF({
       orientation: 'landscape',
@@ -859,7 +1194,6 @@ export async function exportAuditToPdf() {
       }
     }
 
-    // 6. استخراج اسم الملف النظيف
     const cleanCompany = (companyName || 'SAMX_VM').replace(/[\\/:*?"<>|]/g, '_').trim();
     const fileBranch = (cleanBranch || 'Store').replace(/[\\/:*?"<>|]/g, '_').trim();
     const fileDate = (cleanDate || '').replace(/[\\/:*?"<>|]/g, '_').trim();
@@ -867,7 +1201,6 @@ export async function exportAuditToPdf() {
 
     pdf.save(fileName);
     showToast(`✅ تم تحميل تقرير الـ PDF بنجاح: ${fileName}`, 'success');
-
   } catch (err) {
     console.error('exportAuditToPdf error:', err);
     showToast('حدث خطأ أثناء معالجة PDF، يمكنك استخدام زر "طباعة / نافذة PDF" المباشر.', 'error');
@@ -879,18 +1212,15 @@ export async function exportAuditToPdf() {
       btn.disabled = false;
       btn.innerHTML = originalHtml;
       if (window.lucide && typeof lucide.createIcons === 'function') {
-        try { lucide.createIcons(); } catch(e){}
+        try { lucide.createIcons(); } catch (e) {}
       }
     }
   }
 }
 
 /**
- * =========================================================================
  * محرك تصدير تقرير الدورة الشهرية الشامل المجمع (Bulk Monthly Audit Cycle PDF Engine)
- * =========================================================================
- * يجمع عدة ملفات تدقيق سابقة مخزنة في المتصفح/الأرشيف ويولد تقريراً تنفيذياً شاملاً
- * بمقاس A4 أفقي (Landscape - 297mm × 210mm) دون أي اقتطاع للصور أو النصوص
+ * صفحة واحدة لكل قسم بدون أي صفحات تتمة منفصلة، مع معايرة الارتفاع وخط Cairo وإطارات صور متكيفة
  */
 export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
   let targetIds = selectedAuditIds;
@@ -912,7 +1242,6 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
     return;
   }
 
-  // فرز الجولات ترتيباً زمنياً تصاعدياً حسب التاريخ
   selectedAudits.sort((a, b) => new Date(a.auditDate || 0) - new Date(b.auditDate || 0));
 
   const btn = document.getElementById('btn-export-bulk-pdf');
@@ -927,24 +1256,27 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
   let renderRoot = null;
 
   try {
+    await ensureCairoFontsLoaded();
+
     const branding = getBrandingSettings();
     const companyName = branding.companyName || 'SAMX-VM';
     const companySubtitle = branding.companySubtitle || 'العرض المرئي والتنسيق التجاري';
+    const footerDisclaimer = (branding.footerDisclaimer && branding.footerDisclaimer.trim()) || '';
+    const showFooterCompliance = branding.showFooterCompliance !== false && footerDisclaimer.length > 0;
 
-    // احتساب الإحصاءات التجميعية للدورة الشهرية
     let totalSections = 0;
     let totalPhotos = 0;
     let resolvedCount = 0;
     let followupCount = 0;
     let actionCount = 0;
     const branchesSet = new Set();
-    const specialistsSet = new Set();
+    const allSectionsFlat = [];
 
     selectedAudits.forEach(aud => {
       if (aud.branchName) branchesSet.add(aud.branchName);
-      if (aud.auditorName) specialistsSet.add(aud.auditorName);
       (aud.sections || []).forEach(sec => {
         totalSections++;
+        allSectionsFlat.push(sec);
         if (sec.beforeImg) totalPhotos++;
         if (sec.afterImg) totalPhotos++;
         const secStatuses = getSectionStatuses(sec);
@@ -954,26 +1286,27 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
       });
     });
 
+    const dimsMap = await preloadPdfImageDimensions(allSectionsFlat);
+
     const complianceRate = totalSections > 0 ? Math.round((resolvedCount / totalSections) * 100) : 100;
     const earliestDate = selectedAudits[0].auditDate || '';
     const latestDate = selectedAudits[selectedAudits.length - 1].auditDate || '';
-    const periodTitle = selectedAudits.length === 1 
+    const periodTitle = selectedAudits.length === 1
       ? `تقرير تدقيق • ${selectedAudits[0].branchName}`
       : `دورة تدقيق شهري متكاملة (${earliestDate} إلى ${latestDate})`;
-    const escCompanyName = escapeHtml(companyName);
-    const escCompanySubtitle = escapeHtml(companySubtitle);
-    const escPeriodTitle = escapeHtml(periodTitle);
-    const escBranchesSummary = escapeHtml(Array.from(branchesSet).slice(0, 4).join('، '));
+    const escCompanyName = wrapEnglishBidiHtml(companyName);
+    const escCompanySubtitle = wrapEnglishBidiHtml(companySubtitle);
+    const escPeriodTitle = wrapEnglishBidiHtml(periodTitle);
+    const escBranchesSummary = wrapEnglishBidiHtml(Array.from(branchesSet).slice(0, 4).join('، '));
     const safeBulkLogo = escapeHtml(safeImgSrc(branding.logoData, ALSHIAK_LOGO_BASE64));
 
-    // إنشاء حاوية التقديم خارج الشاشة
     renderRoot = document.createElement('div');
     renderRoot.id = 'bulk-monthly-pdf-render-root';
     renderRoot.style.cssText = `
       position: absolute;
       left: -9999px;
       top: 0;
-      width: 1123px;
+      width: ${A4_PDF_WIDTH_PX}px;
       background: #ffffff;
       color: #0f172a;
       direction: rtl;
@@ -981,14 +1314,11 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
     `;
     document.body.appendChild(renderRoot);
 
-    // =========================================================================
-    // الصفحة 1: غلاف التقرير الشهري والملخص التنفيذي
-    // =========================================================================
     const coverPage = document.createElement('div');
     coverPage.className = 'bulk-pdf-page';
     coverPage.style.cssText = `
-      width: 1123px;
-      height: 794px;
+      width: ${A4_PDF_WIDTH_PX}px;
+      height: ${A4_PDF_HEIGHT_PX}px;
       box-sizing: border-box;
       padding: 20px 30px;
       background: #ffffff;
@@ -999,89 +1329,78 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
 
     coverPage.innerHTML = `
       <div>
-        <!-- رأس الغلاف مع شعار وهوية الشركة موسطاً بشكل متوازن -->
-        <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 3px solid #0f172a; padding-bottom: 16px; margin-bottom: 24px; width: 100%;">
-          <!-- الطرف الأيمن: هوية النظام وتوصيف العرض المرئي -->
+        <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 3px solid #0f172a; padding-bottom: 14px; margin-bottom: 20px; width: 100%;">
           <div style="display: flex; align-items: center; gap: 12px; min-width: 220px; flex-shrink: 0;">
-            <div style="width: 46px; height: 46px; border-radius: 12px; background: #0f172a; color: #facc15; border: 1.5px solid #eab308; display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 17px; flex-shrink: 0;">
+            <div style="width: 44px; height: 44px; border-radius: 12px; background: #0f172a; color: #facc15; border: 1.5px solid #eab308; display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 16px; flex-shrink: 0;">
               <span>SX</span>
             </div>
             <div style="text-align: right;">
-              <h1 style="margin: 0; font-size: 19px; font-weight: 900; color: #0f172a;">${escCompanyName}</h1>
-              <p style="margin: 2px 0 0 0; font-size: 10.5px; color: #334155; font-weight: 700;">${escCompanySubtitle}</p>
-              <p style="margin: 1.5px 0 0 0; font-size: 8.5px; color: #64748b; font-weight: 500; letter-spacing: 0.3px; line-height: 1.2;">Visual Merchandising & Commercial Styling</p>
+              <h1 style="margin: 0; font-size: 18px; font-weight: 900; color: #0f172a;">${escCompanyName}</h1>
+              <p style="margin: 2px 0 0 0; font-size: 10px; color: #334155; font-weight: 700;">${escCompanySubtitle}</p>
+              <p style="margin: 1px 0 0 0; font-size: 8px; color: #64748b; font-weight: 500; direction: ltr; text-align: right;">Visual Merchandising &amp; Commercial Styling</p>
             </div>
           </div>
-
-          <!-- الوسط: الشعار الرسمي لشركة الشياكة (توسيط كامل ومتوازن) -->
           <div style="flex: 1; display: flex; align-items: center; justify-content: center; padding: 0 16px; min-width: 0;">
-            <div style="display: flex; align-items: center; justify-content: center; height: 52px; max-width: 230px;">
-              <img src="${safeBulkLogo}" alt="${escCompanyName}" style="max-height: 50px; max-width: 220px; width: auto; height: auto; object-fit: contain; display: block;" />
-            </div>
+            <img src="${safeBulkLogo}" alt="${escapeHtml(companyName)}" style="max-height: 50px; max-width: 220px; width: auto; height: auto; object-fit: contain; display: block;" />
           </div>
-
-          <!-- الطرف الأيسر: تاريخ الدورة الشهرية -->
-          <div style="text-align: right; font-size: 10.5px; background: #f8fafc; padding: 8px 14px; border-radius: 10px; border: 1.5px solid #cbd5e1; min-width: 140px; flex-shrink: 0;">
+          <div style="text-align: right; font-size: 10px; background: #f8fafc; padding: 8px 13px; border-radius: 10px; border: 1.5px solid #cbd5e1; min-width: 140px; flex-shrink: 0;">
             <div style="color: #64748b; font-weight: 600;">تاريخ التصدير:</div>
-            <div style="font-weight: 900; color: #0f172a;">${new Date().toISOString().split('T')[0]}</div>
+            <div dir="ltr" style="font-weight: 900; color: #0f172a; font-variant-numeric: tabular-nums;">${new Date().toISOString().split('T')[0]}</div>
             <div style="color: #b45309; font-weight: bold; margin-top: 2px;">دورة معتمدة ✅</div>
           </div>
         </div>
 
-        <!-- لافتة عنوان الدورة الشهرية -->
-        <div style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); border-radius: 16px; padding: 22px 24px; color: #ffffff; margin-bottom: 24px; border: 1px solid #334155; box-shadow: 0 4px 12px rgba(15,23,42,0.1);">
+        <div style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); border-radius: 16px; padding: 20px 24px; color: #ffffff; margin-bottom: 20px; border: 1px solid #334155;">
           <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
             <span style="background: #eab308; color: #0f172a; font-size: 10.5px; font-weight: 900; padding: 3px 10px; border-radius: 9999px;">
               دورة تدقيق ميدانية شهرية شاملة
             </span>
             <span style="color: #94a3b8; font-size: 11px;">${selectedAudits.length} جولات ميدانية متكاملة</span>
           </div>
-          <h2 style="margin: 0 0 6px 0; font-size: 23px; font-weight: 900; color: #ffffff; letter-spacing: -0.5px;">
-            تقرير دورة العرض المرئي الشهرية (Monthly VM Cycle Dossier)
+          <h2 style="margin: 0 0 6px 0; font-size: 22px; font-weight: 900; color: #ffffff;">
+            تقرير دورة العرض المرئي الشهرية (<bdi dir="ltr">Monthly VM Cycle Dossier</bdi>)
           </h2>
-          <p style="margin: 0; font-size: 12px; color: #cbd5e1;">
+          <p style="margin: 0; font-size: 11.5px; color: #cbd5e1;">
             ${escPeriodTitle} • يشمل المعارض: ${escBranchesSummary}${branchesSet.size > 4 ? ' وغيرها...' : ''}
           </p>
         </div>
 
-        <!-- شبكة مؤشرات الأداء السريعة (4 KPI Cards) -->
-        <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 24px;">
-          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-top: 3px solid #f59e0b; border-radius: 12px; padding: 12px 14px;">
-            <div style="font-size: 10.5px; color: #64748b; font-weight: 600;">الجولات المنفذة</div>
-            <div style="font-size: 22px; font-weight: 900; color: #0f172a; margin-top: 4px;">${selectedAudits.length}</div>
-            <div style="font-size: 9.5px; color: #f59e0b; font-weight: bold; margin-top: 2px;">${branchesSet.size} معارض تجزئة</div>
+        <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 20px;">
+          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-top: 3px solid #f59e0b; border-radius: 12px; padding: 11px 14px;">
+            <div style="font-size: 10px; color: #64748b; font-weight: 600;">الجولات المنفذة</div>
+            <div dir="ltr" style="font-size: 21px; font-weight: 900; color: #0f172a; margin-top: 3px; font-variant-numeric: tabular-nums;">${selectedAudits.length}</div>
+            <div style="font-size: 9.5px; color: #b45309; font-weight: bold; margin-top: 2px;">${branchesSet.size} معارض تجزئة</div>
           </div>
-          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-top: 3px solid #38bdf8; border-radius: 12px; padding: 12px 14px;">
-            <div style="font-size: 10.5px; color: #64748b; font-weight: 600;">الأقسام الموثقة</div>
-            <div style="font-size: 22px; font-weight: 900; color: #0f172a; margin-top: 4px;">${totalSections}</div>
+          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-top: 3px solid #38bdf8; border-radius: 12px; padding: 11px 14px;">
+            <div style="font-size: 10px; color: #64748b; font-weight: 600;">الأقسام الموثقة</div>
+            <div dir="ltr" style="font-size: 21px; font-weight: 900; color: #0f172a; margin-top: 3px; font-variant-numeric: tabular-nums;">${totalSections}</div>
             <div style="font-size: 9.5px; color: #0284c7; font-weight: bold; margin-top: 2px;">${totalPhotos} صورة قبل وبعد</div>
           </div>
-          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-top: 3px solid #10b981; border-radius: 12px; padding: 12px 14px;">
-            <div style="font-size: 10.5px; color: #64748b; font-weight: 600;">المعالجة الفورية</div>
-            <div style="font-size: 22px; font-weight: 900; color: #166534; margin-top: 4px;">${resolvedCount}</div>
-            <div style="font-size: 9.5px; color: #16a34a; font-weight: bold; margin-top: 2px;">نسبة الامتثال: ${complianceRate}%</div>
+          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-top: 3px solid #10b981; border-radius: 12px; padding: 11px 14px;">
+            <div style="font-size: 10px; color: #64748b; font-weight: 600;">المعالجة الفورية</div>
+            <div dir="ltr" style="font-size: 21px; font-weight: 900; color: #166534; margin-top: 3px; font-variant-numeric: tabular-nums;">${resolvedCount}</div>
+            <div style="font-size: 9.5px; color: #16a34a; font-weight: bold; margin-top: 2px;">نسبة الامتثال: <bdi dir="ltr">${complianceRate}%</bdi></div>
           </div>
-          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-top: 3px solid #ef4444; border-radius: 12px; padding: 12px 14px;">
-            <div style="font-size: 10.5px; color: #64748b; font-weight: 600;">متابعة وصيانة</div>
-            <div style="font-size: 22px; font-weight: 900; color: #991b1b; margin-top: 4px;">${followupCount + actionCount}</div>
+          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-top: 3px solid #ef4444; border-radius: 12px; padding: 11px 14px;">
+            <div style="font-size: 10px; color: #64748b; font-weight: 600;">متابعة وصيانة</div>
+            <div dir="ltr" style="font-size: 21px; font-weight: 900; color: #991b1b; margin-top: 3px; font-variant-numeric: tabular-nums;">${followupCount + actionCount}</div>
             <div style="font-size: 9.5px; color: #dc2626; font-weight: bold; margin-top: 2px;">${followupCount} متابعة • ${actionCount} صيانة</div>
           </div>
         </div>
 
-        <!-- جدول الجولات الميدانية المشمولة بالدورة -->
-        <div style="margin-bottom: 20px;">
-          <h3 style="margin: 0 0 10px 0; font-size: 13px; font-weight: 800; color: #0f172a;">
+        <div style="margin-bottom: 16px;">
+          <h3 style="margin: 0 0 8px 0; font-size: 12.5px; font-weight: 800; color: #0f172a;">
             📋 سجل جولات التدقيق الميداني المعتمدة بالدورة:
           </h3>
-          <table style="width: 100%; border-collapse: collapse; font-size: 11px; text-align: right;">
+          <table style="width: 100%; border-collapse: collapse; font-size: 10.5px; text-align: right;">
             <thead>
               <tr style="background: #f1f5f9; border-bottom: 2px solid #cbd5e1; color: #334155;">
-                <th style="padding: 8px 10px; font-weight: 800;">#</th>
-                <th style="padding: 8px 10px; font-weight: 800;">المعرض / الفرع</th>
-                <th style="padding: 8px 10px; font-weight: 800;">التاريخ</th>
-                <th style="padding: 8px 10px; font-weight: 800;">أخصائي الـ VM</th>
-                <th style="padding: 8px 10px; font-weight: 800;">الأقسام</th>
-                <th style="padding: 8px 10px; font-weight: 800;">حالة التنسيق</th>
+                <th style="padding: 7px 9px; font-weight: 800;">#</th>
+                <th style="padding: 7px 9px; font-weight: 800;">المعرض / الفرع</th>
+                <th style="padding: 7px 9px; font-weight: 800;">التاريخ</th>
+                <th style="padding: 7px 9px; font-weight: 800;">أخصائي الـ <bdi dir="ltr">VM</bdi></th>
+                <th style="padding: 7px 9px; font-weight: 800;">الأقسام</th>
+                <th style="padding: 7px 9px; font-weight: 800;">حالة التنسيق</th>
               </tr>
             </thead>
             <tbody>
@@ -1094,13 +1413,13 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
                 const fCount = sCount - rCount;
                 return `
                   <tr style="border-bottom: 1px solid #e2e8f0; background: ${i % 2 === 0 ? '#ffffff' : '#f8fafc'};">
-                    <td style="padding: 8px 10px; font-weight: bold; color: #64748b;">${i + 1}</td>
-                    <td style="padding: 8px 10px; font-weight: 800; color: #0f172a;">${escapeHtml(aud.branchName || 'معرض غير محدد')}</td>
-                    <td style="padding: 8px 10px; color: #475569;">${escapeHtml(aud.auditDate || '-')}</td>
-                    <td style="padding: 8px 10px; color: #0284c7; font-weight: 600;">${escapeHtml(aud.auditorName || '-')}</td>
-                    <td style="padding: 8px 10px; font-weight: bold;">${sCount} أقسام</td>
-                    <td style="padding: 8px 10px;">
-                      <span style="display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 9.5px; font-weight: bold; background: ${fCount === 0 ? '#dcfce7' : '#fef3c7'}; color: ${fCount === 0 ? '#166534' : '#92400e'}; border: 1px solid ${fCount === 0 ? '#86efac' : '#fde68a'};">
+                    <td dir="ltr" style="padding: 7px 9px; font-weight: bold; color: #64748b; font-variant-numeric: tabular-nums;">${i + 1}</td>
+                    <td style="padding: 7px 9px; font-weight: 800; color: #0f172a;">${wrapEnglishBidiHtml(aud.branchName || 'معرض غير محدد')}</td>
+                    <td dir="ltr" style="padding: 7px 9px; color: #475569; font-variant-numeric: tabular-nums;">${escapeHtml(aud.auditDate || '-')}</td>
+                    <td style="padding: 7px 9px; color: #0284c7; font-weight: 600;">${wrapEnglishBidiHtml(aud.auditorName || '-')}</td>
+                    <td style="padding: 7px 9px; font-weight: bold;">${sCount} أقسام</td>
+                    <td style="padding: 7px 9px;">
+                      <span style="display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 9px; font-weight: bold; background: ${fCount === 0 ? '#dcfce7' : '#fef3c7'}; color: ${fCount === 0 ? '#166534' : '#92400e'}; border: 1px solid ${fCount === 0 ? '#86efac' : '#fde68a'};">
                         ${fCount === 0 ? 'مكتمل ومعتمد ✅' : `${fCount} متابعة ⏳`}
                       </span>
                     </td>
@@ -1111,25 +1430,19 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
           </table>
         </div>
 
-        <!-- الملاحظات التنفيذية والملخص الميداني العام -->
-        <div style="background: #fdf6b2; border: 1px solid #facc15; border-radius: 12px; padding: 12px 16px; font-size: 11px; line-height: 1.6; color: #713f12;">
-          <strong style="display: block; margin-bottom: 3px; font-size: 11.5px; color: #854d0e;">💡 التوجيهات الميدانية العامة للدورة:</strong>
+        <div style="background: #fef9c3; border: 1px solid #facc15; border-radius: 12px; padding: 10px 15px; font-size: 10.5px; line-height: 1.55; color: #713f12;">
+          <strong style="display: block; margin-bottom: 2px; font-size: 11px; color: #854d0e;">💡 التوجيهات الميدانية العامة للدورة:</strong>
           تم إنجاز التعديلات الميدانية للجولات المسجلة أعلاه وفق معايير العلامة التجارية وقصص الألوان المعتمدة. يُلزم مدراء المعارض المعنيين بمتابعة المهام المفتوحة واستكمال النواقص خلال المدد المحددة.
         </div>
       </div>
 
-      <!-- تذييل صفحة الغلاف النظيف -->
-      <div style="border-top: 1px solid #e2e8f0; padding-top: 10px; display: flex; align-items: center; justify-content: space-between; font-size: 10px; color: #94a3b8;">
+      <div style="border-top: 1px solid #e2e8f0; padding-top: 8px; display: flex; align-items: center; justify-content: space-between; font-size: 9.5px; color: #94a3b8;">
         <span>${escCompanyName} • تقرير الدورة الشهرية الشامل</span>
         <span>صفحة 1</span>
       </div>
     `;
-
     renderRoot.appendChild(coverPage);
 
-    // =========================================================================
-    // الصفحات اللاحقة: تكملة جدول الجولات إن زادت عن 7 + تقارير الأقسام مع ترحيل الملاحظات الطويلة
-    // =========================================================================
     let pageNumber = 2;
 
     if (selectedAudits.length > 7) {
@@ -1139,8 +1452,8 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
         const tablePage = document.createElement('div');
         tablePage.className = 'bulk-pdf-page';
         tablePage.style.cssText = `
-          width: 1123px;
-          height: 794px;
+          width: ${A4_PDF_WIDTH_PX}px;
+          height: ${A4_PDF_HEIGHT_PX}px;
           box-sizing: border-box;
           padding: 20px 30px;
           background: #ffffff;
@@ -1160,7 +1473,7 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
                   <th style="padding: 8px 10px; font-weight: 800;">#</th>
                   <th style="padding: 8px 10px; font-weight: 800;">المعرض / الفرع</th>
                   <th style="padding: 8px 10px; font-weight: 800;">التاريخ</th>
-                  <th style="padding: 8px 10px; font-weight: 800;">أخصائي الـ VM</th>
+                  <th style="padding: 8px 10px; font-weight: 800;">أخصائي الـ <bdi dir="ltr">VM</bdi></th>
                   <th style="padding: 8px 10px; font-weight: 800;">الأقسام</th>
                   <th style="padding: 8px 10px; font-weight: 800;">حالة التنسيق</th>
                 </tr>
@@ -1175,10 +1488,10 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
                   const fCount = sCount - rCount;
                   return `
                     <tr style="border-bottom: 1px solid #e2e8f0; background: ${i % 2 === 0 ? '#ffffff' : '#f8fafc'};">
-                      <td style="padding: 8px 10px; font-weight: bold; color: #64748b;">${startRow + i + 1}</td>
-                      <td style="padding: 8px 10px; font-weight: 800; color: #0f172a;">${escapeHtml(aud.branchName || 'معرض غير محدد')}</td>
-                      <td style="padding: 8px 10px; color: #475569;">${escapeHtml(aud.auditDate || '-')}</td>
-                      <td style="padding: 8px 10px; color: #0284c7; font-weight: 600;">${escapeHtml(aud.auditorName || '-')}</td>
+                      <td dir="ltr" style="padding: 8px 10px; font-weight: bold; color: #64748b; font-variant-numeric: tabular-nums;">${startRow + i + 1}</td>
+                      <td style="padding: 8px 10px; font-weight: 800; color: #0f172a;">${wrapEnglishBidiHtml(aud.branchName || 'معرض غير محدد')}</td>
+                      <td dir="ltr" style="padding: 8px 10px; color: #475569; font-variant-numeric: tabular-nums;">${escapeHtml(aud.auditDate || '-')}</td>
+                      <td style="padding: 8px 10px; color: #0284c7; font-weight: 600;">${wrapEnglishBidiHtml(aud.auditorName || '-')}</td>
                       <td style="padding: 8px 10px; font-weight: bold;">${sCount} أقسام</td>
                       <td style="padding: 8px 10px;">
                         <span style="display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 9.5px; font-weight: bold; background: ${fCount === 0 ? '#dcfce7' : '#fef3c7'}; color: ${fCount === 0 ? '#166534' : '#92400e'}; border: 1px solid ${fCount === 0 ? '#86efac' : '#fde68a'};">
@@ -1203,21 +1516,24 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
     for (let audIdx = 0; audIdx < selectedAudits.length; audIdx++) {
       const aud = selectedAudits[audIdx];
       const sections = aud.sections || [];
-
       if (sections.length === 0) continue;
+
+      const audBranch = sanitizeCorporateText(aud.branchName, 'معرض تجزئة معتمد');
+      const audSpecialist = sanitizeCorporateText(aud.auditorName, 'أخصائي العرض المرئي');
+      const audDate = aud.auditDate || '-';
+      const escAudBranch = wrapEnglishBidiHtml(audBranch);
+      const escAudSpecialist = wrapEnglishBidiHtml(audSpecialist);
+      const escAudDate = escapeHtml(audDate);
 
       for (let sIdx = 0; sIdx < sections.length; sIdx++) {
         const sec = sections[sIdx];
-        const allJusts = getDynamicJustifications(sec);
-        const { firstSlice, remaining, contChunks } = packPdfSectionJustifications(allJusts, sec.checklist || []);
-
         const sectionPage = document.createElement('div');
         sectionPage.className = 'bulk-pdf-page';
         sectionPage.style.cssText = `
-          width: 1123px;
-          height: 794px;
+          width: ${A4_PDF_WIDTH_PX}px;
+          height: ${A4_PDF_HEIGHT_PX}px;
           box-sizing: border-box;
-          padding: 16px 24px;
+          padding: 14px 22px;
           background: #ffffff;
           display: flex;
           flex-direction: column;
@@ -1225,94 +1541,62 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
           align-items: stretch;
           position: relative;
           overflow: hidden;
-          page-break-before: always;
-          break-before: page;
-          page-break-inside: avoid;
-          break-inside: avoid;
         `;
-
-        const audBranch = sanitizeCorporateText(aud.branchName, 'معرض تجزئة معتمد');
-        const audSpecialist = sanitizeCorporateText(aud.auditorName, 'أخصائي العرض المرئي');
-        const audDate = aud.auditDate || '-';
-        const escAudBranch = escapeHtml(audBranch);
-        const escAudSpecialist = escapeHtml(audSpecialist);
-        const escAudDate = escapeHtml(audDate);
-
-        sectionPage.innerHTML = `
-          <!-- هيدر الجولة الميدانية بالأعلى -->
-          <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 2.5px solid #0f172a; padding-bottom: 9px; margin-bottom: 10px; width: 100%;">
-            <div style="display: flex; align-items: center; gap: 10px;">
-              <span style="background: #0f172a; color: #facc15; font-size: 10.5px; font-weight: 900; padding: 3px 8px; border-radius: 6px;">
-                الجولة #${audIdx + 1}
-              </span>
-              <div>
-                <h2 style="margin: 0; font-size: 15px; font-weight: 900; color: #0f172a;">
-                  ${escAudBranch}
-                </h2>
-                <div style="font-size: 9.5px; color: #64748b; margin-top: 1px; font-weight: 600;">
-                  التاريخ: <strong>${escAudDate}</strong>  |  الأخصائي: <strong>${escAudSpecialist}</strong>
-                </div>
-              </div>
-            </div>
-            <div style="text-align: left; font-size: 9.5px; font-weight: 800; color: #854d0e; background: #fef08a; border: 1px solid #facc15; padding: 2.5px 9px; border-radius: 6px;">
-              القسم ${sIdx + 1} من ${sections.length}
-            </div>
-          </div>
-
-          <div class="pdf-page-content-area" style="flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; width: 100%; min-height: 0; margin: auto 0;">
-            <div style="width: 100%; display: flex; flex-direction: column; justify-content: center; align-items: stretch; margin: auto 0; page-break-inside: avoid; break-inside: avoid;">
-              ${renderPdfSectionCardHtml(sec, sIdx + 1, true, false, false, firstSlice, remaining.length > 0)}
-            </div>
-          </div>
-
-          <div style="border-top: 1px solid #e2e8f0; padding-top: 8px; margin-top: 6px; display: flex; align-items: center; justify-content: space-between; font-size: 10px; color: #94a3b8; width: 100%;">
-            <span>${escAudBranch}</span>
-            <span>صفحة ${pageNumber++}</span>
-          </div>
-        `;
-
         renderRoot.appendChild(sectionPage);
 
-        if (contChunks.length > 0) {
-          let offset = firstSlice.length;
-          contChunks.forEach(chunk => {
-            const contPage = document.createElement('div');
-            contPage.className = 'bulk-pdf-page';
-            contPage.style.cssText = sectionPage.style.cssText;
-            contPage.innerHTML = `
-              <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 2.5px solid #0f172a; padding-bottom: 9px; margin-bottom: 10px; width: 100%;">
-                <div style="display: flex; align-items: center; gap: 10px;">
-                  <span style="background: #0f172a; color: #facc15; font-size: 10.5px; font-weight: 900; padding: 3px 8px; border-radius: 6px;">الجولة #${audIdx + 1}</span>
-                  <div>
-                    <h2 style="margin: 0; font-size: 15px; font-weight: 900; color: #0f172a;">${escAudBranch}</h2>
-                    <div style="font-size: 9.5px; color: #64748b; margin-top: 1px; font-weight: 600;">تتمة ملاحظات القسم ${sIdx + 1}</div>
+        const thisPageNo = pageNumber++;
+        const presets = [
+          { imgH: 420, stackedH: 205, justFontPt: 9.8, chipFontPt: 8.7 },
+          { imgH: 355, stackedH: 170, justFontPt: 9.2, chipFontPt: 8.2 },
+          { imgH: 295, stackedH: 140, justFontPt: 8.6, chipFontPt: 7.8 },
+          { imgH: 245, stackedH: 115, justFontPt: 8.0, chipFontPt: 7.4 },
+          { imgH: 195, stackedH: 92, justFontPt: 7.4, chipFontPt: 7.0 }
+        ];
+
+        for (const preset of presets) {
+          const cardHtml = renderPdfSectionCardHtml(sec, sIdx + 1, {
+            hasSignatures: false,
+            dimsMap,
+            overrideImgMaxH: preset.imgH,
+            overrideStackedMaxH: preset.stackedH,
+            justFontPtOverride: preset.justFontPt,
+            chipFontPtOverride: preset.chipFontPt
+          });
+          sectionPage.innerHTML = `
+            <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 2.5px solid #0f172a; padding-bottom: 7px; margin-bottom: 7px; width: 100%; flex-shrink: 0;">
+              <div style="display: flex; align-items: center; gap: 10px;">
+                <span style="background: #0f172a; color: #facc15; font-size: 10px; font-weight: 900; padding: 3px 8px; border-radius: 6px; white-space: nowrap;">
+                  الجولة #${audIdx + 1}
+                </span>
+                <div>
+                  <h2 style="margin: 0; font-size: 14.5px; font-weight: 900; color: #0f172a;">${escAudBranch}</h2>
+                  <div style="font-size: 9px; color: #64748b; margin-top: 1px; font-weight: 600;">
+                    التاريخ: <strong dir="ltr">${escAudDate}</strong>  |  الأخصائي: <strong>${escAudSpecialist}</strong>
                   </div>
                 </div>
-                <div style="text-align: left; font-size: 9.5px; font-weight: 800; color: #854d0e; background: #fef08a; border: 1px solid #facc15; padding: 2.5px 9px; border-radius: 6px;">القسم ${sIdx + 1} من ${sections.length}</div>
               </div>
-              <div class="pdf-page-content-area" style="flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: stretch; width: 100%; min-height: 0; margin: auto 0;">
-                ${renderPdfSectionContinuationHtml(sec, sIdx + 1, chunk, offset, '')}
+              <div style="text-align: left; font-size: 9px; font-weight: 800; color: #854d0e; background: #fef08a; border: 1px solid #facc15; padding: 2.5px 9px; border-radius: 6px; white-space: nowrap;">
+                القسم ${sIdx + 1} من ${sections.length}
               </div>
-              <div style="border-top: 1px solid #e2e8f0; padding-top: 8px; margin-top: 6px; display: flex; align-items: center; justify-content: space-between; font-size: 10px; color: #94a3b8; width: 100%;">
-                <span>${escAudBranch}</span>
-                <span>صفحة ${pageNumber++}</span>
-              </div>
-            `;
-            offset += chunk.length;
-            renderRoot.appendChild(contPage);
-          });
+            </div>
+            <div style="flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: stretch; width: 100%; min-height: 0;">
+              ${cardHtml}
+            </div>
+            <div style="border-top: 1px solid #e2e8f0; padding-top: 5px; margin-top: 4px; display: flex; align-items: center; justify-content: space-between; font-size: 9.5px; color: #94a3b8; width: 100%; flex-shrink: 0;">
+              <span>${escAudBranch}</span>
+              <span>صفحة ${thisPageNo}</span>
+            </div>
+          `;
+          if (sectionPage.scrollHeight <= A4_PDF_HEIGHT_PX) break;
         }
       }
     }
 
-    // =========================================================================
-    // الصفحة الأخيرة: الاعتمادات الختامية والتوصيات
-    // =========================================================================
     const finalPage = document.createElement('div');
     finalPage.className = 'bulk-pdf-page';
     finalPage.style.cssText = `
-      width: 1123px;
-      height: 794px;
+      width: ${A4_PDF_WIDTH_PX}px;
+      height: ${A4_PDF_HEIGHT_PX}px;
       box-sizing: border-box;
       padding: 20px 32px;
       background: #ffffff;
@@ -1321,44 +1605,39 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
       justify-content: space-between;
     `;
 
+    const bulkComplianceHtml = renderPdfComplianceFooterHtml(footerDisclaimer, showFooterCompliance);
+
     finalPage.innerHTML = `
       <div>
-        <div style="border-bottom: 3px solid #0f172a; padding-bottom: 14px; margin-bottom: 24px;">
+        <div style="border-bottom: 3px solid #0f172a; padding-bottom: 14px; margin-bottom: 22px;">
           <h2 style="margin: 0; font-size: 20px; font-weight: 900; color: #0f172a;">
-            الاعتمادات الختامية والتوصيات الشهرية (Monthly Sign-off)
+            الاعتمادات الختامية والتوصيات الشهرية (<bdi dir="ltr">Monthly Sign-off</bdi>)
           </h2>
           <p style="margin: 4px 0 0 0; font-size: 11.5px; color: #64748b;">
             خاتمة الدورة الشهرية لتقارير العرض المرئي والتنسيق التجاري
           </p>
         </div>
 
-        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 14px; padding: 18px; margin-bottom: 24px;">
+        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 14px; padding: 18px; margin-bottom: 22px;">
           <h4 style="margin: 0 0 10px 0; font-size: 13px; font-weight: 800; color: #0f172a;">
             📊 خلاصة الحوكمة ومتابعة الأداء الشهري:
           </h4>
           <ul style="margin: 0; padding-right: 20px; font-size: 11.5px; color: #334155; line-height: 1.8;">
             <li>تم توثيق ما مجموعه <strong>${totalSections} قسماً</strong> ميدانياً عبر <strong>${selectedAudits.length} جولات تدقيق</strong> شملت <strong>${branchesSet.size} معارض</strong>.</li>
-            <li>حققت الدورة نسبة معالجة فورية للملاحظات بلغت <strong>${complianceRate}%</strong> بمجموع <strong>${resolvedCount} قسماً</strong> تم تصحيحه وفق المعايير المعتمدة.</li>
+            <li>حققت الدورة نسبة معالجة فورية للملاحظات بلغت <strong dir="ltr">${complianceRate}%</strong> بمجموع <strong>${resolvedCount} قسماً</strong> تم تصحيحه وفق المعايير المعتمدة.</li>
             <li>يتبقى <strong>${followupCount} مهام متابعة</strong> تتطلب إشراف مدراء المعارض، و<strong>${actionCount} طلبات صيانة</strong> تحت متابعة الفريق الهندسي.</li>
-            <li>يُعتمد هذا الملف كمرجع رسمي لتقييم معايير الـ VM بالمعارض للدورة المنتهية.</li>
+            <li>يُعتمد هذا الملف كمرجع رسمي لتقييم معايير الـ <bdi dir="ltr">VM</bdi> بالمعارض للدورة المنتهية.</li>
           </ul>
         </div>
 
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 30px;">
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 20px;">
           <div style="background: #ffffff; border: 1.5px solid #cbd5e1; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; justify-content: space-between;">
             <div>
-              <div style="font-weight: 800; font-size: 12px; color: #0f172a; margin-bottom: 2px;">
-                العرض المرئي والتنسيق التجاري
-              </div>
-              <div style="font-size: 10px; color: #64748b; margin-bottom: 12px;">
-                Head of Visual Merchandising
-              </div>
-              <div style="font-size: 11px; color: #334155; margin-bottom: 8px;">
-                الاسم: <strong>فريق إشراف الـ VM المركزي</strong>
-              </div>
+              <div style="font-weight: 800; font-size: 12px; color: #0f172a; margin-bottom: 2px;">العرض المرئي والتنسيق التجاري</div>
+              <div dir="ltr" style="font-size: 10px; color: #64748b; margin-bottom: 10px; text-align: right;">Head of Visual Merchandising</div>
+              <div style="font-size: 11px; color: #334155; margin-bottom: 8px;">الاسم: <strong>فريق إشراف الـ <bdi dir="ltr">VM</bdi> المركزي</strong></div>
             </div>
-            <!-- صندوق التوقيع والاعتماد الفسيح -->
-            <div style="height: 52px; border: 1.5px dashed #94a3b8; border-radius: 8px; background: #f8fafc; display: flex; align-items: flex-end; justify-content: space-between; padding: 6px 10px; font-size: 9.5px; color: #64748b;">
+            <div style="height: 50px; border: 1.5px dashed #94a3b8; border-radius: 8px; background: #f8fafc; display: flex; align-items: flex-end; justify-content: space-between; padding: 6px 10px; font-size: 9.5px; color: #64748b;">
               <span>الاعتماد والتوقيع الرسمي</span>
               <span>................................................</span>
             </div>
@@ -1366,34 +1645,27 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
 
           <div style="background: #ffffff; border: 1.5px solid #cbd5e1; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; justify-content: space-between;">
             <div>
-              <div style="font-weight: 800; font-size: 12px; color: #0f172a; margin-bottom: 2px;">
-                إدارة العمليات وتشغيل المعارض
-              </div>
-              <div style="font-size: 10px; color: #64748b; margin-bottom: 12px;">
-                Retail Operations Director
-              </div>
-              <div style="font-size: 11px; color: #334155; margin-bottom: 8px;">
-                الاسم: <strong>إدارة تشغيل قطاع التجزئة</strong>
-              </div>
+              <div style="font-weight: 800; font-size: 12px; color: #0f172a; margin-bottom: 2px;">إدارة العمليات وتشغيل المعارض</div>
+              <div dir="ltr" style="font-size: 10px; color: #64748b; margin-bottom: 10px; text-align: right;">Retail Operations Director</div>
+              <div style="font-size: 11px; color: #334155; margin-bottom: 8px;">الاسم: <strong>إدارة تشغيل قطاع التجزئة</strong></div>
             </div>
-            <!-- صندوق الختم والاعتماد الفسيح -->
-            <div style="height: 52px; border: 1.5px dashed #94a3b8; border-radius: 8px; background: #f8fafc; display: flex; align-items: center; justify-content: center; padding: 6px 10px; font-size: 9.5px; color: #64748b; text-align: center;">
+            <div style="height: 50px; border: 1.5px dashed #94a3b8; border-radius: 8px; background: #f8fafc; display: flex; align-items: center; justify-content: center; padding: 6px 10px; font-size: 9.5px; color: #64748b; text-align: center;">
               <span>مكان الختم الرسمي لإدارة العمليات والتشغيل</span>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- تذييل الصفحة الأخيرة -->
-      <div style="border-top: 1px solid #e2e8f0; padding-top: 10px; display: flex; align-items: center; justify-content: space-between; font-size: 10px; color: #94a3b8;">
-        <span>${escCompanyName} • ختام تقرير الدورة الشهرية</span>
-        <span>صفحة ${pageNumber}</span>
+      <div style="width: 100%; border-top: 1px solid #e2e8f0; padding-top: 8px;">
+        <div style="display: flex; align-items: center; justify-content: space-between; font-size: 10px; color: #94a3b8;">
+          <span>${escCompanyName} • ختام تقرير الدورة الشهرية</span>
+          <span>صفحة ${pageNumber}</span>
+        </div>
+        ${bulkComplianceHtml}
       </div>
     `;
-
     renderRoot.appendChild(finalPage);
 
-    // التقاط كل صفحة مستقلاً عبر html2canvas
     const pages = renderRoot.querySelectorAll('.bulk-pdf-page');
     const pdf = new jsPDF({
       orientation: 'landscape',
@@ -1428,7 +1700,6 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
 
     pdf.save(fileName);
     showToast(`🎉 تم تحميل تقرير الدورة الشهرية المجمع بنجاح: ${fileName}`, 'success');
-
   } catch (err) {
     console.error('exportBulkMonthlyAuditPdf error:', err);
     showToast(`حدث خطأ أثناء تصدير التقرير الشهري المجمع: ${err.message}`, 'error');
@@ -1440,7 +1711,7 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
       btn.disabled = false;
       btn.innerHTML = originalBtnHtml;
       if (window.lucide && typeof window.lucide.createIcons === 'function') {
-        try { window.lucide.createIcons(); } catch(e){}
+        try { window.lucide.createIcons(); } catch (e) {}
       }
     }
   }

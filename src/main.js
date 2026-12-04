@@ -1,6 +1,6 @@
 /**
  * SAMX-VM Main Controller & Boot Layer
- * Version: 1.7.9
+ * Version: 1.7.10
  * Architecture: ES Modules Coordinator
  */
 
@@ -119,6 +119,7 @@ import {
   renderVisitSummary,
   renderExecutiveMatrixPage,
   fitMatrixToSinglePage,
+  relocatePrintFooterDisclaimer,
   isNegativeOrUnappliedFinding,
   sanitizeSectionTitle,
   analyzeSectionSemantics,
@@ -3749,6 +3750,7 @@ export function toggleReportFooter(show = null) {
       signatureSection.classList.add('hidden', 'no-print', 'is-hidden-print');
     }
   }
+  relocatePrintFooterDisclaimer();
 }
 
 // التحكم في ظهور عبارة الاعتماد السفلية بالتقرير
@@ -4363,6 +4365,8 @@ export function printReport() {
   renderPrintSections();
   toggleReportFooter();
   toggleReadinessScore();
+  relocatePrintFooterDisclaimer();
+  fitMatrixToSinglePage();
   const cleanBranch = (currentAudit.branchName || 'تقرير_VM').replace(/[/\\?%*:|"<>]/g, '_');
   const cleanDate = (currentAudit.auditDate || '').replace(/[/\\?%*:|"<>]/g, '_');
   const originalTitle = document.title;

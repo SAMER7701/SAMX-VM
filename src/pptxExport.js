@@ -1,8 +1,10 @@
 /**
  * SAMX-VM PowerPoint Export Engine (.pptx)
- * Version: 1.7.9
+ * Version: 1.7.10
  * Architecture: Client-Side Native Presentation Generator
- * Generates fully editable, executive 16:9 widescreen and A4 Landscape slides for store audit reports.
+ * Generates fully editable A4 Landscape and 16:9 widescreen executive slides matching PDF layout,
+ * Cairo BiDi typography, tight adaptive image frames, M2 Executive Matrix, 1-slide Summary,
+ * 1-slide-per-Section (zero continuation overflow), and bottom-anchored compliance footer.
  */
 
 import pptxgen from 'pptxgenjs';
@@ -56,7 +58,7 @@ function getUnifiedStatusMeta(sec) {
 }
 
 /**
- * تقسيم نص واحد طويل إلى أجزاء مترابطة دون قطع الكلمات لمنع التجاوز داخل صناديق PowerPoint
+ * تقسيم نص واحد طويل إلى أجزاء مترابطة دون قطع الكلمات (محفوظة للتوافق الخارجي فقط)
  */
 export function splitLongPptxText(text, maxChars = 140) {
   const clean = String(text || '').replace(/\s+/g, ' ').trim();
@@ -86,9 +88,6 @@ export function splitLongPptxText(text, maxChars = 140) {
   return chunks;
 }
 
-/**
- * تقسيم مصفوفة بنود إلى صفحات/شرائح حسب الحد الأقصى للبنود والأحرف لمنع اقتصاص النصوص الطويلة
- */
 export function paginatePptxItems(items, maxItems = 7, maxChars = 750) {
   if (!Array.isArray(items) || items.length === 0) return [];
   const pages = [];
@@ -109,48 +108,10 @@ export function paginatePptxItems(items, maxItems = 7, maxChars = 750) {
   return pages;
 }
 
-export function expandPptxDetailLines(lines, maxCharsPerLine = 150) {
-  if (!Array.isArray(lines) || lines.length === 0) return [];
-  const expanded = [];
-  for (const ln of lines) {
-    const textParts = splitLongPptxText(ln.text || '', maxCharsPerLine);
-    if (textParts.length <= 1) {
-      expanded.push(ln);
-    } else {
-      textParts.forEach((part, idx) => {
-        expanded.push({
-          ...ln,
-          label: idx === 0 ? (ln.label || '') : '',
-          text: idx === 0 ? part : `↳ ${part}`
-        });
-      });
-    }
-  }
-  return expanded;
+export function expandPptxDetailLines(lines) {
+  return Array.isArray(lines) ? lines.slice() : [];
 }
 
-function paginatePptxDetailLineObjects(lines, maxLines = 10, maxChars = 900, maxCharsPerLine = 180) {
-  const expanded = expandPptxDetailLines(lines, maxCharsPerLine);
-  const pages = [];
-  let current = [];
-  let chars = 0;
-  for (const ln of expanded) {
-    const len = (ln.label ? ln.label.length : 0) + (ln.text ? ln.text.length : 0) + 24;
-    if (current.length > 0 && (current.length >= maxLines || (chars + len) > maxChars)) {
-      pages.push(current);
-      current = [];
-      chars = 0;
-    }
-    current.push(ln);
-    chars += len;
-  }
-  if (current.length > 0) pages.push(current);
-  return pages;
-}
-
-/**
- * تجميع عناصر تفاصيل القسم (المعايير + التكليف + المبررات الميدانية) في قائمة أسطر مهيكلة قابلة للتقسيم
- */
 export function collectSectionDetailLines(sec) {
   const statusMeta = getUnifiedStatusMeta(sec);
   const statuses = getSectionStatuses(sec);
@@ -204,218 +165,8 @@ export function collectSectionDetailLines(sec) {
   return lines;
 }
 
-function detailLinesToRichText(lines, baseFontSize = 9.5) {
-  const parts = [];
-  lines.forEach((ln, idx) => {
-    const suffix = idx < lines.length - 1 ? '\n' : '';
-    if (ln.kind === 'checklist') {
-      if (ln.label) {
-        parts.push({ text: `${ln.label}\n`, options: { bold: true, color: 'B45309', fontSize: baseFontSize } });
-      }
-      parts.push({ text: `${ln.text}${suffix}`, options: { color: '334155', fontSize: baseFontSize - 0.5 } });
-    } else if (ln.kind === 'action') {
-      parts.push({ text: ln.label, options: { bold: true, color: ln.isAction ? 'DC2626' : 'D97706', fontSize: baseFontSize } });
-      parts.push({ text: `${ln.text}${suffix}`, options: { bold: true, color: '0F172A', fontSize: baseFontSize - 0.5 } });
-    } else {
-      if (ln.label) {
-        parts.push({ text: `${ln.label}\n`, options: { bold: true, color: '0F172A', fontSize: baseFontSize } });
-      }
-      parts.push({ text: `${ln.text}${suffix}`, options: { color: '475569', fontSize: baseFontSize - 0.5 } });
-    }
-  });
-  return parts;
-}
-
 /**
- * توليد شرائح ملخص الزيارة التنفيذي المرقم لمنع أي اقتصاص عند وجود بنود كثيرة أو نصوص طويلة
- */
-function addVisitSummaryPptxSlides(pres, { slideW, slideH, branchName, summaryPoints, maxPerSlide = 7 }) {
-  if (!Array.isArray(summaryPoints) || summaryPoints.length === 0) return;
-  const maxItemChars = slideW > 11 ? 190 : 140;
-  const expandedPoints = [];
-  summaryPoints.forEach((pt, idx) => {
-    const cleaned = cleanSummaryPointText ? cleanSummaryPointText(pt) : String(pt || '');
-    const parts = splitLongPptxText(cleaned, maxItemChars);
-    parts.forEach((part, partIdx) => {
-      expandedPoints.push({
-        numLabel: partIdx === 0 ? `${idx + 1}. ` : '↳ ',
-        text: part
-      });
-    });
-  });
-
-  const chunks = [];
-  let current = [];
-  let chars = 0;
-  const maxSlideChars = slideW > 11 ? 920 : 680;
-  for (const item of expandedPoints) {
-    const len = item.text.length + 40;
-    if (current.length > 0 && (current.length >= maxPerSlide || (chars + len) > maxSlideChars)) {
-      chunks.push(current);
-      current = [];
-      chars = 0;
-    }
-    current.push(item);
-    chars += len;
-  }
-  if (current.length > 0) chunks.push(current);
-  const contentW = slideW - 1.0;
-
-  chunks.forEach((chunk, cIdx) => {
-    const slide = pres.addSlide();
-    slide.background = { color: 'F8FAFC' };
-
-    slide.addShape(pres.ShapeType.roundRect, {
-      x: 0.5,
-      y: 0.3,
-      w: contentW,
-      h: 0.75,
-      rectRadius: 0.08,
-      fill: { color: '0F172A' },
-      line: { color: 'EAB308', width: 1 }
-    });
-
-    const pageNote = chunks.length > 1 ? ` (${cIdx + 1}/${chunks.length})` : '';
-    slide.addText(`⭐ ملخص إنجازات وتعديلات الزيارة الميدانية${pageNote}`, {
-      x: 0.7,
-      y: 0.3,
-      w: contentW - 0.4,
-      h: 0.75,
-      fontSize: 14,
-      fontFace: 'Arial',
-      bold: true,
-      color: 'FACC15',
-      align: 'right',
-      valign: 'middle',
-      rtlMode: true
-    });
-
-    const cardY = 1.2;
-    const cardH = slideH - 1.7;
-    slide.addShape(pres.ShapeType.roundRect, {
-      x: 0.5,
-      y: cardY,
-      w: contentW,
-      h: cardH,
-      rectRadius: 0.08,
-      fill: { color: 'FFFFFF' },
-      line: { color: 'CBD5E1', width: 1.2 }
-    });
-
-    const parts = [];
-    chunk.forEach((pt, idx) => {
-      parts.push({
-        text: pt.numLabel,
-        options: { bold: true, color: 'B45309', fontSize: 10.5 }
-      });
-      parts.push({
-        text: `${pt.text}${idx < chunk.length - 1 ? '\n\n' : ''}`,
-        options: { color: '1E293B', fontSize: 10.5 }
-      });
-    });
-
-    slide.addText(parts, {
-      x: 0.75,
-      y: cardY + 0.18,
-      w: contentW - 0.5,
-      h: cardH - 0.36,
-      align: 'right',
-      valign: 'top',
-      rtlMode: true
-    });
-
-    slide.addText(`${branchName}  |  ملخص الزيارة الميدانية (${cIdx + 1}/${chunks.length})`, {
-      x: 0.5,
-      y: slideH - 0.35,
-      w: contentW,
-      h: 0.25,
-      fontSize: 8.5,
-      fontFace: 'Arial',
-      color: '94A3B8',
-      align: 'center',
-      rtlMode: true
-    });
-  });
-}
-
-/**
- * توليد شرائح تتمة المعايير والملاحظات الميدانية الطويلة للقسم عند تجاوز سعة صندوق الشريحة الأساسية
- */
-function addSectionNotesContinuationSlides(pres, { slideW, slideH, sec, secNum, branchName, remainingLines }) {
-  if (!Array.isArray(remainingLines) || remainingLines.length === 0) return;
-  const maxLines = slideW > 11 ? 12 : 8;
-  const maxChars = slideW > 11 ? 1050 : 680;
-  const lineChunks = paginatePptxDetailLineObjects(remainingLines, maxLines, maxChars, slideW > 11 ? 190 : 140);
-
-  lineChunks.forEach((chunkLines, cIdx) => {
-
-    const slide = pres.addSlide();
-    slide.background = { color: 'F8FAFC' };
-    const contentW = slideW - 1.0;
-
-    slide.addShape(pres.ShapeType.roundRect, {
-      x: 0.5,
-      y: 0.3,
-      w: contentW,
-      h: 0.75,
-      rectRadius: 0.08,
-      fill: { color: '0F172A' },
-      line: { color: '1E293B', width: 1 }
-    });
-
-    slide.addText(`#${secNum} ${sec.title || `القسم ${secNum}`} — تتمة المعايير والملاحظات (${cIdx + 1}/${lineChunks.length})`, {
-      x: 0.7,
-      y: 0.3,
-      w: contentW - 0.4,
-      h: 0.75,
-      fontSize: 13.5,
-      fontFace: 'Arial',
-      bold: true,
-      color: 'FACC15',
-      align: 'right',
-      valign: 'middle',
-      rtlMode: true
-    });
-
-    const boxY = 1.2;
-    const boxH = slideH - 1.7;
-    slide.addShape(pres.ShapeType.roundRect, {
-      x: 0.5,
-      y: boxY,
-      w: contentW,
-      h: boxH,
-      rectRadius: 0.08,
-      fill: { color: 'FFFFFF' },
-      line: { color: 'CBD5E1', width: 1.2 }
-    });
-
-    slide.addText(detailLinesToRichText(chunkLines, slideW > 11 ? 10.5 : 10), {
-      x: 0.75,
-      y: boxY + 0.16,
-      w: contentW - 0.5,
-      h: boxH - 0.32,
-      align: 'right',
-      valign: 'top',
-      rtlMode: true
-    });
-
-    slide.addText(`${branchName}  |  تتمة تفاصيل القسم #${secNum}`, {
-      x: 0.5,
-      y: slideH - 0.35,
-      w: contentW,
-      h: 0.25,
-      fontSize: 8.5,
-      fontFace: 'Arial',
-      color: '94A3B8',
-      align: 'center',
-      rtlMode: true
-    });
-  });
-}
-
-/**
- * دالة مساعدة لتحويل أي رابط صورة (URL) إلى Base64 عبر Canvas
- * لضمان التضمين المحلي السليم وتفادي قيود CORS وأخطاء pptxgenjs
+ * تحويل رابط صورة (URL / Blob) إلى Data URL عالي الدقة مع الحفاظ على صيغة PNG الشفافة عند الحاجة
  */
 function fetchImageAsBase64(url) {
   return new Promise((resolve) => {
@@ -431,14 +182,17 @@ function fetchImageAsBase64(url) {
           const ctx = canvas.getContext('2d');
           if (!ctx) return resolve(null);
           ctx.drawImage(img, 0, 0);
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+          const prefersPng = /\.png(\?|#|$)/i.test(url) || url.startsWith('data:image/png');
+          const dataUrl = prefersPng
+            ? canvas.toDataURL('image/png')
+            : canvas.toDataURL('image/jpeg', 0.94);
           resolve(dataUrl);
         } catch (e) {
           resolve(null);
         }
       };
       img.onerror = () => resolve(null);
-      setTimeout(() => resolve(null), 2500);
+      setTimeout(() => resolve(null), 3000);
       img.src = url;
     } catch (e) {
       resolve(null);
@@ -447,8 +201,7 @@ function fetchImageAsBase64(url) {
 }
 
 /**
- * تجهيز كائن الصورة المتوافق تماماً مع معايير مكتبة pptxgenjs
- * يعالج مشكلة: ERROR: Image `data` value lacks a base64 header!
+ * تجهيز كائن الصورة المتوافق تماماً مع مكتبة pptxgenjs
  */
 async function preparePptxImage(src) {
   if (!src || typeof src !== 'string') return null;
@@ -457,10 +210,8 @@ async function preparePptxImage(src) {
     return null;
   }
 
-  // 1. إذا كانت الصورة بصيغة Data URL أو تحتوي على base64
   if (trimmed.toLowerCase().includes('base64,')) {
     let clean = trimmed;
-    // إذا كانت تبدأ بـ data:image/... نتأكد من صحتها
     if (!clean.includes('image/')) {
       const parts = clean.split('base64,');
       clean = `image/jpeg;base64,${parts[1] || ''}`;
@@ -468,7 +219,6 @@ async function preparePptxImage(src) {
     return { data: clean };
   }
 
-  // 2. إذا كانت نص Base64 خام بدون ترويسة
   if (trimmed.length > 100 && /^[A-Za-z0-9+/=_\-\r\n\s]+$/.test(trimmed)) {
     const raw = trimmed.replace(/[\r\n\s]/g, '');
     let mime = 'image/jpeg';
@@ -478,13 +228,11 @@ async function preparePptxImage(src) {
     return { data: `image/${mime.split('/')[1]};base64,${raw}` };
   }
 
-  // 3. إذا كانت رابط (HTTP/HTTPS/Blob/Relative)
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('blob:') || trimmed.startsWith('/')) {
     const base64Data = await fetchImageAsBase64(trimmed);
     if (base64Data && base64Data.toLowerCase().includes('base64,')) {
       return { data: base64Data };
     }
-    // في حال كانت رابط خارجي ولم نتمكن من تحويلها لـ base64، نمررها كـ path وليس data
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
       return { path: trimmed };
     }
@@ -494,7 +242,547 @@ async function preparePptxImage(src) {
 }
 
 /**
- * الدالة الرئيسية لتوليد وتحميل ملف PowerPoint (.pptx)
+ * بناء عرض PowerPoint بمقاس شاشات الاجتماعات (16:9 — 10" × 5.625")
+ * مطابق للغة البصرية المعتمدة: خط Cairo، BiDi نظيف، ملخص في شريحة واحدة،
+ * مصفوفة M2 في شريحة واحدة، وشريحة واحدة لكل قسم بدون أي شرائح تتمة أو إطارات رمادية فارغة.
+ */
+export async function buildAuditPptx16x9Presentation(auditData = currentAudit, brandingInput = null, options = {}) {
+  const audit = auditData || {};
+  const sections = Array.isArray(audit.sections) ? audit.sections : [];
+  const branding = {
+    ...DEFAULT_BRANDING,
+    ...(brandingInput || getBrandingSettings())
+  };
+
+  const W16 = 10.0;
+  const H16 = 5.625;
+  const MX = 0.34;
+  const TOP = 0.18;
+  const CW = W16 - MX * 2; // 9.32"
+  const FOOTER_H = 0.30;
+
+  const companyName = branding.companyName || DEFAULT_BRANDING.companyName || 'SAMX-VM';
+  const companySubtitle = branding.companySubtitle || DEFAULT_BRANDING.companySubtitle || 'العرض المرئي والتنسيق التجاري';
+  const footerDisclaimer = (branding.footerDisclaimer || '').trim();
+  const showFooterCompliance = branding.showFooterCompliance !== false && footerDisclaimer.length > 0;
+
+  const branchName = sanitizeCorporateText(audit.branchName, 'معرض غير محدد');
+  const auditorName = sanitizeCorporateText(audit.auditorName, 'أخصائي العرض المرئي');
+  const auditDate = audit.auditDate || new Date().toISOString().split('T')[0];
+  const auditWeek = audit.auditWeek || (audit.weekNumber ? `الأسبوع ${audit.weekNumber}` : '');
+
+  let showReadinessScore = true;
+  if (typeof options.showReadinessScore === 'boolean') {
+    showReadinessScore = options.showReadinessScore;
+  } else if (typeof document !== 'undefined' && document.getElementById('toggle-readiness-score')) {
+    showReadinessScore = document.getElementById('toggle-readiness-score').checked;
+  } else if (typeof localStorage !== 'undefined') {
+    showReadinessScore = localStorage.getItem('samx_show_readiness_score') !== 'false';
+  }
+
+  const scoreResult = calculateReadinessScore(audit);
+  const scoreColors = getReadinessBadgeColors(scoreResult, sections.length > 0);
+  const scoreTextDisplay = sections.length === 0 ? '—' : (scoreResult.text || `${scoreResult.percent}%`);
+
+  const primaryLogoSrc = (branding.logoData && branding.logoData !== '/assets/alshiak_logo_2x.png')
+    ? branding.logoData
+    : ALSHIAK_LOGO_BASE64;
+  let logoObj = await preparePptxImageWithMeta(primaryLogoSrc);
+  if (!logoObj && primaryLogoSrc !== ALSHIAK_LOGO_BASE64) {
+    logoObj = await preparePptxImageWithMeta(ALSHIAK_LOGO_BASE64);
+  }
+
+  const visitSummaryPoints = getEffectiveVisitSummary(audit)
+    .map(pt => stabilizeBidiForPptx(cleanSummaryPointText ? cleanSummaryPointText(pt) : pt))
+    .filter(Boolean);
+
+  let showMatrixPage = true;
+  if (typeof options.showMatrixPage === 'boolean') {
+    showMatrixPage = options.showMatrixPage;
+  } else if (typeof localStorage !== 'undefined') {
+    showMatrixPage = localStorage.getItem('samx_show_matrix_page') !== 'false';
+  }
+
+  const { strengthsList, pendingList } = buildMatrixDatasets(sections);
+
+  const sectionPlans = [];
+  for (let i = 0; i < sections.length; i++) {
+    const sec = sections[i];
+    const plan = prepareSectionPlanA4(sec, i, { maxPanelH: 2.18, minPanelH: 1.18 });
+    const beforeImgObj = await preparePptxImageWithMeta(sec.beforeImg);
+    const afterImgObj = await preparePptxImageWithMeta(sec.afterImg);
+    sectionPlans.push({ ...plan, beforeImgObj, afterImgObj });
+  }
+
+  const lastSlideTag = sectionPlans.length > 0
+    ? `sec:${sectionPlans.length - 1}`
+    : (showMatrixPage ? 'matrix:0' : 'summary:0');
+
+  const PptxConstructor = typeof pptxgen === 'function' ? pptxgen : (pptxgen.default || pptxgen);
+  const pres = new PptxConstructor();
+  pres.layout = 'LAYOUT_16x9';
+  pres.rtlMode = true;
+  pres.theme = { headFontFace: PPTX_FONT_A4, bodyFontFace: PPTX_FONT_A4 };
+  pres.title = `${companyName} Audit (16:9) - ${branchName}`;
+  pres.subject = 'Visual Merchandising Field Audit Report (16:9)';
+  pres.author = auditorName;
+  pres.company = companyName;
+
+  const drawFooter16 = (slide) => {
+    if (!showFooterCompliance || !footerDisclaimer) return;
+    const lineY = H16 - 0.34;
+    slide.addShape('line', {
+      x: MX,
+      y: lineY,
+      w: CW,
+      h: 0,
+      line: { color: C_A4.SLATE_200, width: 0.8 }
+    });
+    slide.addText(buildBidiRunsA4(footerDisclaimer, { fontSize: 7.8, color: C_A4.SLATE_500 }), {
+      x: MX,
+      y: lineY + 0.03,
+      w: CW,
+      h: 0.25,
+      align: 'center',
+      valign: 'middle',
+      inset: 0,
+      rtlMode: true
+    });
+  };
+
+  // 1. الشريحة الأولى (Summary): الهيدر المؤسسي + ملخص الزيارة كاملاً في شريحة واحدة
+  const s1 = pres.addSlide();
+  s1.background = { color: C_A4.WHITE };
+  const s1IsLast = (lastSlideTag === 'summary:0');
+  const s1Bottom = H16 - (s1IsLast && showFooterCompliance ? FOOTER_H + 0.08 : 0.16);
+
+  const rightEdge = W16 - MX;
+  const badgeLabel = `${companyName}  |  تدقيق أسبوعي`;
+  const badgeW16 = measurePillWidthIn(badgeLabel, 8.0, 0.32, 1.40, 3.2);
+  s1.addShape(pres.ShapeType.roundRect, {
+    x: rightEdge - badgeW16,
+    y: TOP,
+    w: badgeW16,
+    h: 0.22,
+    rectRadius: 0.11,
+    fill: { color: C_A4.SLATE_900 },
+    line: { color: C_A4.SLATE_800, width: 0.7 }
+  });
+  s1.addText([
+    ...buildBidiRunsA4(companyName, { fontSize: 8.0, bold: true, color: C_A4.AMBER_400, rtlMode: true }),
+    { text: '  |  ', options: { fontFace: PPTX_FONT_A4, fontSize: 7.8, color: C_A4.SLATE_400, lang: 'ar-SA', rtlMode: true } },
+    { text: 'تدقيق أسبوعي', options: { fontFace: PPTX_FONT_A4, fontSize: 7.8, bold: true, color: C_A4.SLATE_200, lang: 'ar-SA', rtlMode: true } }
+  ], {
+    x: rightEdge - badgeW16 + 0.03,
+    y: TOP,
+    w: badgeW16 - 0.06,
+    h: 0.22,
+    align: 'center',
+    valign: 'middle',
+    inset: 0,
+    wrap: false,
+    rtlMode: true
+  });
+
+  s1.addText(buildBidiRunsA4(branchName, { fontSize: 13.5, bold: true, color: C_A4.SLATE_950 }), {
+    x: 6.45,
+    y: TOP + 0.25,
+    w: rightEdge - 6.45,
+    h: 0.32,
+    align: 'right',
+    valign: 'middle',
+    inset: 0,
+    rtlMode: true
+  });
+  s1.addText(buildBidiRunsA4(companySubtitle, { fontSize: 8.8, bold: true, color: C_A4.SLATE_700 }), {
+    x: 6.45,
+    y: TOP + 0.58,
+    w: rightEdge - 6.45,
+    h: 0.20,
+    align: 'right',
+    valign: 'middle',
+    inset: 0,
+    rtlMode: true
+  });
+
+  if (logoObj) {
+    const lBox = fitContainBox(3.85, TOP + 0.06, 2.30, 0.80, logoObj.naturalW, logoObj.naturalH);
+    try {
+      s1.addImage({ ...(logoObj.data ? { data: logoObj.data } : { path: logoObj.path }), x: lBox.x, y: lBox.y, w: lBox.w, h: lBox.h });
+    } catch (_) {}
+  }
+
+  const metaW = 3.25;
+  const metaH = showReadinessScore ? 1.04 : 0.84;
+  s1.addShape(pres.ShapeType.roundRect, {
+    x: MX,
+    y: TOP,
+    w: metaW,
+    h: metaH,
+    rectRadius: 0.07,
+    fill: { color: C_A4.SLATE_50 },
+    line: { color: C_A4.SLATE_300, width: 0.85 }
+  });
+  const metaItems16 = [
+    { label: 'المعرض:', val: branchName, ltr: false },
+    { label: 'الأخصائي:', val: auditorName, ltr: false },
+    { label: 'التاريخ:', val: auditDate, ltr: true },
+    { label: 'الأقسام:', val: `${sections.length} أقسام`, pill: { bg: C_A4.AMBER_100, border: C_A4.AMBER_300, text: C_A4.AMBER_800 } }
+  ];
+  metaItems16.forEach((mr, rIdx) => {
+    const ry = TOP + 0.05 + rIdx * 0.19;
+    s1.addText(buildBidiRunsA4(mr.label, { fontSize: 7.6, bold: true, color: C_A4.SLATE_700 }), {
+      x: MX + metaW - 0.96, y: ry, w: 0.86, h: 0.17, align: 'right', valign: 'middle', inset: 0, rtlMode: true
+    });
+    if (mr.pill) {
+      const pw = measurePillWidthIn(mr.val, 7.5, 0.22, 0.72, 1.35);
+      s1.addShape(pres.ShapeType.roundRect, {
+        x: MX + 0.10, y: ry + 0.01, w: pw, h: 0.155, rectRadius: 0.04, fill: { color: mr.pill.bg }, line: { color: mr.pill.border, width: 0.65 }
+      });
+      s1.addText(buildBidiRunsA4(mr.val, { fontSize: 7.4, bold: true, color: mr.pill.text }), {
+        x: MX + 0.10, y: ry + 0.01, w: pw, h: 0.155, align: 'center', valign: 'middle', inset: 0, wrap: false, rtlMode: true
+      });
+    } else {
+      s1.addText(buildBidiRunsA4(mr.val, { fontSize: 7.8, bold: true, color: C_A4.SLATE_950, rtlMode: !mr.ltr }), {
+        x: MX + 0.10, y: ry, w: metaW - 1.12, h: 0.17, align: 'left', valign: 'middle', inset: 0, rtlMode: !mr.ltr
+      });
+    }
+  });
+  if (showReadinessScore) {
+    const sy = TOP + 0.82;
+    s1.addText(buildBidiRunsA4('الجاهزية:', { fontSize: 7.6, bold: true, color: C_A4.SLATE_700 }), {
+      x: MX + metaW - 0.96, y: sy, w: 0.86, h: 0.18, align: 'right', valign: 'middle', inset: 0, rtlMode: true
+    });
+    const spW = Math.min(metaW - 1.12, measurePillWidthIn(scoreTextDisplay, 7.2, 0.20, 0.65, 2.05));
+    s1.addShape(pres.ShapeType.roundRect, {
+      x: MX + 0.10, y: sy + 0.01, w: spW, h: 0.165, rectRadius: 0.04, fill: { color: scoreColors.bg }, line: { color: scoreColors.border, width: 0.7 }
+    });
+    s1.addText(buildBidiRunsA4(scoreTextDisplay, { fontSize: 7.2, bold: true, color: scoreColors.text }), {
+      x: MX + 0.10, y: sy + 0.01, w: spW, h: 0.165, align: 'center', valign: 'middle', inset: 0, wrap: false, rtlMode: true
+    });
+  }
+
+  const hdrLine16 = TOP + metaH + 0.06;
+  s1.addShape('line', { x: MX, y: hdrLine16, w: CW, h: 0, line: { color: C_A4.SLATE_900, width: 1.4 } });
+
+  const sumCardY = hdrLine16 + 0.07;
+  const sumCardH = Math.max(1.8, s1Bottom - sumCardY);
+  s1.addShape(pres.ShapeType.roundRect, {
+    x: MX, y: sumCardY, w: CW, h: sumCardH, rectRadius: 0.07, fill: { color: C_A4.WHITE }, line: { color: C_A4.SLATE_300, width: 0.95 }
+  });
+  s1.addShape(pres.ShapeType.rect, {
+    x: MX + 0.02, y: sumCardY, w: CW - 0.04, h: 0.05, fill: { color: C_A4.SLATE_900 }, line: { color: C_A4.SLATE_900, width: 0 }
+  });
+  const sInnerR = rightEdge - 0.16;
+  s1.addText([
+    { text: '★  ملخص إنجازات وتعديلات الزيارة الميدانية  ', options: { fontFace: PPTX_FONT_A4, fontSize: 10.0, bold: true, color: C_A4.SLATE_900, lang: 'ar-SA', rtlMode: true } },
+    { text: '\u200E(Executive Visit Summary)\u200E', options: { fontFace: PPTX_FONT_A4, fontSize: 8.0, color: C_A4.SLATE_500, lang: 'en-US', rtlMode: true } }
+  ], {
+    x: MX + 1.35, y: sumCardY + 0.09, w: sInnerR - (MX + 1.35), h: 0.24, align: 'right', valign: 'middle', inset: 0, rtlMode: true
+  });
+  const ptsW16 = measurePillWidthIn(`${visitSummaryPoints.length} نقاط`, 7.6, 0.24, 0.74, 1.25);
+  s1.addShape(pres.ShapeType.roundRect, {
+    x: MX + 0.16, y: sumCardY + 0.10, w: ptsW16, h: 0.21, rectRadius: 0.10, fill: { color: C_A4.EMERALD_100 }, line: { color: C_A4.EMERALD_300, width: 0.7 }
+  });
+  s1.addText(buildBidiRunsA4(`${visitSummaryPoints.length} نقاط`, { fontSize: 7.6, bold: true, color: C_A4.EMERALD_800 }), {
+    x: MX + 0.16, y: sumCardY + 0.10, w: ptsW16, h: 0.21, align: 'center', valign: 'middle', inset: 0, wrap: false, rtlMode: true
+  });
+  s1.addShape('line', { x: MX + 0.14, y: sumCardY + 0.36, w: CW - 0.28, h: 0, line: { color: C_A4.SLATE_200, width: 0.7 } });
+
+  if (visitSummaryPoints.length > 0) {
+    const sbTop = sumCardY + 0.42;
+    const sbAvail = (sumCardY + sumCardH - 0.08) - sbTop;
+    const twoCol16 = visitSummaryPoints.length >= 6;
+    const drawSumCol16 = (items, colL, colR, fPt, startNum) => {
+      const bw = 0.25;
+      const bh = 0.19;
+      const colTextW = (colR - bw - 0.08) - colL;
+      const weights = items.map(t => Math.max(1.1, measureWrappedLinesCairo(t, colTextW, fPt) * 1.12 + 0.18));
+      const totW = weights.reduce((a, b) => a + b, 0);
+      const gap = 0.025;
+      const usableH = Math.max(0.8, sbAvail - gap * Math.max(0, items.length - 1));
+      let curY = sbTop;
+      items.forEach((pt, idx) => {
+        const slotH = Number(((weights[idx] / totW) * usableH).toFixed(3));
+        s1.addShape(pres.ShapeType.roundRect, {
+          x: colR - bw, y: curY + 0.02, w: bw, h: bh, rectRadius: 0.045, fill: { color: C_A4.SLATE_900 }, line: { color: C_A4.SLATE_900, width: 0 }
+        });
+        s1.addText(String(startNum + idx), {
+          x: colR - bw, y: curY + 0.02, w: bw, h: bh, fontFace: PPTX_FONT_A4, fontSize: 7.4, bold: true, color: C_A4.AMBER_400, align: 'center', valign: 'middle', inset: 0, wrap: false, lang: 'en-US', rtlMode: false
+        });
+        s1.addText(buildSummaryPointRichRunsA4(pt, fPt), {
+          x: colL, y: curY, w: colTextW, h: Math.max(0.22, slotH), align: 'right', valign: 'top', inset: 0, lineSpacingMultiple: 1.02, rtlMode: true
+        });
+        curY += slotH + gap;
+      });
+    };
+    if (!twoCol16) {
+      drawSumCol16(visitSummaryPoints, MX + 0.16, sInnerR, 8.6, 1);
+    } else {
+      const mid = Math.ceil(visitSummaryPoints.length / 2);
+      const cx = MX + CW / 2;
+      s1.addShape('line', { x: cx, y: sbTop + 0.03, w: 0, h: sbAvail - 0.06, line: { color: C_A4.SLATE_200, width: 0.7 } });
+      const fTwo = visitSummaryPoints.length >= 12 ? 7.2 : 7.8;
+      drawSumCol16(visitSummaryPoints.slice(0, mid), cx + 0.12, sInnerR, fTwo, 1);
+      drawSumCol16(visitSummaryPoints.slice(mid), MX + 0.16, cx - 0.12, fTwo, mid + 1);
+    }
+  }
+  if (s1IsLast) drawFooter16(s1);
+
+  // 2. الشريحة الثانية (M2 Executive Matrix): شريحة واحدة متوازنة إن كانت مفعّلة
+  if (showMatrixPage) {
+    const ms = pres.addSlide();
+    ms.background = { color: C_A4.WHITE };
+    const mLast = (lastSlideTag === 'matrix:0');
+    const mBot = H16 - (mLast && showFooterCompliance ? FOOTER_H + 0.06 : 0.16);
+
+    const kpiPills = [
+      { label: `المعلقات: ${pendingList.length}`, bg: C_A4.AMBER_50, border: C_A4.AMBER_300, text: C_A4.AMBER_900 },
+      { label: `المكتمل: ${strengthsList.length}`, bg: C_A4.EMERALD_50, border: C_A4.EMERALD_300, text: C_A4.EMERALD_900 },
+      { label: `إجمالي الأقسام: ${sections.length}`, bg: C_A4.SLATE_100, border: C_A4.SLATE_300, text: C_A4.SLATE_800 }
+    ];
+    let kx = MX;
+    kpiPills.forEach(kp => {
+      const kw = measurePillWidthIn(kp.label, 7.2, 0.22, 0.80, 1.38);
+      ms.addShape(pres.ShapeType.roundRect, { x: kx, y: TOP + 0.05, w: kw, h: 0.22, rectRadius: 0.05, fill: { color: kp.bg }, line: { color: kp.border, width: 0.75 } });
+      ms.addText(buildBidiRunsA4(kp.label, { fontSize: 7.2, bold: true, color: kp.text }), { x: kx, y: TOP + 0.05, w: kw, h: 0.22, align: 'center', valign: 'middle', inset: 0, wrap: false, rtlMode: true });
+      kx += kw + 0.05;
+    });
+
+    const m2W16 = 0.40;
+    const m2H16 = 0.30;
+    ms.addShape(pres.ShapeType.roundRect, { x: rightEdge - m2W16, y: TOP + 0.02, w: m2W16, h: m2H16, rectRadius: 0.06, fill: { color: C_A4.SLATE_900 }, line: { color: C_A4.AMBER_500, width: 0.8 } });
+    ms.addText('M2', { x: rightEdge - m2W16, y: TOP + 0.02, w: m2W16, h: m2H16, fontFace: PPTX_FONT_A4, fontSize: 8.8, bold: true, color: C_A4.AMBER_400, align: 'center', valign: 'middle', inset: 0, wrap: false, lang: 'en-US', rtlMode: false });
+
+    const mtLeft = kx + 0.12;
+    const mtW = (rightEdge - m2W16 - 0.08) - mtLeft;
+    const mMeta = auditWeek ? `${branchName} | ${auditDate} | ${auditWeek}` : `${branchName} | ${auditDate}`;
+    ms.addText([
+      { text: 'مصفوفة التدقيق التنفيذي: نقاط القوة والبنود المعلقة  ', options: { fontFace: PPTX_FONT_A4, fontSize: 9.4, bold: true, color: C_A4.SLATE_900, lang: 'ar-SA', rtlMode: true } },
+      ...buildBidiRunsA4(`[${mMeta}]`, { fontSize: 7.4, bold: true, color: C_A4.AMBER_800 })
+    ], { x: mtLeft, y: TOP, w: mtW, h: 0.24, align: 'right', valign: 'middle', inset: 0, rtlMode: true });
+    ms.addText([
+      { text: '\u200EExecutive Action Matrix\u200E', options: { fontFace: PPTX_FONT_A4, fontSize: 7.2, color: C_A4.SLATE_500, lang: 'en-US', rtlMode: true } },
+      { text: ' • مقارنة متوازنة للإنجازات الميدانية المعتمدة وبنود المتابعة والتكليف', options: { fontFace: PPTX_FONT_A4, fontSize: 7.2, color: C_A4.SLATE_500, lang: 'ar-SA', rtlMode: true } }
+    ], { x: mtLeft, y: TOP + 0.22, w: mtW, h: 0.17, align: 'right', valign: 'middle', inset: 0, rtlMode: true });
+
+    const mlY = TOP + 0.42;
+    ms.addShape('line', { x: MX, y: mlY, w: CW, h: 0, line: { color: C_A4.SLATE_900, width: 1.3 } });
+
+    const mgY = mlY + 0.07;
+    const mgH = mBot - mgY;
+    const cGap = 0.16;
+    const cW = (CW - cGap) / 2;
+    const rColX = MX + cW + cGap;
+    const lColX = MX;
+    const bH = 0.26;
+    const mfPt = calibrateMatrixFontPt(strengthsList, pendingList, mgH - bH - 0.06, [2.42, 2.24], 7.4, 6.2);
+
+    ms.addShape(pres.ShapeType.roundRect, { x: rColX, y: mgY, w: cW, h: mgH, rectRadius: 0.07, fill: { color: C_A4.WHITE }, line: { color: C_A4.EMERALD_300, width: 0.9 } });
+    ms.addShape(pres.ShapeType.rect, { x: rColX + 0.01, y: mgY + 0.01, w: cW - 0.02, h: bH, fill: { color: C_A4.EMERALD_900 }, line: { color: C_A4.EMERALD_800, width: 0.5 } });
+    ms.addText(buildBidiRunsA4('● نقاط القوة والإنجازات الميدانية', { fontSize: 8.4, bold: true, color: C_A4.WHITE }), { x: rColX + 0.84, y: mgY + 0.01, w: cW - 0.92, h: bH, align: 'right', valign: 'middle', inset: 0, rtlMode: true });
+    ms.addText(buildBidiRunsA4(`${strengthsList.length} بنود`, { fontSize: 7.2, bold: true, color: C_A4.EMERALD_200 }), { x: rColX + 0.08, y: mgY + 0.03, w: 0.72, h: 0.20, align: 'center', valign: 'middle', inset: 0, wrap: false, rtlMode: true });
+
+    if (strengthsList.length > 0) {
+      const sRows16 = [[
+        { text: 'الحالة', options: { fontFace: PPTX_FONT_A4, fontSize: 7.1, bold: true, color: C_A4.EMERALD_950, fill: { color: C_A4.EMERALD_100 }, align: 'center', valign: 'middle', lang: 'ar-SA', rtlMode: true } },
+        { text: 'أبرز الإنجازات والمعايير', options: { fontFace: PPTX_FONT_A4, fontSize: 7.1, bold: true, color: C_A4.EMERALD_950, fill: { color: C_A4.EMERALD_100 }, align: 'right', valign: 'middle', lang: 'ar-SA', rtlMode: true } },
+        { text: 'القسم', options: { fontFace: PPTX_FONT_A4, fontSize: 7.1, bold: true, color: C_A4.EMERALD_950, fill: { color: C_A4.EMERALD_100 }, align: 'right', valign: 'middle', lang: 'ar-SA', rtlMode: true } },
+        { text: '#', options: { fontFace: PPTX_FONT_A4, fontSize: 7.1, bold: true, color: C_A4.EMERALD_950, fill: { color: C_A4.EMERALD_100 }, align: 'center', valign: 'middle', lang: 'en-US', rtlMode: false } }
+      ]];
+      strengthsList.forEach((r, ri) => {
+        const bg = ri % 2 === 1 ? 'F7FEFA' : C_A4.WHITE;
+        sRows16.push([
+          { text: buildBidiRunsA4(r.statusText, { fontSize: Math.max(6.0, mfPt - 0.3), bold: true, color: r.isDual ? C_A4.TEAL_800 : C_A4.EMERALD_800 }), options: { fill: { color: r.isDual ? C_A4.TEAL_50 : C_A4.EMERALD_50 }, align: 'center', valign: 'middle', rtlMode: true } },
+          { text: buildBidiRunsA4(r.standardsSummary, { fontSize: mfPt, color: C_A4.SLATE_700 }), options: { fill: { color: bg }, align: 'right', valign: 'top', rtlMode: true } },
+          { text: buildBidiRunsA4(r.title, { fontSize: mfPt, bold: true, color: C_A4.SLATE_900 }), options: { fill: { color: bg }, align: 'right', valign: 'top', rtlMode: true } },
+          { text: String(r.num), options: { fontFace: PPTX_FONT_A4, fontSize: mfPt, bold: true, color: C_A4.EMERALD_800, fill: { color: bg }, align: 'center', valign: 'top', lang: 'en-US', rtlMode: false } }
+        ]);
+      });
+      ms.addTable(sRows16, { x: rColX + 0.03, y: mgY + bH + 0.02, w: cW - 0.06, colW: [0.80, 2.48, 0.98, 0.26], border: { type: 'solid', pt: 0.45, color: C_A4.EMERALD_100 }, margin: [1.2, 2.2, 1.2, 2.2], fontFace: PPTX_FONT_A4, autoPage: false });
+    }
+
+    ms.addShape(pres.ShapeType.roundRect, { x: lColX, y: mgY, w: cW, h: mgH, rectRadius: 0.07, fill: { color: C_A4.WHITE }, line: { color: C_A4.AMBER_300, width: 0.9 } });
+    ms.addShape(pres.ShapeType.rect, { x: lColX + 0.01, y: mgY + 0.01, w: cW - 0.02, h: bH, fill: { color: C_A4.AMBER_950 }, line: { color: C_A4.AMBER_900, width: 0.5 } });
+    ms.addText(buildBidiRunsA4('● البنود المعلقة وجدول التكليف والمتابعة', { fontSize: 8.4, bold: true, color: C_A4.WHITE }), { x: lColX + 0.84, y: mgY + 0.01, w: cW - 0.92, h: bH, align: 'right', valign: 'middle', inset: 0, rtlMode: true });
+    ms.addText(buildBidiRunsA4(`${pendingList.length} بنود`, { fontSize: 7.2, bold: true, color: C_A4.AMBER_200 }), { x: lColX + 0.08, y: mgY + 0.03, w: 0.72, h: 0.20, align: 'center', valign: 'middle', inset: 0, wrap: false, rtlMode: true });
+
+    if (pendingList.length === 0) {
+      ms.addText(buildBidiRunsA4('جاهزية ميدانية كاملة 100% — لا توجد بنود معلقة أو ملاحظات تصحيحية حرجة', { fontSize: 8.2, bold: true, color: C_A4.GREEN_700 }), { x: lColX + 0.16, y: mgY + bH + 0.18, w: cW - 0.32, h: 1.0, align: 'center', valign: 'middle', inset: 0, rtlMode: true });
+    } else {
+      const pRows16 = [[
+        { text: 'التكليف والموعد', options: { fontFace: PPTX_FONT_A4, fontSize: 7.1, bold: true, color: C_A4.AMBER_950, fill: { color: C_A4.AMBER_100 }, align: 'center', valign: 'middle', lang: 'ar-SA', rtlMode: true } },
+        { text: 'الإجراء والملاحظة المطلوبة', options: { fontFace: PPTX_FONT_A4, fontSize: 7.1, bold: true, color: C_A4.AMBER_950, fill: { color: C_A4.AMBER_100 }, align: 'right', valign: 'middle', lang: 'ar-SA', rtlMode: true } },
+        { text: 'القسم', options: { fontFace: PPTX_FONT_A4, fontSize: 7.1, bold: true, color: C_A4.AMBER_950, fill: { color: C_A4.AMBER_100 }, align: 'right', valign: 'middle', lang: 'ar-SA', rtlMode: true } },
+        { text: '#', options: { fontFace: PPTX_FONT_A4, fontSize: 7.1, bold: true, color: C_A4.AMBER_950, fill: { color: C_A4.AMBER_100 }, align: 'center', valign: 'middle', lang: 'en-US', rtlMode: false } }
+      ]];
+      pendingList.forEach((r, ri) => {
+        const bg = ri % 2 === 1 ? 'FFFCF5' : C_A4.WHITE;
+        pRows16.push([
+          { text: [
+            ...buildBidiRunsA4(r.statusLabel, { fontSize: Math.max(5.8, mfPt - 0.5), bold: true, color: r.isAction ? C_A4.ROSE_700 : C_A4.AMBER_800, breakLine: true }),
+            ...buildBidiRunsA4(r.assignee, { fontSize: Math.max(6.0, mfPt - 0.3), bold: true, color: C_A4.SLATE_800, breakLine: true }),
+            ...buildBidiRunsA4(r.dueDate, { fontSize: Math.max(5.8, mfPt - 0.5), color: C_A4.SLATE_500 })
+          ], options: { fill: { color: r.isAction ? C_A4.ROSE_50 : C_A4.AMBER_50 }, align: 'center', valign: 'middle', rtlMode: true } },
+          { text: buildBidiRunsA4(r.actionNotes, { fontSize: mfPt, bold: true, color: C_A4.ROSE_800 }), options: { fill: { color: bg }, align: 'right', valign: 'top', rtlMode: true } },
+          { text: buildBidiRunsA4(r.title, { fontSize: mfPt, bold: true, color: C_A4.SLATE_900 }), options: { fill: { color: bg }, align: 'right', valign: 'top', rtlMode: true } },
+          { text: String(r.num), options: { fontFace: PPTX_FONT_A4, fontSize: mfPt, bold: true, color: C_A4.AMBER_800, fill: { color: bg }, align: 'center', valign: 'top', lang: 'en-US', rtlMode: false } }
+        ]);
+      });
+      ms.addTable(pRows16, { x: lColX + 0.03, y: mgY + bH + 0.02, w: cW - 0.06, colW: [0.98, 2.30, 0.98, 0.26], border: { type: 'solid', pt: 0.45, color: C_A4.AMBER_100 }, margin: [1.2, 2.2, 1.2, 2.2], fontFace: PPTX_FONT_A4, autoPage: false });
+    }
+    if (mLast) drawFooter16(ms);
+  }
+
+  // 3. شرائح الأقسام الميدانية (شريحة واحدة لكل قسم — صور متكيفة الإطار + نصوص كاملة)
+  for (let pIdx = 0; pIdx < sectionPlans.length; pIdx++) {
+    const plan = sectionPlans[pIdx];
+    const { sec, idx, beforeImgObj, afterImgObj } = plan;
+    const isMainLast = (lastSlideTag === `sec:${pIdx}`);
+    const cardBottomY = H16 - (isMainLast && showFooterCompliance ? FOOTER_H + 0.06 : 0.16);
+    const sCardY = TOP;
+    const sCardH = cardBottomY - sCardY;
+
+    const slide = pres.addSlide();
+    slide.background = { color: C_A4.WHITE };
+    slide.addShape(pres.ShapeType.roundRect, { x: MX, y: sCardY, w: CW, h: sCardH, rectRadius: 0.07, fill: { color: C_A4.WHITE }, line: { color: C_A4.SLATE_300, width: 0.95 } });
+
+    const innerPad = 0.16;
+    const cleanTitle = sanitizeSectionTitle(sec.title || `القسم ${idx + 1}`, idx);
+    const bW = 0.36;
+    const bH = 0.28;
+    slide.addShape(pres.ShapeType.roundRect, { x: rightEdge - innerPad - bW, y: sCardY + 0.08, w: bW, h: bH, rectRadius: 0.05, fill: { color: C_A4.SLATE_900 }, line: { color: C_A4.SLATE_900, width: 0 } });
+    slide.addText(String(idx + 1), { x: rightEdge - innerPad - bW, y: sCardY + 0.08, w: bW, h: bH, fontFace: PPTX_FONT_A4, fontSize: 9.2, bold: true, color: C_A4.AMBER_400, align: 'center', valign: 'middle', inset: 0, wrap: false, lang: 'en-US', rtlMode: false });
+    slide.addText(buildBidiRunsA4(cleanTitle, { fontSize: 11.4, bold: true, color: C_A4.SLATE_900 }), { x: MX + innerPad + 0.42, y: sCardY + 0.07, w: CW - innerPad * 2 - 0.84, h: 0.30, align: 'center', valign: 'middle', inset: 0, rtlMode: true });
+
+    const row2Y = sCardY + 0.40;
+    let stCursorR = rightEdge - innerPad;
+    getSectionStatusPillsA4(sec).forEach(sp => {
+      const cleanSt = stabilizeBidiForPptx(sp.text);
+      const pw = measurePillWidthIn(cleanSt, 7.2, 0.28, 1.05, 3.8);
+      if (stCursorR - pw < MX + innerPad + 1.4) return;
+      const sx = stCursorR - pw;
+      slide.addShape(pres.ShapeType.roundRect, { x: sx, y: row2Y, w: pw, h: 0.21, rectRadius: 0.105, fill: { color: sp.bg }, line: { color: sp.border, width: 0.8 } });
+      slide.addText(buildBidiRunsA4(cleanSt, { fontSize: 7.2, bold: true, color: sp.color }), { x: sx + 0.02, y: row2Y, w: pw - 0.04, h: 0.21, align: 'center', valign: 'middle', inset: 0, wrap: false, rtlMode: true });
+      stCursorR = sx - 0.06;
+    });
+    let tgCursorL = MX + innerPad;
+    (Array.isArray(sec.tags) ? sec.tags.filter(Boolean) : []).forEach(tg => {
+      const cleanTg = stabilizeBidiForPptx(tg);
+      const tw = measurePillWidthIn(cleanTg, 7.0, 0.24, 0.65, 2.2);
+      if (tgCursorL + tw > stCursorR - 0.12) return;
+      slide.addShape(pres.ShapeType.roundRect, { x: tgCursorL, y: row2Y + 0.01, w: tw, h: 0.19, rectRadius: 0.095, fill: { color: C_A4.WHITE }, line: { color: C_A4.SLATE_300, width: 0.7 } });
+      slide.addText(buildBidiRunsA4(cleanTg, { fontSize: 7.0, bold: true, color: C_A4.SLATE_800 }), { x: tgCursorL + 0.02, y: row2Y + 0.01, w: tw - 0.04, h: 0.19, align: 'center', valign: 'middle', inset: 0, wrap: false, rtlMode: true });
+      tgCursorL += tw + 0.05;
+    });
+
+    const hdY = row2Y + 0.25;
+    slide.addShape('line', { x: MX + innerPad, y: hdY, w: CW - innerPad * 2, h: 0, line: { color: C_A4.SLATE_100, width: 0.8 } });
+
+    const panelH = plan.panelH;
+    const panelY = cardBottomY - panelH - 0.07;
+    const stageY = hdY + 0.06;
+    const stageH = Math.max(1.45, panelY - 0.06 - stageY);
+    const stageX = MX + innerPad;
+    const stageW = CW - innerPad * 2;
+
+    const layoutType = sec.layoutType || 'comparison';
+    const isDualStacked = (layoutType === 'dual_panorama' && sec.panoramaOrientation === 'stacked_vertical');
+    const customPanoTitle = (sec.panoramaTitle && sec.panoramaTitle.trim()) ? sec.panoramaTitle.trim() : '';
+
+    if (layoutType === 'stacked_panorama' || isDualStacked) {
+      const gapY = 0.07;
+      const eachH = (stageH - gapY) / 2;
+      drawFittedImageWithSlotA4(slide, pres, beforeImgObj, { x: stageX, y: stageY, w: stageW, h: eachH }, isDualStacked ? 'لا توجد صورة (1)' : 'لا توجد صورة سابقة', customPanoTitle ? { text: customPanoTitle, fill: C_A4.SLATE_900, border: C_A4.AMBER_500, color: C_A4.AMBER_200, corner: 'center' } : { text: 'Before', fill: C_A4.ROSE_900, border: C_A4.ROSE_400, color: C_A4.WHITE, corner: 'top-right', width: 0.92 });
+      drawFittedImageWithSlotA4(slide, pres, afterImgObj, { x: stageX, y: stageY + eachH + gapY, w: stageW, h: eachH }, isDualStacked ? 'لا توجد صورة (2)' : 'لا توجد صورة بعد التعديل', customPanoTitle ? null : { text: 'After', fill: C_A4.EMERALD_900, border: C_A4.EMERALD_500, color: C_A4.WHITE, corner: 'top-left', width: 0.92 });
+    } else if (layoutType === 'single_panorama') {
+      drawFittedImageWithSlotA4(slide, pres, afterImgObj || beforeImgObj, { x: stageX, y: stageY, w: stageW, h: stageH }, 'لا توجد صورة مسجلة للبانوراما', { text: customPanoTitle || 'نظرة بانورامية شاملة (Panorama View)', fill: C_A4.SLATE_900, border: C_A4.AMBER_500, color: C_A4.AMBER_200, corner: 'center' });
+    } else {
+      const gapX = 0.18;
+      const eachW = (stageW - gapX) / 2;
+      const isDualH = (layoutType === 'dual_panorama' && customPanoTitle);
+      drawFittedImageWithSlotA4(slide, pres, beforeImgObj, { x: stageX + eachW + gapX, y: stageY, w: eachW, h: stageH }, isDualH ? 'لا توجد صورة (1)' : 'لا توجد صورة سابقة', isDualH ? { text: `${customPanoTitle} (1)`, fill: C_A4.SLATE_900, border: C_A4.AMBER_500, color: C_A4.AMBER_200, corner: 'top-right' } : { text: 'Before', fill: C_A4.ROSE_900, border: C_A4.ROSE_400, color: C_A4.WHITE, corner: 'top-right', width: 0.92 });
+      drawFittedImageWithSlotA4(slide, pres, afterImgObj, { x: stageX, y: stageY, w: eachW, h: stageH }, isDualH ? 'لا توجد صورة (2)' : 'لا توجد صورة بعد التعديل', isDualH ? { text: `${customPanoTitle} (2)`, fill: C_A4.SLATE_900, border: C_A4.AMBER_500, color: C_A4.AMBER_200, corner: 'top-left' } : { text: 'After', fill: C_A4.EMERALD_900, border: C_A4.EMERALD_500, color: C_A4.WHITE, corner: 'top-left', width: 0.92 });
+    }
+
+    slide.addShape('line', { x: stageX, y: panelY, w: stageW, h: 0, line: { color: C_A4.SLATE_200, width: 0.8 } });
+    const pGap = 0.18;
+    const rpW = Number((stageW * 0.42).toFixed(3));
+    const lpW = Number((stageW - rpW - pGap).toFixed(3));
+    const rpX = stageX + lpW + pGap;
+    const lpX = stageX;
+    const cTopY = panelY + 0.04;
+
+    let rCY = cTopY;
+    if (plan.checklistCount > 0) {
+      slide.addText(buildBidiRunsA4(`📋 معايير وملاحظات الـ VM (${plan.checklistCount}):`, { fontSize: 7.6, bold: true, color: C_A4.SLATE_700 }), { x: rpX, y: rCY, w: rpW, h: 0.17, align: 'right', valign: 'middle', inset: 0, rtlMode: true });
+      rCY += 0.18;
+      const cLimitY = (panelY + panelH) - (plan.hasActionBox ? 0.46 : 0.02);
+      const availCH = Math.max(0.20, cLimitY - rCY);
+      const rawCSum = plan.chipRowHeights.reduce((a, b) => a + b + 0.02, 0);
+      const cScale = rawCSum > availCH ? (availCH / rawCSum) : 1;
+      const cGapX = 0.06;
+      const halfCW = (rpW - cGapX) / 2;
+      plan.chipRows.forEach((row, rIdx) => {
+        const rh = Number(Math.max(0.17, plan.chipRowHeights[rIdx] * cScale).toFixed(3));
+        const drawChip16 = (it, cx, cw) => {
+          const fillCol = it.kind === 'negative' ? C_A4.ROSE_50 : (it.kind === 'confirmed' ? C_A4.AMBER_50 : C_A4.SLATE_50);
+          const borderCol = it.kind === 'negative' ? C_A4.ROSE_300 : (it.kind === 'confirmed' ? C_A4.AMBER_300 : C_A4.SLATE_300);
+          const textCol = it.kind === 'negative' ? C_A4.ROSE_900 : (it.kind === 'confirmed' ? C_A4.AMBER_900 : C_A4.SLATE_700);
+          slide.addShape(pres.ShapeType.roundRect, { x: cx, y: rCY, w: cw, h: rh, rectRadius: 0.035, fill: { color: fillCol }, line: { color: borderCol, width: 0.55 } });
+          slide.addText(buildBidiRunsA4(it.text, { fontSize: Math.max(6.2, plan.chipFontPt - 0.6), bold: it.kind === 'negative', color: textCol }), { x: cx + 0.025, y: rCY, w: cw - 0.05, h: rh, align: 'right', valign: 'middle', inset: 0.01, rtlMode: true });
+        };
+        if (row.type === 'full') drawChip16(row.items[0], rpX, rpW);
+        else {
+          drawChip16(row.items[0], rpX + halfCW + cGapX, halfCW);
+          if (row.items[1]) drawChip16(row.items[1], rpX, halfCW);
+        }
+        rCY += rh + 0.02 * cScale;
+      });
+    }
+    if (plan.hasActionBox) {
+      const isAct = plan.statuses.includes('management_action');
+      const isFol = plan.statuses.includes('store_followup');
+      const aH = 0.42;
+      const aY = panelY + panelH - aH;
+      slide.addShape(pres.ShapeType.roundRect, { x: rpX, y: aY, w: rpW, h: aH, rectRadius: 0.05, fill: { color: isAct ? C_A4.ROSE_50 : C_A4.AMBER_50 }, line: { color: isAct ? C_A4.ROSE_200 : C_A4.AMBER_200, width: 0.75 } });
+      const aTitle = (isAct && isFol) ? '⚠️ متابعة للمتجر وطلب صيانة' : (isAct ? '🚨 طلب صيانة وتدخل إداري' : '⚠️ مهمة متابعة للفرع');
+      slide.addText(buildBidiRunsA4(aTitle, { fontSize: 7.4, bold: true, color: isAct ? C_A4.ROSE_800 : C_A4.AMBER_900 }), { x: rpX + 0.06, y: aY + 0.02, w: rpW - 0.12, h: 0.17, align: 'right', valign: 'middle', inset: 0, rtlMode: true });
+      const mhW = (rpW - 0.18) / 2;
+      slide.addText(buildBidiRunsA4(`المسؤول: ${sec.actionAssignee || 'مدير المعرض'}`, { fontSize: 7.0, bold: true, color: C_A4.SLATE_800 }), { x: rpX + 0.09 + mhW, y: aY + 0.20, w: mhW, h: 0.19, align: 'right', valign: 'middle', inset: 0, rtlMode: true });
+      slide.addText(buildBidiRunsA4(`التاريخ: ${sec.actionDueDate || 'خلال أسبوع'}`, { fontSize: 7.0, bold: true, color: C_A4.SLATE_800 }), { x: rpX + 0.06, y: aY + 0.20, w: mhW, h: 0.19, align: 'left', valign: 'middle', inset: 0, rtlMode: true });
+    }
+
+    slide.addText(buildBidiRunsA4('📋 تفاصيل ومبررات التعديل الميداني:', { fontSize: 8.0, bold: true, color: C_A4.SLATE_800 }), { x: lpX, y: cTopY, w: lpW, h: 0.18, align: 'right', valign: 'middle', inset: 0, rtlMode: true });
+    slide.addShape('line', { x: lpX, y: cTopY + 0.19, w: lpW, h: 0, line: { color: C_A4.SLATE_200, width: 0.6 } });
+    const jBoxY = cTopY + 0.21;
+    const jBoxH = Math.max(0.38, (panelY + panelH) - jBoxY);
+    if (plan.justs.length === 0) {
+      slide.addText(buildBidiRunsA4('لا توجد ملاحظات تفصيلية مدونة لهذا القسم.', { fontSize: 7.8, italic: true, color: C_A4.SLATE_400 }), { x: lpX, y: jBoxY, w: lpW, h: jBoxH, align: 'right', valign: 'top', inset: 0, rtlMode: true });
+    } else {
+      const jfPt = Math.max(6.4, Number((plan.justFontPt - 0.5).toFixed(1)));
+      const jRuns = [];
+      plan.justs.forEach((txt, ji) => {
+        jRuns.push({ text: '✔ ', options: { fontFace: PPTX_FONT_A4, fontSize: jfPt, bold: true, color: C_A4.AMBER_600, lang: 'ar-SA', rtlMode: true } });
+        jRuns.push(...buildBidiRunsA4(txt, { fontSize: jfPt, color: C_A4.SLATE_800, breakLine: ji < plan.justs.length - 1 }));
+      });
+      slide.addText(jRuns, { x: lpX, y: jBoxY, w: lpW, h: jBoxH, align: 'right', valign: 'top', inset: 0, lineSpacingMultiple: 1.02, paraSpaceAfter: 1.4, rtlMode: true });
+    }
+
+    if (isMainLast) drawFooter16(slide);
+  }
+
+  return {
+    pres,
+    companyName,
+    branchName,
+    weekNumber: audit.weekNumber || 43,
+    slideCount: pres.slides ? pres.slides.length : 0
+  };
+}
+
+/**
+ * الدالة الرئيسية لتوليد وتحميل ملف PowerPoint (شاشات الاجتماعات 16:9)
  */
 export async function exportAuditToPptx() {
   const sections = currentAudit.sections || [];
@@ -504,1073 +792,26 @@ export async function exportAuditToPptx() {
     return;
   }
 
-  showToast('⏳ جارٍ إعداد وتوليد عرض PowerPoint (.pptx)...', 'info');
+  showToast('⏳ جارٍ إعداد وتوليد عرض PowerPoint (16:9) بخط Cairo والتنسيق الموحد...', 'info');
 
   try {
-    // إنشاء كائن العرض التقديمي بصيغة 16:9 عريضة
-    const PptxConstructor = typeof pptxgen === 'function' ? pptxgen : (pptxgen.default || pptxgen);
-    const pres = new PptxConstructor();
-    
-    const branding = getBrandingSettings();
-    const companyName = branding.companyName || 'SAMX-VM';
-    const companySubtitle = branding.companySubtitle || 'العرض المرئي والتنسيق التجاري';
-    const footerDisclaimer = branding.footerDisclaimer || 'منظومة SAMX-VM • تقرير تدقيق رسمي مطابق للمعايير المعتمدة';
-    const logoObj = branding.logoData ? await preparePptxImage(branding.logoData) : null;
-
-    pres.layout = 'LAYOUT_16x9';
-    pres.title = `${companyName} Audit - ${currentAudit.branchName || 'Store Audit'}`;
-    pres.subject = 'Visual Merchandising Field Audit Report';
-    pres.author = currentAudit.auditorName || 'VM Specialist';
-    pres.company = companyName;
-
-    const branchName = currentAudit.branchName || 'معرض غير محدد';
-    const auditorName = currentAudit.auditorName || 'أخصائي العرض المرئي';
-    const auditDate = currentAudit.auditDate || new Date().toISOString().split('T')[0];
-    const weekNumber = currentAudit.weekNumber || 43;
-
-    // حساب الإحصائيات العامة للجولة
-    let totalPhotos = 0;
-    let resolvedCount = 0;
-    let followupCount = 0;
-    let actionCount = 0;
-
-    sections.forEach(s => {
-      if (s.beforeImg) totalPhotos++;
-      if (s.afterImg) totalPhotos++;
-      const sMeta = getUnifiedStatusMeta(s);
-      if (sMeta.isFollowup) followupCount++;
-      if (sMeta.isAction) actionCount++;
-      if (!sMeta.isFollowup && !sMeta.isAction) resolvedCount++;
-    });
-
-    // =========================================================================
-    // 1. الشريحة الأولى: الغلاف التنفيذي والملخص العام (Cover Slide)
-    // =========================================================================
-    const coverSlide = pres.addSlide();
-    coverSlide.background = { color: '0B132B' }; // خلفية كحلية داكنة فخمة
-
-    // شريط علوي ذهبي جذاب
-    coverSlide.addShape(pres.ShapeType.rect, {
-      x: 0,
-      y: 0,
-      w: 10,
-      h: 0.12,
-      fill: { color: 'EAB308' },
-      line: { color: 'EAB308', width: 0 }
-    });
-
-    // شعار وعنوان المنظومة / شعار الشركة المخصص
-    if (logoObj) {
-      coverSlide.addImage({
-        ...logoObj,
-        x: 0.6,
-        y: 0.45,
-        w: 2.2,
-        h: 0.65,
-        sizing: { type: 'contain', w: 2.2, h: 0.65 }
-      });
-      coverSlide.addShape(pres.ShapeType.roundRect, {
-        x: 3.0,
-        y: 0.5,
-        w: 6.4,
-        h: 0.5,
-        rectRadius: 0.1,
-        fill: { color: '1C2541' },
-        line: { color: 'EAB308', width: 1.2 }
-      });
-      coverSlide.addText(companyName, {
-        x: 3.0,
-        y: 0.5,
-        w: 6.4,
-        h: 0.5,
-        fontSize: 13,
-        fontFace: 'Arial',
-        bold: true,
-        color: 'FACC15',
-        align: 'center',
-        valign: 'middle',
-        rtlMode: true
-      });
-    } else {
-      coverSlide.addShape(pres.ShapeType.roundRect, {
-        x: 0.6,
-        y: 0.5,
-        w: 3.4,
-        h: 0.5,
-        rectRadius: 0.1,
-        fill: { color: '1C2541' },
-        line: { color: 'EAB308', width: 1.2 }
-      });
-      coverSlide.addText(companyName, {
-        x: 0.6,
-        y: 0.5,
-        w: 3.4,
-        h: 0.5,
-        fontSize: 13,
-        fontFace: 'Arial',
-        bold: true,
-        color: 'FACC15',
-        align: 'center',
-        valign: 'middle',
-        rtlMode: true
-      });
-    }
-
-    // العنوان الرئيسي (اسم الفرع / المعرض)
-    coverSlide.addText(branchName, {
-      x: 0.6,
-      y: 1.25,
-      w: 8.8,
-      h: 0.85,
-      fontSize: 26,
-      fontFace: 'Arial',
-      bold: true,
-      color: 'FFFFFF',
-      align: 'right',
-      valign: 'middle',
-      rtlMode: true
-    });
-
-    // العنوان الفرعي لإدارة الـ VM
-    coverSlide.addText(companySubtitle, {
-      x: 0.6,
-      y: 2.1,
-      w: 8.8,
-      h: 0.4,
-      fontSize: 13,
-      fontFace: 'Arial',
-      color: '94A3B8',
-      align: 'right',
-    });
-
-    // 4 بطاقات بيانات سريعة متناسقة (ONLY: Store, Specialist, Date, Total Sections)
-    const cardData = [
-      { label: 'المعرض / الفرع', value: branchName, icon: '🏬', col: 'F59E0B' },
-      { label: 'أخصائي الـ VM', value: auditorName, icon: '👤', col: '38BDF8' },
-      { label: 'تاريخ التدقيق', value: auditDate, icon: '📅', col: '10B981' },
-      { label: 'إجمالي الأقسام', value: `${sections.length} أقسام`, icon: '📋', col: 'EAB308' }
-    ];
-
-    const cardWidth = 2.05;
-    const cardGap = 0.2;
-    const startX = 0.6;
-    const cardY = 2.75;
-
-    cardData.forEach((c, i) => {
-      const cx = startX + i * (cardWidth + cardGap);
-
-      // خلفية البطاقة
-      coverSlide.addShape(pres.ShapeType.roundRect, {
-        x: cx,
-        y: cardY,
-        w: cardWidth,
-        h: 1.1,
-        rectRadius: 0.12,
-        fill: { color: '1C2541' },
-        line: { color: '334155', width: 1 }
-      });
-
-      // شريط تمييز جانبي
-      coverSlide.addShape(pres.ShapeType.rect, {
-        x: cx + cardWidth - 0.08,
-        y: cardY + 0.15,
-        w: 0.08,
-        h: 0.8,
-        fill: { color: c.col },
-        line: { color: c.col, width: 0 }
-      });
-
-      // نص العنوان الصغير
-      coverSlide.addText(c.label, {
-        x: cx + 0.1,
-        y: cardY + 0.12,
-        w: cardWidth - 0.25,
-        h: 0.3,
-        fontSize: 10,
-        fontFace: 'Arial',
-        color: '94A3B8',
-        align: 'right',
-        rtlMode: true
-      });
-
-      // القيمة البارزة
-      coverSlide.addText(`${c.value}`, {
-        x: cx + 0.1,
-        y: cardY + 0.45,
-        w: cardWidth - 0.25,
-        h: 0.5,
-        fontSize: 13,
-        fontFace: 'Arial',
-        bold: true,
-        color: 'FFFFFF',
-        align: 'right',
-        valign: 'middle',
-        rtlMode: true
-      });
-    });
-
-    // شريط إحصائيات الإنجاز والمهام في الأسفل
-    coverSlide.addShape(pres.ShapeType.roundRect, {
-      x: 0.6,
-      y: 4.15,
-      w: 8.8,
-      h: 0.85,
-      rectRadius: 0.12,
-      fill: { color: '111D4A' },
-      line: { color: '38BDF8', width: 0.8 }
-    });
-
-    coverSlide.addText([
-      { text: `📊 ملخص إحصاءات الجولة:   `, options: { bold: true, color: '38BDF8', fontSize: 11 } },
-      { text: `إجمالي الصور: ${totalPhotos}   |   `, options: { color: 'E2E8F0', fontSize: 11 } },
-      { text: `تم المعالجة: ${resolvedCount}   |   `, options: { color: '10B981', fontSize: 11, bold: true } },
-      { text: `متابعة الفرع: ${followupCount}   |   `, options: { color: 'F59E0B', fontSize: 11, bold: true } },
-      { text: `إجراء إداري / صيانة: ${actionCount}`, options: { color: 'F87171', fontSize: 11, bold: true } }
-    ], {
-      x: 0.8,
-      y: 4.15,
-      w: 8.4,
-      h: 0.85,
-      align: 'right',
-      valign: 'middle',
-      rtlMode: true
-    });
-
-    // شرائح ملخص الزيارة المرقم (إن وجدت نقاط)
-    const visitSummaryPoints16x9 = getEffectiveVisitSummary(currentAudit);
-    addVisitSummaryPptxSlides(pres, {
-      slideW: 10,
-      slideH: 5.625,
-      branchName,
-      summaryPoints: visitSummaryPoints16x9,
-      maxPerSlide: 6
-    });
-
-    // =========================================================================
-    // 2. الشرائح الميدانية: شريحة لكل قسم موثق مع صور (Before / After)
-    // =========================================================================
-    for (let idx = 0; idx < sections.length; idx++) {
-      const sec = sections[idx];
-      const slide = pres.addSlide();
-      slide.background = { color: 'F8FAFC' }; // خلفية فاتحة نظيفة مريحة للعرض
-
-      // 1) الهيدر العلوي للقسم
-      slide.addShape(pres.ShapeType.roundRect, {
-        x: 0.4,
-        y: 0.3,
-        w: 9.2,
-        h: 0.85,
-        rectRadius: 0.1,
-        fill: { color: '0F172A' },
-        line: { color: '1E293B', width: 1 }
-      });
-
-      // شارة رقم القسم الذهبية
-      slide.addShape(pres.ShapeType.roundRect, {
-        x: 9.0,
-        y: 0.45,
-        w: 0.45,
-        h: 0.55,
-        rectRadius: 0.08,
-        fill: { color: 'EAB308' },
-        line: { color: 'EAB308', width: 0 }
-      });
-
-      slide.addText(`#${idx + 1}`, {
-        x: 9.0,
-        y: 0.45,
-        w: 0.45,
-        h: 0.55,
-        fontSize: 14,
-        fontFace: 'Arial',
-        bold: true,
-        color: '0F172A',
-        align: 'center',
-        valign: 'middle'
-      });
-
-      // عنوان القسم
-      slide.addText(sec.title || `القسم رقم ${idx + 1}`, {
-        x: 2.8,
-        y: 0.35,
-        w: 6.0,
-        h: 0.45,
-        fontSize: 16,
-        fontFace: 'Arial',
-        bold: true,
-        color: 'FFFFFF',
-        align: 'right',
-        valign: 'middle',
-        rtlMode: true
-      });
-
-      // شارة الحالة الموحدة (Status Badge)
-      const statusMeta = getUnifiedStatusMeta(sec);
-      const statusText = statusMeta.statusText;
-      const statusColor = statusMeta.statusColor;
-      const statusBg = statusMeta.statusBg;
-
-      slide.addShape(pres.ShapeType.roundRect, {
-        x: 0.6,
-        y: 0.45,
-        w: 2.0,
-        h: 0.35,
-        rectRadius: 0.08,
-        fill: { color: statusBg },
-        line: { color: statusColor, width: 1 }
-      });
-
-      slide.addText(statusText, {
-        x: 0.6,
-        y: 0.45,
-        w: 2.0,
-        h: 0.35,
-        fontSize: 10,
-        fontFace: 'Arial',
-        bold: true,
-        color: statusColor,
-        align: 'center',
-        valign: 'middle',
-        rtlMode: true
-      });
-
-      // وسوم المعالجة السريعة تحت العنوان إذا وُجدت
-      const tagsList = sec.tags && sec.tags.length > 0 ? sec.tags.join('  •  ') : '';
-      if (tagsList) {
-        slide.addText(`الوسوم: ${tagsList}`, {
-          x: 2.8,
-          y: 0.8,
-          w: 6.0,
-          h: 0.3,
-          fontSize: 9.5,
-          fontFace: 'Arial',
-          color: 'E2E8F0',
-          align: 'right',
-          rtlMode: true
-        });
-      }
-
-      // 2) صور التوثيق وفق نمط التخطيط مع شارات أنيقة في أعلى وسط الصورة (Center-Top Pill Badges)
-      const layoutType = sec.layoutType || 'comparison';
-      const beforeImgObj = await preparePptxImage(sec.beforeImg);
-      const afterImgObj = await preparePptxImage(sec.afterImg);
-
-      if (layoutType === 'dual_panorama') {
-        const isStacked = (sec.panoramaOrientation === 'stacked_vertical');
-        const panoTitleText = (sec.panoramaTitle && sec.panoramaTitle.trim()) ? sec.panoramaTitle.trim() : 'عرض بانورامي مزدوج (Dual Panorama View)';
-
-        if (isStacked) {
-          // --- نمط العرض البانورامي المزدوج مكدس عمودياً (Stacked Vertical) ---
-          const stackW = 9.2;
-          const stackH = 1.38;
-          const stackX = 0.4;
-          const view1Y = 1.25;
-          const view2Y = 2.72;
-
-          slide.addShape(pres.ShapeType.rect, {
-            x: stackX,
-            y: view1Y,
-            w: stackW,
-            h: stackH,
-            fill: { color: 'E2E8F0' },
-            line: { color: 'CBD5E1', width: 1 }
-          });
-
-          if (beforeImgObj) {
-            try {
-              slide.addImage({
-                ...beforeImgObj,
-                x: stackX,
-                y: view1Y,
-                w: stackW,
-                h: stackH,
-                sizing: { type: 'contain', w: stackW, h: stackH }
-              });
-            } catch (e) {
-              console.warn('Could not add View 1 stacked image:', e);
-            }
-          }
-
-          slide.addShape(pres.ShapeType.rect, {
-            x: stackX,
-            y: view2Y,
-            w: stackW,
-            h: stackH,
-            fill: { color: 'E2E8F0' },
-            line: { color: 'CBD5E1', width: 1 }
-          });
-
-          if (afterImgObj) {
-            try {
-              slide.addImage({
-                ...afterImgObj,
-                x: stackX,
-                y: view2Y,
-                w: stackW,
-                h: stackH,
-                sizing: { type: 'contain', w: stackW, h: stackH }
-              });
-            } catch (e) {
-              console.warn('Could not add View 2 stacked image:', e);
-            }
-          }
-
-          const pillW = 3.2;
-          const pillH = 0.28;
-          const pillX = stackX + (stackW - pillW) / 2;
-          const pillY = view1Y + 0.08;
-
-          slide.addShape(pres.ShapeType.roundRect, {
-            x: pillX,
-            y: pillY,
-            w: pillW,
-            h: pillH,
-            rectRadius: 0.14,
-            fill: { color: '0F172A' },
-            line: { color: 'F59E0B', width: 1 }
-          });
-
-          slide.addText(panoTitleText, {
-            x: pillX,
-            y: pillY,
-            w: pillW,
-            h: pillH,
-            fontSize: 8.5,
-            fontFace: 'Arial',
-            bold: true,
-            color: 'FDE68A',
-            align: 'center',
-            valign: 'middle',
-            rtlMode: true
-          });
-
-        } else {
-          // --- نمط العرض البانورامي المزدوج متجانب أفقياً (Dual Panorama Side-by-Side) ---
-          const colWidth = 4.45;
-          const colHeight = 2.85;
-          const colY = 1.25;
-          const view1X = 5.15; // اليمين: عرض 1
-          const view2X = 0.4;  // اليسار: عرض 2
-
-          slide.addShape(pres.ShapeType.rect, {
-            x: view1X,
-            y: colY,
-            w: colWidth,
-            h: colHeight,
-            fill: { color: 'E2E8F0' },
-            line: { color: 'CBD5E1', width: 1 }
-          });
-
-          if (beforeImgObj) {
-            try {
-              slide.addImage({
-                ...beforeImgObj,
-                x: view1X,
-                y: colY,
-                w: colWidth,
-                h: colHeight,
-                sizing: { type: 'contain', w: colWidth, h: colHeight }
-              });
-            } catch (e) {
-              console.warn('Could not add View 1 image:', e);
-            }
-          }
-
-          slide.addShape(pres.ShapeType.rect, {
-            x: view2X,
-            y: colY,
-            w: colWidth,
-            h: colHeight,
-            fill: { color: 'E2E8F0' },
-            line: { color: 'CBD5E1', width: 1 }
-          });
-
-          if (afterImgObj) {
-            try {
-              slide.addImage({
-                ...afterImgObj,
-                x: view2X,
-                y: colY,
-                w: colWidth,
-                h: colHeight,
-                sizing: { type: 'contain', w: colWidth, h: colHeight }
-              });
-            } catch (e) {
-              console.warn('Could not add View 2 image:', e);
-            }
-          }
-
-          // شارة وسط أعلى الصورتين: نص العنوان البانورامي المخصص
-          const pillW = 3.2;
-          const pillH = 0.28;
-          const pillX = 0.4 + (9.2 - pillW) / 2;
-          const pillY = colY + 0.1;
-
-          slide.addShape(pres.ShapeType.roundRect, {
-            x: pillX,
-            y: pillY,
-            w: pillW,
-            h: pillH,
-            rectRadius: 0.14,
-            fill: { color: '0F172A' },
-            line: { color: 'F59E0B', width: 1 }
-          });
-
-          slide.addText(panoTitleText, {
-            x: pillX,
-            y: pillY,
-            w: pillW,
-            h: pillH,
-            fontSize: 8.5,
-            fontFace: 'Arial',
-            bold: true,
-            color: 'FDE68A',
-            align: 'center',
-            valign: 'middle',
-            rtlMode: true
-          });
-        }
-
-      } else if (layoutType === 'single_panorama') {
-        // --- نمط البانوراما الكاملة (Single Panorama) ---
-        const panoX = 0.4;
-        const panoY = 1.25;
-        const panoW = 9.2;
-        const panoH = 2.85;
-
-        // إطار الصورة
-        slide.addShape(pres.ShapeType.rect, {
-          x: panoX,
-          y: panoY,
-          w: panoW,
-          h: panoH,
-          fill: { color: 'E2E8F0' },
-          line: { color: 'CBD5E1', width: 1 }
-        });
-
-        const activeImgObj = afterImgObj || beforeImgObj;
-        if (activeImgObj) {
-          try {
-            slide.addImage({
-              ...activeImgObj,
-              x: panoX,
-              y: panoY,
-              w: panoW,
-              h: panoH,
-              sizing: { type: 'contain', w: panoW, h: panoH }
-            });
-          } catch (e) {
-            console.warn('Could not add Panorama image:', e);
-            slide.addText('تعذر إدراج صورة البانوراما', {
-              x: panoX,
-              y: panoY + 1.2,
-              w: panoW,
-              h: 0.5,
-              fontSize: 11,
-              color: '64748B',
-              align: 'center',
-              rtlMode: true
-            });
-          }
-        } else {
-          slide.addText('لا توجد صورة مسجلة للبانوراما', {
-            x: panoX,
-            y: panoY + 1.2,
-            w: panoW,
-            h: 0.5,
-            fontSize: 11,
-            color: '64748B',
-            align: 'center',
-            rtlMode: true
-          });
-        }
-
-        // شارة وسط أعلى الصورة: نص ديناميكي
-        const singlePanoTitle = (sec.panoramaTitle && sec.panoramaTitle.trim()) ? sec.panoramaTitle.trim() : 'Panorama View';
-        const pillW = 2.2;
-        const pillH = 0.28;
-        const pillX = panoX + (panoW - pillW) / 2;
-        const pillY = panoY + 0.1;
-
-        slide.addShape(pres.ShapeType.roundRect, {
-          x: pillX,
-          y: pillY,
-          w: pillW,
-          h: pillH,
-          rectRadius: 0.14,
-          fill: { color: '0F172A' },
-          line: { color: 'F59E0B', width: 1 }
-        });
-
-        slide.addText(singlePanoTitle, {
-          x: pillX,
-          y: pillY,
-          w: pillW,
-          h: pillH,
-          fontSize: 8.5,
-          fontFace: 'Arial',
-          bold: true,
-          color: 'FDE68A',
-          align: 'center',
-          valign: 'middle',
-          rtlMode: true
-        });
-
-      } else if (layoutType === 'stacked_panorama') {
-        // --- نمط البانوراما المكدسة رأسياً (Stacked Panorama) ---
-        const stackW = 9.2;
-        const stackH = 1.38;
-        const stackX = 0.4;
-        const beforeStackY = 1.25;
-        const afterStackY = 2.72;
-
-        // إطار صورة Before
-        slide.addShape(pres.ShapeType.rect, {
-          x: stackX,
-          y: beforeStackY,
-          w: stackW,
-          h: stackH,
-          fill: { color: 'E2E8F0' },
-          line: { color: 'CBD5E1', width: 1 }
-        });
-
-        if (beforeImgObj) {
-          try {
-            slide.addImage({
-              ...beforeImgObj,
-              x: stackX,
-              y: beforeStackY,
-              w: stackW,
-              h: stackH,
-              sizing: { type: 'contain', w: stackW, h: stackH }
-            });
-          } catch (e) {
-            console.warn('Could not add Before stacked image:', e);
-          }
-        }
-
-        // شارة وسط أعلى صورة Before
-        const pillW = 1.35;
-        const pillH = 0.24;
-        const pillX = stackX + (stackW - pillW) / 2;
-        slide.addShape(pres.ShapeType.roundRect, {
-          x: pillX,
-          y: beforeStackY + 0.08,
-          w: pillW,
-          h: pillH,
-          rectRadius: 0.12,
-          fill: { color: '881337' },
-          line: { color: 'EF4444', width: 1 }
-        });
-        slide.addText('Before', {
-          x: pillX,
-          y: beforeStackY + 0.08,
-          w: pillW,
-          h: pillH,
-          fontSize: 8.5,
-          fontFace: 'Arial',
-          bold: true,
-          color: 'FFFFFF',
-          align: 'center',
-          valign: 'middle'
-        });
-
-        // إطار صورة After
-        slide.addShape(pres.ShapeType.rect, {
-          x: stackX,
-          y: afterStackY,
-          w: stackW,
-          h: stackH,
-          fill: { color: 'E2E8F0' },
-          line: { color: 'CBD5E1', width: 1 }
-        });
-
-        if (afterImgObj) {
-          try {
-            slide.addImage({
-              ...afterImgObj,
-              x: stackX,
-              y: afterStackY,
-              w: stackW,
-              h: stackH,
-              sizing: { type: 'contain', w: stackW, h: stackH }
-            });
-          } catch (e) {
-            console.warn('Could not add After stacked image:', e);
-          }
-        }
-
-        // شارة وسط أعلى صورة After
-        slide.addShape(pres.ShapeType.roundRect, {
-          x: pillX,
-          y: afterStackY + 0.08,
-          w: pillW,
-          h: pillH,
-          rectRadius: 0.12,
-          fill: { color: '064E3B' },
-          line: { color: '10B981', width: 1 }
-        });
-        slide.addText('After', {
-          x: pillX,
-          y: afterStackY + 0.08,
-          w: pillW,
-          h: pillH,
-          fontSize: 8.5,
-          fontFace: 'Arial',
-          bold: true,
-          color: 'FFFFFF',
-          align: 'center',
-          valign: 'middle'
-        });
-
-      } else {
-        // --- النمط الافتراضي: مقارنة جانبية (Comparison Side-by-Side) ---
-        const colWidth = 4.45;
-        const colHeight = 2.85;
-        const colY = 1.25;
-
-        // عمود اليمين: الوضع السابق (Before)
-        const beforeX = 5.15;
-        slide.addShape(pres.ShapeType.rect, {
-          x: beforeX,
-          y: colY,
-          w: colWidth,
-          h: colHeight,
-          fill: { color: 'E2E8F0' },
-          line: { color: 'CBD5E1', width: 1 }
-        });
-
-        if (beforeImgObj) {
-          try {
-            slide.addImage({
-              ...beforeImgObj,
-              x: beforeX,
-              y: colY,
-              w: colWidth,
-              h: colHeight,
-              sizing: { type: 'contain', w: colWidth, h: colHeight }
-            });
-          } catch (imgErr) {
-            console.warn('Could not add Before image to slide:', imgErr);
-            slide.addText('تعذر إدراج صورة الوضع السابق', {
-              x: beforeX,
-              y: colY + 1.2,
-              w: colWidth,
-              h: 0.5,
-              fontSize: 11,
-              color: '64748B',
-              align: 'center',
-              rtlMode: true
-            });
-          }
-        } else {
-          slide.addText('لا توجد صورة سابقة مسجلة', {
-            x: beforeX,
-            y: colY + 1.2,
-            w: colWidth,
-            h: 0.5,
-            fontSize: 11,
-            color: '64748B',
-            align: 'center',
-            rtlMode: true
-          });
-        }
-
-        // شارة وسط أعلى صورة Before
-        const pillW = 1.4;
-        const pillH = 0.26;
-        const beforePillX = beforeX + (colWidth - pillW) / 2;
-        const pillY = colY + 0.1;
-
-        slide.addShape(pres.ShapeType.roundRect, {
-          x: beforePillX,
-          y: pillY,
-          w: pillW,
-          h: pillH,
-          rectRadius: 0.13,
-          fill: { color: '881337' },
-          line: { color: 'EF4444', width: 1 }
-        });
-        slide.addText('Before', {
-          x: beforePillX,
-          y: pillY,
-          w: pillW,
-          h: pillH,
-          fontSize: 9,
-          fontFace: 'Arial',
-          bold: true,
-          color: 'FFFFFF',
-          align: 'center',
-          valign: 'middle'
-        });
-
-        // عمود اليسار: بعد التنفيذ والتعديل (After)
-        const afterX = 0.4;
-        slide.addShape(pres.ShapeType.rect, {
-          x: afterX,
-          y: colY,
-          w: colWidth,
-          h: colHeight,
-          fill: { color: 'E2E8F0' },
-          line: { color: 'CBD5E1', width: 1 }
-        });
-
-        if (afterImgObj) {
-          try {
-            slide.addImage({
-              ...afterImgObj,
-              x: afterX,
-              y: colY,
-              w: colWidth,
-              h: colHeight,
-              sizing: { type: 'contain', w: colWidth, h: colHeight }
-            });
-          } catch (imgErr) {
-            console.warn('Could not add After image to slide:', imgErr);
-            slide.addText('تعذر إدراج صورة بعد التعديل', {
-              x: afterX,
-              y: colY + 1.2,
-              w: colWidth,
-              h: 0.5,
-              fontSize: 11,
-              color: '64748B',
-              align: 'center',
-              rtlMode: true
-            });
-          }
-        } else {
-          slide.addText('لا توجد صورة بعد التعديل مسجلة', {
-            x: afterX,
-            y: colY + 1.2,
-            w: colWidth,
-            h: 0.5,
-            fontSize: 11,
-            color: '64748B',
-            align: 'center',
-            rtlMode: true
-          });
-        }
-
-        // شارة وسط أعلى صورة After
-        const afterPillX = afterX + (colWidth - pillW) / 2;
-        slide.addShape(pres.ShapeType.roundRect, {
-          x: afterPillX,
-          y: pillY,
-          w: pillW,
-          h: pillH,
-          rectRadius: 0.13,
-          fill: { color: '064E3B' },
-          line: { color: '10B981', width: 1 }
-        });
-        slide.addText('After', {
-          x: afterPillX,
-          y: pillY,
-          w: pillW,
-          h: pillH,
-          fontSize: 9,
-          fontFace: 'Arial',
-          bold: true,
-          color: 'FFFFFF',
-          align: 'center',
-          valign: 'middle'
-        });
-      }
-
-      // 3) صندوق تفاصيل المعايير والملاحظات في أسفل الشريحة مع ترحيل الفائض لشرائح تتمة
-      const infoBoxY = 4.22;
-      const infoBoxH = 1.1;
-
-      slide.addShape(pres.ShapeType.roundRect, {
-        x: 0.4,
-        y: infoBoxY,
-        w: 9.2,
-        h: infoBoxH,
-        rectRadius: 0.08,
-        fill: { color: 'FFFFFF' },
-        line: { color: 'CBD5E1', width: 1 }
-      });
-
-      const allDetailLines = expandPptxDetailLines(collectSectionDetailLines(sec), 115);
-      const maxFitChars16x9 = 210;
-      const maxFitLines16x9 = 4;
-      let accChars = 0;
-      const primaryLines = [];
-      for (const ln of allDetailLines) {
-        const len = (ln.label ? ln.label.length : 0) + (ln.text ? ln.text.length : 0) + 12;
-        if (primaryLines.length > 0 && (primaryLines.length >= maxFitLines16x9 || accChars + len > maxFitChars16x9)) {
-          break;
-        }
-        primaryLines.push(ln);
-        accChars += len;
-      }
-      const overflowLines = allDetailLines.slice(primaryLines.length);
-
-      const textParts = detailLinesToRichText(primaryLines, 9.0);
-      if (overflowLines.length > 0) {
-        textParts.push({
-          text: `\n◀ تتمة المعايير والملاحظات (${overflowLines.length} بنود إضافية) في الشريحة التالية...`,
-          options: { bold: true, color: 'B45309', fontSize: 8.5 }
-        });
-      }
-
-      slide.addText(textParts, {
-        x: 0.55,
-        y: infoBoxY + 0.06,
-        w: 8.9,
-        h: infoBoxH - 0.12,
-        align: 'right',
-        valign: 'top',
-        rtlMode: true
-      });
-
-      // تذييل الصفحة برقم القسم واسم الفرع
-      slide.addText(`${branchName}  |  القسم ${idx + 1} من ${sections.length}`, {
-        x: 0.4,
-        y: 5.36,
-        w: 9.2,
-        h: 0.22,
-        fontSize: 8.5,
-        fontFace: 'Arial',
-        color: '94A3B8',
-        align: 'center',
-        rtlMode: true
-      });
-
-      if (overflowLines.length > 0) {
-        addSectionNotesContinuationSlides(pres, {
-          slideW: 10,
-          slideH: 5.625,
-          sec,
-          secNum: idx + 1,
-          branchName,
-          remainingLines: overflowLines
-        });
-      }
-    }
-
-    // =========================================================================
-    // 3. الشريحة الختامية: التواقيع والاعتمادات الرسمية (Sign-off & Approvals)
-    // =========================================================================
-    const finalSlide = pres.addSlide();
-    finalSlide.background = { color: '0B132B' }; // عودة لنمط الهوية الاحترافي الداكن
-
-    // ترويسة الشريحة
-    finalSlide.addShape(pres.ShapeType.roundRect, {
-      x: 0.6,
-      y: 0.5,
-      w: 8.8,
-      h: 0.8,
-      rectRadius: 0.1,
-      fill: { color: '1C2541' },
-      line: { color: 'EAB308', width: 1 }
-    });
-
-    finalSlide.addText('الاعتمادات والتوصيات الميدانية الرسمية | Official Sign-off', {
-      x: 0.6,
-      y: 0.5,
-      w: 8.8,
-      h: 0.8,
-      fontSize: 16,
-      fontFace: 'Arial',
-      bold: true,
-      color: 'FACC15',
-      align: 'center',
-      valign: 'middle',
-      rtlMode: true
-    });
-
-    // 2 صندوق توقيع واعتماد كبيرين
-    const signBoxW = 4.25;
-    const signBoxH = 2.4;
-    const signY = 1.6;
-
-    // صندوق أخصائي الـ VM (اليمين)
-    const vmSignX = 5.15;
-    finalSlide.addShape(pres.ShapeType.roundRect, {
-      x: vmSignX,
-      y: signY,
-      w: signBoxW,
-      h: signBoxH,
-      rectRadius: 0.12,
-      fill: { color: '1C2541' },
-      line: { color: '334155', width: 1 }
-    });
-
-    finalSlide.addText([
-      { text: `إعداد واعتماد أخصائي العرض المرئي (VM Specialist)\n`, options: { bold: true, color: 'FACC15', fontSize: 12 } },
-      { text: `أقر بأن كافة الملاحظات والصور المرفقة تم توثيقها ميدانياً بدقة وفق معايير العلامة التجارية.\n\n`, options: { color: '94A3B8', fontSize: 10 } },
-      { text: `اسم الأخصائي: `, options: { bold: true, color: 'FFFFFF', fontSize: 11 } },
-      { text: `${auditorName}\n\n`, options: { bold: true, color: '38BDF8', fontSize: 11 } },
-      { text: `التوقيع: ....................................................`, options: { color: '64748B', fontSize: 11 } }
-    ], {
-      x: vmSignX + 0.25,
-      y: signY + 0.2,
-      w: signBoxW - 0.5,
-      h: signBoxH - 0.4,
-      align: 'right',
-      valign: 'top',
-      rtlMode: true
-    });
-
-    // صندوق مدير المعرض (اليسار)
-    const storeSignX = 0.6;
-    finalSlide.addShape(pres.ShapeType.roundRect, {
-      x: storeSignX,
-      y: signY,
-      w: signBoxW,
-      h: signBoxH,
-      rectRadius: 0.12,
-      fill: { color: '1C2541' },
-      line: { color: '334155', width: 1 }
-    });
-
-    finalSlide.addText([
-      { text: `ملاحظات واعتماد إدارة المعرض (Store Manager)\n`, options: { bold: true, color: 'FACC15', fontSize: 12 } },
-      { text: `تم الاطلاع على نتائج التدقيق الميداني والالتزام بإنهاء مهام المتابعة المحددة ضمن التواريخ الموضحة.\n\n`, options: { color: '94A3B8', fontSize: 10 } },
-      { text: `الفرع: `, options: { bold: true, color: 'FFFFFF', fontSize: 11 } },
-      { text: `${branchName}\n\n`, options: { bold: true, color: '38BDF8', fontSize: 11 } },
-      { text: `الختم والتوقيع: ............................................`, options: { color: '64748B', fontSize: 11 } }
-    ], {
-      x: storeSignX + 0.25,
-      y: signY + 0.2,
-      w: signBoxW - 0.5,
-      h: signBoxH - 0.4,
-      align: 'right',
-      valign: 'top',
-      rtlMode: true
-    });
-
-    // صندوق الملاحظات والتوصيات الإدارية في الأسفل
-    finalSlide.addShape(pres.ShapeType.roundRect, {
-      x: 0.6,
-      y: 4.25,
-      w: 8.8,
-      h: 0.85,
-      rectRadius: 0.1,
-      fill: { color: '111D4A' },
-      line: { color: '38BDF8', width: 0.8 }
-    });
-
-    finalSlide.addText([
-      { text: `📌 توجيهات عامة لفريق المعرض: `, options: { bold: true, color: '38BDF8', fontSize: 11 } },
-      { text: `يُرجى الحفاظ على استمرارية ترتيب المقاسات، ضبط الإضاءة دورياً، والمحافظة على قصص الألوان المعتمدة (Color Stories) على كافة جدران العرض.`, options: { color: 'E2E8F0', fontSize: 10 } }
-    ], {
-      x: 0.8,
-      y: 4.25,
-      w: 8.4,
-      h: 0.85,
-      align: 'right',
-      valign: 'middle',
-      rtlMode: true
-    });
-
-    // =========================================================================
-    // 4. حفظ وتنزيل الملف بصيغة .pptx
-    // =========================================================================
+    const { pres, companyName, branchName, weekNumber } = await buildAuditPptx16x9Presentation(
+      currentAudit,
+      getBrandingSettings()
+    );
+
+    const rawBytes = await pres.write({ outputType: 'uint8array' });
+    const { buffer: sanitizedBytes } = await sanitizeA4PptxZipBuffer(rawBytes);
+
+    const cleanCompany = (companyName || 'SAMX_VM').replace(/[\\/:*?"<>|]/g, '_').trim();
     const cleanBranch = branchName.replace(/[\\/:*?"<>|]/g, '_').trim() || 'فرع';
-    const fileName = `تقرير_تدقيق_VM_${cleanBranch}_أسبوع_${weekNumber}_16x9.pptx`;
+    const fileName = `تقرير_تدقيق_${cleanCompany}_${cleanBranch}_أسبوع_${weekNumber}_16x9.pptx`;
 
-    await pres.writeFile({ fileName });
+    if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+      downloadPptxUint8ArrayBrowser(sanitizedBytes, fileName);
+    } else {
+      await pres.writeFile({ fileName });
+    }
 
     showToast(`🎉 تم تحميل عرض PowerPoint بنجاح: ${fileName}`, 'success');
   } catch (err) {
@@ -1985,10 +1226,79 @@ function getReadinessBadgeColors(scoreResult, hasSections) {
   return { bg: C_A4.ROSE_50, border: C_A4.ROSE_300, text: C_A4.ROSE_700 };
 }
 
-function estimateWrappedLines(text, charsPerLine = 60) {
+/**
+ * حساب عدد الأسطر الملتفة الفعلي لخط Cairo وفق عرض المحارف بالبوصة وفواصل الأسطر الصريحة
+ */
+export function measureWrappedLinesCairo(text, boxWidthIn = 4.0, fontPt = 8.5) {
   const s = stabilizeBidiForPptx(text);
   if (!s) return 1;
-  return Math.max(1, Math.ceil(s.length / Math.max(12, charsPerLine)));
+  const usableW = Math.max(0.28, boxWidthIn - 0.06);
+  const paragraphs = s.split(/\r?\n/);
+  let totalLines = 0;
+
+  for (const para of paragraphs) {
+    const trimmed = para.trim();
+    if (!trimmed) {
+      totalLines += 1;
+      continue;
+    }
+    let paraWidthIn = 0;
+    for (const ch of trimmed) {
+      if (/[\u0600-\u06FF]/.test(ch)) {
+        paraWidthIn += fontPt * 0.0067;
+      } else if (/[A-Z]/.test(ch)) {
+        paraWidthIn += fontPt * 0.0085;
+      } else if (/[a-z0-9]/.test(ch)) {
+        paraWidthIn += fontPt * 0.0066;
+      } else if (/[\u{1F300}-\u{1FAFF}\u2600-\u27BF]/u.test(ch)) {
+        paraWidthIn += fontPt * 0.0115;
+      } else if (ch === ' ') {
+        paraWidthIn += fontPt * 0.0040;
+      } else {
+        paraWidthIn += fontPt * 0.0052;
+      }
+    }
+    const wordWrapFactor = 1.07;
+    totalLines += Math.max(1, Math.ceil((paraWidthIn * wordWrapFactor) / usableW));
+  }
+  return Math.max(1, totalLines);
+}
+
+function estimateWrappedLines(text, boxWidthOrChars = 60, fontPt = 8.5) {
+  if (boxWidthOrChars > 10) {
+    const s = stabilizeBidiForPptx(text);
+    if (!s) return 1;
+    return Math.max(1, Math.ceil(s.length / Math.max(12, boxWidthOrChars)));
+  }
+  return measureWrappedLinesCairo(text, boxWidthOrChars, fontPt);
+}
+
+function calibrateMatrixFontPt(strengthsList, pendingList, availGridH, colWidthsIn = [2.94, 2.72], startPt = 8.1, minPt = 6.7) {
+  const maxRows = Math.max(strengthsList.length, pendingList.length);
+  if (maxRows === 0) return startPt;
+
+  for (let pt = startPt; pt >= minPt; pt = Number((pt - 0.25).toFixed(2))) {
+    const lineH = pt * 0.0175;
+    const cellPadH = pt >= 7.6 ? 0.065 : 0.048;
+    const headerH = 0.26;
+
+    const sHeight = headerH + strengthsList.reduce((sum, r) => {
+      const l1 = measureWrappedLinesCairo(r.title, colWidthsIn[0] * 0.38, pt);
+      const l2 = measureWrappedLinesCairo(r.standardsSummary, colWidthsIn[0], pt);
+      return sum + Math.max(l1, l2) * lineH + cellPadH;
+    }, 0);
+
+    const pHeight = headerH + pendingList.reduce((sum, r) => {
+      const l1 = measureWrappedLinesCairo(r.title, colWidthsIn[1] * 0.40, pt);
+      const l2 = measureWrappedLinesCairo(r.actionNotes, colWidthsIn[1], pt);
+      return sum + Math.max(l1, l2, 2.2) * lineH + cellPadH;
+    }, 0);
+
+    if (Math.max(sHeight, pHeight) <= availGridH) {
+      return pt;
+    }
+  }
+  return minPt;
 }
 
 function measurePillWidthIn(text, fontSizePt = 8.5, extraIn = 0.36, minW = 0.88, maxW = 4.9) {
@@ -2233,7 +1543,7 @@ function getSectionStatusPillsA4(sec) {
  * تخطيط شريحة القسم الواحد (1 Slide Per Section — بدون أي شرائح تتمة أو قص للنصوص)
  * يتبع تدرج الكثافة المطابق للـ PDF (normal / dense / ultraDense) بتضييق بسيط في إطار الصور عند الكثافة
  */
-function prepareSectionPlanA4(sec, idx) {
+function prepareSectionPlanA4(sec, idx, opts = {}) {
   const checklist = Array.isArray(sec?.checklist) ? sec.checklist.filter(Boolean) : [];
   const justs = getDynamicJustifications(sec).map(stabilizeBidiForPptx).filter(Boolean);
   const statuses = getSectionStatuses(sec);
@@ -2261,11 +1571,10 @@ function prepareSectionPlanA4(sec, idx) {
     };
   });
 
-  // تقسيم بنود المعايير إلى صفوف ثنائية الشارات (Chips) مطابقة لتصميم PDF
   const chipRows = [];
   let pendingPair = [];
   checklistItems.forEach((it) => {
-    if (it.text.length > 44) {
+    if (it.text.length > 42) {
       if (pendingPair.length > 0) {
         chipRows.push({ type: 'pair', items: pendingPair });
         pendingPair = [];
@@ -2290,43 +1599,44 @@ function prepareSectionPlanA4(sec, idx) {
 
   const chipFontPt = isUltraDense ? 7.3 : (isDense ? 7.6 : 8.0);
   const justFontPt = isUltraDense ? 7.8 : (isDense ? 8.2 : 8.6);
-  const justCharsPerLine = isUltraDense ? 84 : (isDense ? 78 : 74);
-  const justLineH = isUltraDense ? 0.145 : (isDense ? 0.155 : 0.165);
+  const justBoxWidthIn = opts.justBoxWidthIn || 5.92;
+  const chipFullWidthIn = opts.chipFullWidthIn || 4.25;
+  const justLineH = justFontPt * 0.0195;
 
   const chipRowHeights = chipRows.map((row) => {
     if (row.type === 'full') {
-      const lines = estimateWrappedLines(row.items[0].text, 56);
-      return Math.max(0.23, lines * 0.145 + 0.07);
+      const lines = measureWrappedLinesCairo(row.items[0].text, chipFullWidthIn, chipFontPt);
+      return Math.max(0.22, lines * 0.145 + 0.065);
     }
-    const maxLines = Math.max(...row.items.map(it => estimateWrappedLines(it.text, 26)));
-    return Math.max(0.23, maxLines * 0.145 + 0.07);
+    const maxLines = Math.max(...row.items.map(it => measureWrappedLinesCairo(it.text, chipFullWidthIn / 2 - 0.05, chipFontPt)));
+    return Math.max(0.22, maxLines * 0.145 + 0.065);
   });
 
   const rightChecklistH = checklistItems.length > 0
-    ? 0.24 + chipRowHeights.reduce((a, b) => a + b + 0.035, 0)
+    ? 0.24 + chipRowHeights.reduce((a, b) => a + b + 0.032, 0)
     : 0;
-  const actionBoxH = hasActionBox ? 0.54 : 0;
+  const actionBoxH = hasActionBox ? 0.52 : 0;
   const neededRightH = rightChecklistH + (hasActionBox ? (checklistItems.length > 0 ? 0.05 : 0.04) + actionBoxH : 0);
 
   const estJustLines = justs.length === 0
     ? 1
-    : justs.reduce((sum, txt) => sum + estimateWrappedLines(`✔ ${txt}`, justCharsPerLine), 0);
-  const neededLeftH = 0.28 + estJustLines * justLineH + Math.max(0, justs.length - 1) * 0.03;
+    : justs.reduce((sum, txt) => sum + measureWrappedLinesCairo(`✔ ${txt}`, justBoxWidthIn, justFontPt), 0);
+  const neededLeftH = 0.26 + estJustLines * justLineH + Math.max(0, justs.length - 1) * 0.03;
 
   const isStacked = (sec?.layoutType === 'stacked_panorama') ||
     (sec?.layoutType === 'dual_panorama' && sec?.panoramaOrientation === 'stacked_vertical');
-  const maxAllowedPanelH = isStacked ? 2.75 : 3.25;
-  const minPanelH = 1.48;
+  const defaultMaxPanelH = isStacked ? 2.75 : 3.25;
+  const maxAllowedPanelH = typeof opts.maxPanelH === 'number' ? Math.min(defaultMaxPanelH, opts.maxPanelH) : defaultMaxPanelH;
+  const minPanelH = typeof opts.minPanelH === 'number' ? opts.minPanelH : 1.48;
   const rawPanelH = Math.max(minPanelH, Math.max(neededRightH, neededLeftH) + 0.10);
   const panelH = Number(Math.min(maxAllowedPanelH, rawPanelH).toFixed(3));
 
-  // معايرة إضافية دقيقة عند تجاوز الملاحظات الكثيفة جدا للحد الأقصى لضمان عدم القص داخل الشريحة الواحدة
   let finalJustFontPt = justFontPt;
   let finalChipFontPt = chipFontPt;
   if (rawPanelH > maxAllowedPanelH) {
-    const ratio = (maxAllowedPanelH - 0.30) / Math.max(0.5, neededLeftH - 0.28);
-    finalJustFontPt = Number(Math.max(7.1, justFontPt * Math.sqrt(Math.min(1, ratio))).toFixed(1));
-    finalChipFontPt = Number(Math.max(6.9, chipFontPt * 0.94).toFixed(1));
+    const ratio = (maxAllowedPanelH - 0.28) / Math.max(0.5, neededLeftH - 0.26);
+    finalJustFontPt = Number(Math.max(6.8, justFontPt * Math.sqrt(Math.min(1, ratio))).toFixed(1));
+    finalChipFontPt = Number(Math.max(6.7, chipFontPt * 0.92).toFixed(1));
   }
 
   return {
@@ -2349,19 +1659,19 @@ function prepareSectionPlanA4(sec, idx) {
 function drawFloatingImageBadgeA4(slide, pres, { x, y, text, fill, border, color = C_A4.WHITE, width }) {
   const clean = stabilizeBidiForPptx(text);
   const isArabic = /[\u0600-\u06FF]/.test(clean);
-  const pillW = width || measurePillWidthIn(clean, 8.5, 0.34, 0.94, 3.8);
-  const pillH = 0.24;
+  const pillW = width || measurePillWidthIn(clean, 8.2, 0.30, 0.88, 3.6);
+  const pillH = 0.23;
   slide.addShape(pres.ShapeType.roundRect, {
     x,
     y,
     w: pillW,
     h: pillH,
-    rectRadius: 0.12,
+    rectRadius: 0.115,
     fill: { color: fill },
     line: { color: border, width: 1.0 }
   });
   slide.addText(buildBidiRunsA4(clean, {
-    fontSize: 8.5,
+    fontSize: 8.2,
     bold: true,
     color,
     rtlMode: isArabic
@@ -2379,25 +1689,29 @@ function drawFloatingImageBadgeA4(slide, pres, { x, y, text, fill, border, color
 }
 
 function drawFittedImageWithSlotA4(slide, pres, imgObj, slot, emptyText, badgeSpec = null) {
-  slide.addShape(pres.ShapeType.roundRect, {
-    x: slot.x,
-    y: slot.y,
-    w: slot.w,
-    h: slot.h,
-    rectRadius: 0.08,
-    fill: { color: C_A4.SLATE_50 },
-    line: { color: C_A4.SLATE_200, width: 0.85 }
-  });
-
-  const pad = 0.04;
+  const pad = 0.03;
   const innerX = slot.x + pad;
   const innerY = slot.y + pad;
   const innerW = Math.max(0.2, slot.w - pad * 2);
   const innerH = Math.max(0.2, slot.h - pad * 2);
-  let fittedBox = { x: innerX, y: innerY, w: innerW, h: innerH };
 
   if (imgObj) {
-    fittedBox = fitContainBox(innerX, innerY, innerW, innerH, imgObj.naturalW, imgObj.naturalH);
+    const hasDims = imgObj.naturalW > 0 && imgObj.naturalH > 0;
+    const fittedBox = hasDims
+      ? fitContainBox(innerX, innerY, innerW, innerH, imgObj.naturalW, imgObj.naturalH)
+      : { x: innerX, y: innerY, w: innerW, h: innerH };
+
+    // الإطار يلتصق تماماً بأبعاد الصورة المتكيفة دون فراغات رمادية زائدة حول الصور الطولية أو البانورامية
+    slide.addShape(pres.ShapeType.roundRect, {
+      x: Number((fittedBox.x - pad).toFixed(4)),
+      y: Number((fittedBox.y - pad).toFixed(4)),
+      w: Number((fittedBox.w + pad * 2).toFixed(4)),
+      h: Number((fittedBox.h + pad * 2).toFixed(4)),
+      rectRadius: 0.07,
+      fill: { color: C_A4.WHITE },
+      line: { color: C_A4.SLATE_200, width: 0.85 }
+    });
+
     try {
       const addPayload = imgObj.data
         ? { data: imgObj.data }
@@ -2411,7 +1725,7 @@ function drawFittedImageWithSlotA4(slide, pres, imgObj, slot, emptyText, badgeSp
       });
     } catch (err) {
       slide.addText(buildBidiRunsA4(emptyText || 'تعذر إدراج الصورة', {
-        fontSize: 10,
+        fontSize: 9.5,
         color: C_A4.SLATE_500
       }), {
         x: innerX,
@@ -2424,9 +1738,39 @@ function drawFittedImageWithSlotA4(slide, pres, imgObj, slot, emptyText, badgeSp
         rtlMode: true
       });
     }
+
+    if (badgeSpec && badgeSpec.text) {
+      const maxBadgeW = Math.max(0.68, fittedBox.w - 0.14);
+      const bw = Math.min(maxBadgeW, badgeSpec.width || measurePillWidthIn(badgeSpec.text, 8.2, 0.30, 0.84, 3.6));
+      let bx = fittedBox.x + (fittedBox.w - bw) / 2;
+      if (badgeSpec.corner === 'top-right') {
+        bx = Math.max(fittedBox.x + 0.06, fittedBox.x + fittedBox.w - bw - 0.08);
+      } else if (badgeSpec.corner === 'top-left') {
+        bx = Math.min(fittedBox.x + fittedBox.w - bw - 0.06, fittedBox.x + 0.08);
+      }
+      const by = fittedBox.y + 0.08;
+      drawFloatingImageBadgeA4(slide, pres, {
+        x: bx,
+        y: by,
+        text: badgeSpec.text,
+        fill: badgeSpec.fill,
+        border: badgeSpec.border,
+        color: badgeSpec.color || C_A4.WHITE,
+        width: bw
+      });
+    }
   } else {
+    slide.addShape(pres.ShapeType.roundRect, {
+      x: slot.x,
+      y: slot.y,
+      w: slot.w,
+      h: slot.h,
+      rectRadius: 0.07,
+      fill: { color: C_A4.SLATE_50 },
+      line: { color: C_A4.SLATE_300, width: 0.85, dashType: 'dash' }
+    });
     slide.addText(buildBidiRunsA4(emptyText || 'لا توجد صورة مسجلة', {
-      fontSize: 10,
+      fontSize: 9.5,
       color: C_A4.SLATE_400
     }), {
       x: innerX,
@@ -2437,27 +1781,6 @@ function drawFittedImageWithSlotA4(slide, pres, imgObj, slot, emptyText, badgeSp
       valign: 'middle',
       inset: 0.04,
       rtlMode: true
-    });
-  }
-
-  if (badgeSpec && badgeSpec.text) {
-    const bw = badgeSpec.width || measurePillWidthIn(badgeSpec.text, 8.5, 0.34, 0.94, Math.min(3.8, slot.w - 0.16));
-    const anchor = imgObj ? fittedBox : slot;
-    let bx = anchor.x + (anchor.w - bw) / 2;
-    if (badgeSpec.corner === 'top-right') {
-      bx = Math.max(anchor.x + 0.08, anchor.x + anchor.w - bw - 0.10);
-    } else if (badgeSpec.corner === 'top-left') {
-      bx = Math.min(anchor.x + anchor.w - bw - 0.08, anchor.x + 0.10);
-    }
-    const by = anchor.y + 0.10;
-    drawFloatingImageBadgeA4(slide, pres, {
-      x: bx,
-      y: by,
-      text: badgeSpec.text,
-      fill: badgeSpec.fill,
-      border: badgeSpec.border,
-      color: badgeSpec.color || C_A4.WHITE,
-      width: bw
     });
   }
 }
@@ -2703,46 +2026,57 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
     }
   });
 
-  const scoreRowY = metaCardY + 1.00;
-  s1.addShape('line', {
-    x: metaCardX + 0.12,
-    y: scoreRowY - 0.03,
-    w: metaCardW - 0.24,
-    h: 0,
-    line: { color: C_A4.SLATE_200, width: 0.7 }
-  });
-  s1.addText(buildBidiRunsA4('مؤشر الجاهزية:', { fontSize: 8.3, bold: true, color: C_A4.SLATE_700 }), {
-    x: metaCardX + metaCardW - 1.32,
-    y: scoreRowY,
-    w: 1.18,
-    h: 0.23,
-    align: 'right',
-    valign: 'middle',
-    inset: 0,
-    rtlMode: true
-  });
+  let showReadinessScoreA4 = true;
+  if (typeof options.showReadinessScore === 'boolean') {
+    showReadinessScoreA4 = options.showReadinessScore;
+  } else if (typeof document !== 'undefined' && document.getElementById('toggle-readiness-score')) {
+    showReadinessScoreA4 = document.getElementById('toggle-readiness-score').checked;
+  } else if (typeof localStorage !== 'undefined') {
+    showReadinessScoreA4 = localStorage.getItem('samx_show_readiness_score') !== 'false';
+  }
 
-  const scorePillW = Math.min(metaCardW - 1.48, measurePillWidthIn(scoreTextDisplay, 7.9, 0.24, 0.76, 2.26));
-  s1.addShape(pres.ShapeType.roundRect, {
-    x: metaCardX + 0.12,
-    y: scoreRowY + 0.01,
-    w: scorePillW,
-    h: 0.21,
-    rectRadius: 0.05,
-    fill: { color: scoreColors.bg },
-    line: { color: scoreColors.border, width: 0.8 }
-  });
-  s1.addText(buildBidiRunsA4(scoreTextDisplay, { fontSize: 7.9, bold: true, color: scoreColors.text }), {
-    x: metaCardX + 0.12,
-    y: scoreRowY + 0.01,
-    w: scorePillW,
-    h: 0.21,
-    align: 'center',
-    valign: 'middle',
-    inset: 0,
-    wrap: false,
-    rtlMode: true
-  });
+  if (showReadinessScoreA4) {
+    const scoreRowY = metaCardY + 1.00;
+    s1.addShape('line', {
+      x: metaCardX + 0.12,
+      y: scoreRowY - 0.03,
+      w: metaCardW - 0.24,
+      h: 0,
+      line: { color: C_A4.SLATE_200, width: 0.7 }
+    });
+    s1.addText(buildBidiRunsA4('مؤشر الجاهزية:', { fontSize: 8.3, bold: true, color: C_A4.SLATE_700 }), {
+      x: metaCardX + metaCardW - 1.32,
+      y: scoreRowY,
+      w: 1.18,
+      h: 0.23,
+      align: 'right',
+      valign: 'middle',
+      inset: 0,
+      rtlMode: true
+    });
+
+    const scorePillW = Math.min(metaCardW - 1.48, measurePillWidthIn(scoreTextDisplay, 7.9, 0.24, 0.76, 2.26));
+    s1.addShape(pres.ShapeType.roundRect, {
+      x: metaCardX + 0.12,
+      y: scoreRowY + 0.01,
+      w: scorePillW,
+      h: 0.21,
+      rectRadius: 0.05,
+      fill: { color: scoreColors.bg },
+      line: { color: scoreColors.border, width: 0.8 }
+    });
+    s1.addText(buildBidiRunsA4(scoreTextDisplay, { fontSize: 7.9, bold: true, color: scoreColors.text }), {
+      x: metaCardX + 0.12,
+      y: scoreRowY + 0.01,
+      w: scorePillW,
+      h: 0.21,
+      align: 'center',
+      valign: 'middle',
+      inset: 0,
+      wrap: false,
+      rtlMode: true
+    });
+  }
 
   const headerBottomLineY = metaCardY + metaCardH + 0.10; // ~1.65"
   s1.addShape('line', {
@@ -2864,20 +2198,22 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
     const bodyTopY = cardY + 0.56;
     const bodyAvailH = (cardY + cardH - 0.12) - bodyTopY;
 
-    // فحص ملاءمة العمود الواحد المدمج كملف PDF، مع التحول الذكي لعمودين (1..6 يمين، 7..12 يسار) عند الكثافة
+    const singleColTextW = (innerR - 0.28 - 0.10) - (A4_MX + 0.20);
+    const singleColFontGuess = visitSummaryPoints.length >= 9 ? 8.6 : (visitSummaryPoints.length >= 6 ? 9.2 : 9.8);
     const singleColEstH = visitSummaryPoints.reduce((acc, pt) => {
-      const lines = estimateWrappedLines(pt, 108);
-      return acc + Math.max(0.30, lines * 0.165 + 0.085);
+      const lines = measureWrappedLinesCairo(pt, singleColTextW, singleColFontGuess);
+      return acc + Math.max(0.28, lines * (singleColFontGuess * 0.019) + 0.07);
     }, 0);
 
     const useTwoColumns = visitSummaryPoints.length >= 8 && singleColEstH > bodyAvailH - 0.08;
 
-    const renderSummaryColumn = (items, colLeftX, colRightX, availH, fontPt, charsPerLine, startNum) => {
+    const renderSummaryColumn = (items, colLeftX, colRightX, availH, fontPt, startNum) => {
       const badgeW = 0.28;
       const badgeH = 0.22;
-      const weights = items.map(pt => Math.max(1.3, estimateWrappedLines(pt, charsPerLine) * 1.15 + 0.25));
+      const colTextW = (colRightX - badgeW - 0.10) - colLeftX;
+      const weights = items.map(pt => Math.max(1.25, measureWrappedLinesCairo(pt, colTextW, fontPt) * 1.15 + 0.22));
       const totalW = weights.reduce((a, b) => a + b, 0);
-      const rowGap = items.length <= 6 ? 0.055 : 0.032;
+      const rowGap = items.length <= 6 ? 0.05 : 0.028;
       const usableH = Math.max(1.0, availH - rowGap * Math.max(0, items.length - 1));
       let curY = bodyTopY;
 
@@ -2914,8 +2250,8 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
         s1.addText(buildSummaryPointRichRunsA4(pt, fontPt), {
           x: colLeftX,
           y: curY,
-          w: (colRightX - badgeW - 0.10) - colLeftX,
-          h: Math.max(0.26, slotH),
+          w: colTextW,
+          h: Math.max(0.25, slotH),
           align: 'right',
           valign: 'top',
           inset: 0,
@@ -2928,8 +2264,12 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
     };
 
     if (!useTwoColumns) {
-      const fontPt = visitSummaryPoints.length >= 9 ? 8.6 : (visitSummaryPoints.length >= 6 ? 9.2 : 9.8);
-      renderSummaryColumn(visitSummaryPoints, A4_MX + 0.20, innerR, bodyAvailH, fontPt, 108, 1);
+      let fontPt = singleColFontGuess;
+      const estSingle = (f) => visitSummaryPoints.reduce((acc, pt) => acc + Math.max(0.26, measureWrappedLinesCairo(pt, singleColTextW, f) * (f * 0.019) + 0.065), 0);
+      while (estSingle(fontPt) > bodyAvailH - 0.06 && fontPt > 7.4) {
+        fontPt = Number((fontPt - 0.3).toFixed(1));
+      }
+      renderSummaryColumn(visitSummaryPoints, A4_MX + 0.20, innerR, bodyAvailH, fontPt, 1);
     } else {
       const midIdx = Math.ceil(visitSummaryPoints.length / 2);
       const rightItems = visitSummaryPoints.slice(0, midIdx);
@@ -2944,12 +2284,15 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
         line: { color: C_A4.SLATE_200, width: 0.75 }
       });
 
-      const maxColCount = Math.max(rightItems.length, leftItems.length);
-      const maxColChars = Math.max(...visitSummaryPoints.map(p => p.length));
-      const twoColFont = (maxColCount >= 7 || maxColChars > 195) ? 7.9 : 8.4;
+      const halfTextW = (innerR - 0.38) - (centerX + 0.16);
+      let twoColFont = 8.4;
+      const estColH = (arr, f) => arr.reduce((acc, pt) => acc + Math.max(0.25, measureWrappedLinesCairo(pt, halfTextW, f) * (f * 0.019) + 0.055), 0);
+      while (Math.max(estColH(rightItems, twoColFont), estColH(leftItems, twoColFont)) > bodyAvailH - 0.06 && twoColFont > 7.0) {
+        twoColFont = Number((twoColFont - 0.25).toFixed(2));
+      }
 
-      renderSummaryColumn(rightItems, centerX + 0.16, innerR, bodyAvailH, twoColFont, 52, 1);
-      renderSummaryColumn(leftItems, A4_MX + 0.20, centerX - 0.16, bodyAvailH, twoColFont, 52, midIdx + 1);
+      renderSummaryColumn(rightItems, centerX + 0.16, innerR, bodyAvailH, twoColFont, 1);
+      renderSummaryColumn(leftItems, A4_MX + 0.20, centerX - 0.16, bodyAvailH, twoColFont, midIdx + 1);
     }
   }
 
@@ -3080,8 +2423,7 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
     const rightColX = A4_MX + colW + colGap;   // 5.95"
     const leftColX = A4_MX;                    // 0.40"
     const bannerH = 0.32;
-
-    const matrixFontPt = Math.max(strengthsList.length, pendingList.length) >= 10 ? 7.5 : 7.9;
+    const matrixFontPt = calibrateMatrixFontPt(strengthsList, pendingList, gridMaxH - bannerH - 0.08, [2.94, 2.72], 8.1, 6.7);
 
     // --- العمود الأيمن: نقاط القوة والإنجازات الميدانية ---
     ms.addShape(pres.ShapeType.roundRect, {
