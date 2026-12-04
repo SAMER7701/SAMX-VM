@@ -6,6 +6,7 @@
  */
 
 import pptxgen from 'pptxgenjs';
+import JSZip from 'jszip';
 import { currentAudit, getBrandingSettings, getSectionStatuses, calculateReadinessScore, DEFAULT_BRANDING, getSectionSubOptions } from './store.js';
 import { showToast, getDynamicJustifications, getEffectiveVisitSummary, cleanSummaryPointText, isNegativeOrUnappliedFinding, formatNegativeChecklistLabel, analyzeSectionSemantics, sanitizeCorporateText, sanitizeSectionTitle, fixBrokenBidiText } from './renderers.js';
 import { ALSHIAK_LOGO_BASE64 } from './logo.js';
@@ -1579,16 +1580,16 @@ export async function exportAuditToPptx() {
 }
 
 // =============================================================================
-// محرك A4 أفقي المطور (A4 Landscape — مطابق تماماً لتصميم تقرير الطباعة PDF)
+// محرك A4 أفقي المطور (A4 Landscape — مطابق لتصميم تقرير الطباعة PDF بدقة 14 شريحة)
 // =============================================================================
 
 const PPTX_FONT_A4 = 'Cairo';
 const A4_W = 11.69;
 const A4_H = 8.27;
-const A4_MX = 0.42;
-const A4_TOP = 0.30;
-const A4_CONTENT_W = A4_W - A4_MX * 2; // 10.85"
-const A4_FOOTER_RESERVE_H = 0.40;
+const A4_MX = 0.40;
+const A4_TOP = 0.25;
+const A4_CONTENT_W = A4_W - A4_MX * 2; // 10.89"
+const A4_FOOTER_RESERVE_H = 0.38;
 
 const C_A4 = {
   WHITE: 'FFFFFF',
@@ -1639,39 +1640,190 @@ const C_A4 = {
 };
 
 /**
- * عزل المقاطع اللاتينية والأقواس والتواريخ داخل النصوص العربية بعلامات Unicode BiDi (LRI/PDI)
- * لضمان ظهور النصوص المختلطة (مثل POSM وWindow Display والتواريخ) بالاتجاه الصحيح داخل PowerPoint
+ * تنقية النصوص من محارف التحكم وعلامات LRI/PDI المعطوبة التي تظهر كمربعات داخل PowerPoint
+ * مع إصلاح اتجاه الأقواس والعبارات الإنجليزية عبر fixBrokenBidiText دون إدخال أي محارف U+2066..U+2069
  */
 export function stabilizeBidiForPptx(str) {
   if (str === null || str === undefined) return '';
   let clean = fixBrokenBidiText(String(str));
-  clean = clean.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\u2066\u2067\u2068\u2069]/g, '');
-  if (!clean) return '';
+  clean = clean
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '')
+    .replace(/↳/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return clean;
+}
+
+const LTR_MIXED_TOKEN_REGEX = /(\([A-Za-z0-9][A-Za-z0-9\s&’'\-\/\.\+:]*\)|\b\d{4}[-\/]\d{1,2}[-\/]\d{1,2}\b|\b\d{1,2}[-\/]\d{1,2}[-\/]\d{2,4}\b|\b\d+(?:\.\d+)?%|(?:[A-Za-z]{2,}|[A-Za-z]\d+[A-Za-z0-9]*)(?:[’'][A-Za-z]+)?(?:(?:\s+|\/|&|-)[A-Za-z0-9]+(?:[’'][A-Za-z]+)?)*)/g;
+
+/**
+ * تقسيم النص المختلط (عربي + إنجليزي + تواريخ + نسب + أقواس) إلى مقاطع OOXML متوافقة
+ * تُعلَّم فيها العربية بـ ar-SA والإنجليزية/التواريخ بـ en-US مع علامة LRM الآمنة (U+200E) عند الحاجة للأقواس والتواريخ
+ * لمنع انعكاس الكلمات الإنجليزية مثل (Window Display) وColor Story وPOSM بدون أي مربعات LRI/PDI
+ */
+export function buildBidiRunsA4(rawStr, baseOpts = {}) {
+  const clean = stabilizeBidiForPptx(rawStr);
+  if (!clean) return [];
+
+  const {
+    breakLine = false,
+    rtlMode: forcedRtl,
+    ...styleOpts
+  } = baseOpts;
 
   const hasArabic = /[\u0600-\u06FF]/.test(clean);
   if (!hasArabic) {
-    return clean;
+    return [{
+      text: clean,
+      options: {
+        fontFace: PPTX_FONT_A4,
+        ...styleOpts,
+        lang: 'en-US',
+        rtlMode: typeof forcedRtl === 'boolean' ? forcedRtl : false,
+        ...(breakLine ? { breakLine: true } : {})
+      }
+    }];
   }
 
-  // عزل الأقواس الإنجليزية مثل (Window Display) و(POSM)
-  let out = clean.replace(/\(([A-Za-z0-9][A-Za-z0-9\s&’'\-\/\.\+:]*)\)/g, '\u2066($1)\u2069');
-  // عزل التواريخ بصيغة YYYY-MM-DD أو DD/MM/YYYY والنسب المئوية
-  out = out.replace(/(\b\d{4}[-\/]\d{1,2}[-\/]\d{1,2}\b|\b\d{1,2}[-\/]\d{1,2}[-\/]\d{2,4}\b|\b\d+(?:\.\d+)?%)/g, (m, g1, offset, full) => {
-    const prev = offset > 0 ? full[offset - 1] : '';
-    if (prev === '\u2066') return m;
-    return `\u2066${g1}\u2069`;
-  });
-  // عزل المصطلحات اللاتينية المفردة أو المركبة خارج الأقواس
-  const parts = out.split(/(\u2066[^\u2069]*\u2069)/g);
-  out = parts.map((part) => {
-    if (part.startsWith('\u2066') && part.endsWith('\u2069')) return part;
-    return part.replace(
-      /(^|[\s،:\-\(\[])((?:[A-Za-z]{2,}|[A-Za-z]\d+[A-Za-z0-9]*)(?:[’'][A-Za-z]+)?(?:(?:\s+|\/|&|-)[A-Za-z0-9]+(?:[’'][A-Za-z]+)?)*)(?=[\s،:\.\)\]]|$)/g,
-      '$1\u2066$2\u2069'
-    );
-  }).join('');
+  const runs = [];
+  let lastIdx = 0;
+  LTR_MIXED_TOKEN_REGEX.lastIndex = 0;
+  let match;
 
-  return out;
+  while ((match = LTR_MIXED_TOKEN_REGEX.exec(clean)) !== null) {
+    const start = match.index;
+    const token = match[0];
+    if (start > lastIdx) {
+      const arSlice = clean.slice(lastIdx, start);
+      if (arSlice) {
+        runs.push({
+          text: arSlice,
+          options: {
+            fontFace: PPTX_FONT_A4,
+            ...styleOpts,
+            lang: 'ar-SA',
+            rtlMode: true
+          }
+        });
+      }
+    }
+
+    const needsLrmAnchor = /[\(\)\-\/\s&%:]/.test(token);
+    const wrappedToken = needsLrmAnchor ? `\u200E${token}\u200E` : token;
+    runs.push({
+      text: wrappedToken,
+      options: {
+        fontFace: PPTX_FONT_A4,
+        ...styleOpts,
+        lang: 'en-US',
+        rtlMode: true
+      }
+    });
+    lastIdx = start + token.length;
+  }
+
+  if (lastIdx < clean.length) {
+    const tail = clean.slice(lastIdx);
+    if (tail) {
+      runs.push({
+        text: tail,
+        options: {
+          fontFace: PPTX_FONT_A4,
+          ...styleOpts,
+          lang: 'ar-SA',
+          rtlMode: true
+        }
+      });
+    }
+  }
+
+  if (runs.length === 0) {
+    runs.push({
+      text: clean,
+      options: {
+        fontFace: PPTX_FONT_A4,
+        ...styleOpts,
+        lang: 'ar-SA',
+        rtlMode: true
+      }
+    });
+  }
+
+  if (breakLine && runs.length > 0) {
+    runs[runs.length - 1].options = {
+      ...runs[runs.length - 1].options,
+      breakLine: true
+    };
+  }
+
+  return runs;
+}
+
+/**
+ * تنظيف ملف .pptx الناتج من مكتبة pptxgenjs على مستوى OpenXML:
+ * 1) إزالة تكرار وسم <a:pPr> داخل الفقرة الواحدة <a:p> (عيب معروف في pptxgenjs يسبب تداخل النصوص متعددة المقاطع)
+ * 2) توحيد خط Theme العربي ليكون Cairo بدلاً من Times New Roman / Arial
+ * 3) ضمان خلو كافة الشرائح من محارف U+2066..U+2069 و↳ وضبط endParaRPr للفقرات العربية
+ */
+export async function sanitizeA4PptxZipBuffer(rawBuffer) {
+  const zip = await JSZip.loadAsync(rawBuffer);
+
+  // 1. تحديث خط العرض العربي في القالب theme1.xml ليتطابق مع Cairo
+  const themeFile = zip.file('ppt/theme/theme1.xml');
+  if (themeFile) {
+    let themeXml = await themeFile.async('string');
+    themeXml = themeXml
+      .replace(/<a:font script="Arab" typeface="(?:Times New Roman|Arial)"\s*\/>/g, '<a:font script="Arab" typeface="Cairo"/>')
+      .replace(/(<a:majorFont>[\s\S]*?)<a:cs typeface=""\s*\/>/g, '$1<a:cs typeface="Cairo"/>')
+      .replace(/(<a:minorFont>[\s\S]*?)<a:cs typeface=""\s*\/>/g, '$1<a:cs typeface="Cairo"/>');
+    zip.file('ppt/theme/theme1.xml', themeXml);
+  }
+
+  // 2. إصلاح كل شريحة من الشرائح داخل ppt/slides/slide*.xml
+  const slidePaths = Object.keys(zip.files)
+    .filter(p => /^ppt\/slides\/slide\d+\.xml$/i.test(p))
+    .sort((a, b) => {
+      const na = parseInt(a.match(/\d+/)?.[0] || '0', 10);
+      const nb = parseInt(b.match(/\d+/)?.[0] || '0', 10);
+      return na - nb;
+    });
+
+  for (const slidePath of slidePaths) {
+    let xml = await zip.file(slidePath).async('string');
+    xml = xml.replace(/[\u2066-\u2069]/g, '');
+
+    xml = xml.replace(/<a:p>([\s\S]*?)<\/a:p>/g, (fullPara, inner) => {
+      let seenPpr = false;
+      let isRtlPara = false;
+      const cleanedInner = inner.replace(/<a:pPr\b[\s\S]*?(?:\/>|<\/a:pPr>)/g, (pprTag) => {
+        if (!seenPpr) {
+          seenPpr = true;
+          isRtlPara = /rtl="1"/.test(pprTag);
+          return pprTag;
+        }
+        return '';
+      });
+
+      const finalInner = isRtlPara
+        ? cleanedInner.replace(/<a:endParaRPr\b([^>]*?)lang="en-US"/g, '<a:endParaRPr$1lang="ar-SA"')
+        : cleanedInner;
+
+      return `<a:p>${finalInner}</a:p>`;
+    });
+
+    zip.file(slidePath, xml);
+  }
+
+  const sanitized = await zip.generateAsync({
+    type: 'uint8array',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 }
+  });
+
+  return {
+    buffer: sanitized,
+    slideCount: slidePaths.length
+  };
 }
 
 /**
@@ -1685,7 +1837,6 @@ export function extractBase64ImageDimensions(dataUrl) {
   if (b64.length < 24) return null;
 
   try {
-    // فك أول 64KB تكفي لقراءة ترويسة PNG وJPEG وGIF
     const sampleB64 = b64.slice(0, Math.min(b64.length, 88000));
     const aligned = sampleB64.slice(0, sampleB64.length - (sampleB64.length % 4));
     const bin = typeof atob === 'function'
@@ -1699,21 +1850,18 @@ export function extractBase64ImageDimensions(dataUrl) {
     const u16le = (i) => u8(i) | (u8(i + 1) << 8);
     const u32be = (i) => ((u8(i) << 24) | (u8(i + 1) << 16) | (u8(i + 2) << 8) | u8(i + 3)) >>> 0;
 
-    // 1. PNG
     if (len >= 24 && u8(0) === 0x89 && u8(1) === 0x50 && u8(2) === 0x4e && u8(3) === 0x47) {
       const width = u32be(16);
       const height = u32be(20);
       if (width > 0 && height > 0) return { width, height };
     }
 
-    // 2. GIF
     if (len >= 10 && u8(0) === 0x47 && u8(1) === 0x49 && u8(2) === 0x46) {
       const width = u16le(6);
       const height = u16le(8);
       if (width > 0 && height > 0) return { width, height };
     }
 
-    // 3. JPEG
     if (len >= 4 && u8(0) === 0xff && u8(1) === 0xd8) {
       let pos = 2;
       while (pos + 4 < len) {
@@ -1741,7 +1889,6 @@ export function extractBase64ImageDimensions(dataUrl) {
       }
     }
 
-    // 4. WebP (RIFF....WEBP)
     if (len >= 30 && u8(0) === 0x52 && u8(1) === 0x49 && u8(2) === 0x46 && u8(3) === 0x46 &&
         u8(8) === 0x57 && u8(9) === 0x45 && u8(10) === 0x42 && u8(11) === 0x50) {
       const chunk = bin.slice(12, 16);
@@ -1787,9 +1934,6 @@ function getBrowserImageDimensions(src) {
   });
 }
 
-/**
- * تجهيز الصورة مع أبعادها الحقيقية لحفظ نسبة العرض إلى الارتفاع دون تمديد أو قص
- */
 async function preparePptxImageWithMeta(src) {
   const baseObj = await preparePptxImage(src);
   if (!baseObj) return null;
@@ -1804,9 +1948,6 @@ async function preparePptxImageWithMeta(src) {
   };
 }
 
-/**
- * حساب مستطيل الاحتواء المتناسب (Contain Box) داخل إطار محدد بدون أي تشويه لنسب الصورة
- */
 export function fitContainBox(boxX, boxY, boxW, boxH, naturalW, naturalH) {
   if (!naturalW || !naturalH || naturalW <= 0 || naturalH <= 0) {
     return { x: boxX, y: boxY, w: boxW, h: boxH };
@@ -1845,15 +1986,51 @@ function getReadinessBadgeColors(scoreResult, hasSections) {
 }
 
 function estimateWrappedLines(text, charsPerLine = 60) {
-  const s = String(text || '').trim();
+  const s = stabilizeBidiForPptx(text);
   if (!s) return 1;
   return Math.max(1, Math.ceil(s.length / Math.max(12, charsPerLine)));
 }
 
-function measurePillWidthIn(text, fontSizePt = 8.5, extraIn = 0.34, minW = 0.85, maxW = 4.6) {
-  const clean = String(text || '').replace(/[\u2066\u2069]/g, '');
-  const est = clean.length * (fontSizePt * 0.0086) + extraIn;
+function measurePillWidthIn(text, fontSizePt = 8.5, extraIn = 0.36, minW = 0.88, maxW = 4.9) {
+  const clean = stabilizeBidiForPptx(text);
+  const emojiCount = (clean.match(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF]/gu) || []).length;
+  const est = clean.length * (fontSizePt * 0.0098) + emojiCount * 0.09 + extraIn;
   return Number(Math.max(minW, Math.min(maxW, est)).toFixed(3));
+}
+
+/**
+ * اختصار واضح وموزون لعبارات صفوف المصفوفة التنفيذية لبقاء جميع البنود في شريحة واحدة متوازنة
+ * دون حذف أي قسم أو تغيير بيانات، بينما تظل التفاصيل الكاملة في شرائح الأقسام
+ */
+function summarizeMatrixRowText(text, maxChars = 98) {
+  const clean = stabilizeBidiForPptx(text);
+  if (!clean || clean.length <= maxChars) return clean;
+
+  const clauses = clean
+    .split(/\s*(?:•|؛|\|)\s*|\.\s+/)
+    .map(c => c.trim())
+    .filter(Boolean);
+
+  if (clauses.length > 1) {
+    let acc = '';
+    for (const cl of clauses) {
+      const candidate = acc ? `${acc} • ${cl}` : cl;
+      if (candidate.length <= maxChars) {
+        acc = candidate;
+      } else if (!acc) {
+        acc = cl;
+        break;
+      } else {
+        break;
+      }
+    }
+    if (acc && acc.length <= maxChars) return acc;
+  }
+
+  const cut = clean.slice(0, maxChars - 1);
+  const lastSpace = cut.lastIndexOf(' ');
+  const safeHead = lastSpace > Math.floor(maxChars * 0.55) ? cut.slice(0, lastSpace) : cut;
+  return `${safeHead.replace(/[،:\-\s•]+$/, '')}…`;
 }
 
 function buildMatrixDatasets(sections = []) {
@@ -1886,7 +2063,7 @@ function buildMatrixDatasets(sections = []) {
         strengthsList.push({
           num: idx + 1,
           title: sem.cleanTitle,
-          standardsSummary: displaySummary,
+          rawStandardsSummary: displaySummary,
           statusText: isDual ? 'منجز + متابعة' : 'منجز ميدانياً',
           isDual
         });
@@ -1897,7 +2074,7 @@ function buildMatrixDatasets(sections = []) {
       pendingList.push({
         num: idx + 1,
         title: sem.cleanTitle,
-        actionNotes: sem.fullPendingText || sem.primaryPending || 'متابعة المعايير اليومية والتشغيلية بالقسم',
+        rawActionNotes: sem.fullPendingText || sem.primaryPending || 'متابعة المعايير اليومية والتشغيلية بالقسم',
         assignee: sem.assignee,
         dueDate: sem.dueDate || 'خلال أسبوع',
         statusLabel: sem.isAction ? 'طلب صيانة / إدارة' : 'متابعة المعرض',
@@ -1906,92 +2083,24 @@ function buildMatrixDatasets(sections = []) {
     }
   });
 
+  // موازنة طول الوصف المختصر ليتسع الجدولان بالكامل في شريحة واحدة دون أي ترحيل
+  const sMaxChars = strengthsList.length >= 10 ? 78 : (strengthsList.length >= 7 ? 96 : 125);
+  const pMaxChars = pendingList.length >= 9 ? 86 : (pendingList.length >= 6 ? 108 : 138);
+
+  strengthsList.forEach((row) => {
+    row.standardsSummary = summarizeMatrixRowText(row.rawStandardsSummary, sMaxChars);
+  });
+  pendingList.forEach((row) => {
+    row.actionNotes = summarizeMatrixRowText(row.rawActionNotes, pMaxChars);
+  });
+
   return { strengthsList, pendingList };
 }
 
-function estimateMatrixRowHeightIn(row, isPending = false) {
-  const titleLines = estimateWrappedLines(row.title, 15);
-  const bodyLines = estimateWrappedLines(isPending ? row.actionNotes : row.standardsSummary, isPending ? 36 : 40);
-  const metaLines = isPending ? 3 : 1;
-  const maxLines = Math.max(titleLines, bodyLines, metaLines);
-  return Math.max(0.36, 0.14 + maxLines * 0.165);
-}
+function buildSummaryPointRichRunsA4(pointText, fontSize = 9.0) {
+  const cleaned = stabilizeBidiForPptx(cleanSummaryPointText ? cleanSummaryPointText(pointText) : String(pointText || '').trim());
+  if (!cleaned) return [];
 
-function paginateMatrixDualTablesA4(strengthsList, pendingList, maxTableBodyH = 5.95) {
-  const chunks = [];
-  let sIdx = 0;
-  let pIdx = 0;
-
-  while (sIdx < strengthsList.length || pIdx < pendingList.length || chunks.length === 0) {
-    const sPage = [];
-    const pPage = [];
-    let sHeight = 0;
-    let pHeight = 0;
-
-    while (sIdx < strengthsList.length) {
-      const h = estimateMatrixRowHeightIn(strengthsList[sIdx], false);
-      if (sPage.length > 0 && (sHeight + h > maxTableBodyH || sPage.length >= 13)) break;
-      sPage.push(strengthsList[sIdx]);
-      sHeight += h;
-      sIdx++;
-    }
-
-    while (pIdx < pendingList.length) {
-      const h = estimateMatrixRowHeightIn(pendingList[pIdx], true);
-      if (pPage.length > 0 && (pHeight + h > maxTableBodyH || pPage.length >= 12)) break;
-      pPage.push(pendingList[pIdx]);
-      pHeight += h;
-      pIdx++;
-    }
-
-    chunks.push({ strengths: sPage, pending: pPage });
-    if (sIdx >= strengthsList.length && pIdx >= pendingList.length) break;
-  }
-
-  return chunks;
-}
-
-function paginateSummaryPointsA4(summaryPoints, firstPageMaxH = 4.65, contPageMaxH = 6.20) {
-  if (!Array.isArray(summaryPoints) || summaryPoints.length === 0) return [];
-  const prepared = [];
-  summaryPoints.forEach((rawPt, idx) => {
-    const cleaned = cleanSummaryPointText ? cleanSummaryPointText(rawPt) : String(rawPt || '').trim();
-    if (!cleaned) return;
-    const subParts = splitLongPptxText(cleaned, 360);
-    subParts.forEach((part, pIdx) => {
-      const lines = estimateWrappedLines(part, 108);
-      const heightIn = Math.max(0.32, lines * 0.21 + 0.14);
-      prepared.push({
-        num: pIdx === 0 ? String(idx + 1) : '↳',
-        text: part,
-        heightIn
-      });
-    });
-  });
-
-  if (prepared.length === 0) return [];
-
-  const pages = [];
-  let current = [];
-  let accH = 0;
-  let limit = firstPageMaxH;
-
-  for (const item of prepared) {
-    if (current.length > 0 && (accH + item.heightIn > limit || current.length >= (pages.length === 0 ? 11 : 14))) {
-      pages.push(current);
-      current = [];
-      accH = 0;
-      limit = contPageMaxH;
-    }
-    current.push(item);
-    accH += item.heightIn;
-  }
-  if (current.length > 0) pages.push(current);
-  return pages;
-}
-
-function buildSummaryPointRichRunsA4(pointText, fontSize = 10) {
-  const cleaned = cleanSummaryPointText ? cleanSummaryPointText(pointText) : String(pointText || '').trim();
   let colonIdx = -1;
   const matchAction = cleaned.match(/:\s*(تم إنجاز التطوير الميداني|رصد قصور يتطلب المعالجة|رصد ملحوظة تتطلب المعالجة|تم إنجاز|رصد قصور|رصد ملحوظة|إعادة|تنسيق|ترتيب|ضبط|مراجعة|تطبيق|إحلال|تحرير|تطوير|نقل|توحيد|تكليف|طلب)/);
   if (matchAction && matchAction.index !== undefined) {
@@ -2005,10 +2114,7 @@ function buildSummaryPointRichRunsA4(pointText, fontSize = 10) {
   if (colonIdx > 0 && colonIdx < 95) {
     const rawTitle = cleaned.substring(0, colonIdx).trim();
     const title = sanitizeSectionTitle(rawTitle).replace(/[:\.\s]+$/, '');
-    runs.push({
-      text: `${stabilizeBidiForPptx(title)}: `,
-      options: { fontFace: PPTX_FONT_A4, fontSize, bold: true, color: C_A4.SLATE_950 }
-    });
+    runs.push(...buildBidiRunsA4(`${title}: `, { fontSize, bold: true, color: C_A4.SLATE_950 }));
     body = cleaned.substring(colonIdx + 1).trim();
   }
 
@@ -2017,7 +2123,7 @@ function buildSummaryPointRichRunsA4(pointText, fontSize = 10) {
     if (segIdx > 0) {
       runs.push({
         text: '  |  ',
-        options: { fontFace: PPTX_FONT_A4, fontSize, bold: true, color: C_A4.SLATE_400 }
+        options: { fontFace: PPTX_FONT_A4, fontSize, bold: true, color: C_A4.SLATE_400, lang: 'ar-SA', rtlMode: true }
       });
     }
     const trimSeg = seg.trim();
@@ -2026,63 +2132,36 @@ function buildSummaryPointRichRunsA4(pointText, fontSize = 10) {
       const rest = trimSeg.replace('تم إنجاز التطوير الميداني — ', '');
       runs.push({
         text: 'تم إنجاز التطوير الميداني — ',
-        options: { fontFace: PPTX_FONT_A4, fontSize: fontSize - 0.3, bold: true, color: C_A4.EMERALD_800 }
+        options: { fontFace: PPTX_FONT_A4, fontSize: Number((fontSize - 0.3).toFixed(1)), bold: true, color: C_A4.EMERALD_800, lang: 'ar-SA', rtlMode: true }
       });
-      runs.push({
-        text: stabilizeBidiForPptx(rest),
-        options: { fontFace: PPTX_FONT_A4, fontSize, color: C_A4.SLATE_800 }
-      });
+      runs.push(...buildBidiRunsA4(rest, { fontSize, color: C_A4.SLATE_800 }));
     } else if (trimSeg.includes('رصد قصور يتطلب المعالجة — ') || trimSeg.includes('رصد ملحوظة تتطلب المعالجة — ')) {
       const rest = trimSeg
         .replace('رصد قصور يتطلب المعالجة — ', '')
         .replace('رصد ملحوظة تتطلب المعالجة — ', '');
       runs.push({
         text: 'رصد قصور يتطلب المعالجة — ',
-        options: { fontFace: PPTX_FONT_A4, fontSize: fontSize - 0.3, bold: true, color: C_A4.ROSE_800 }
+        options: { fontFace: PPTX_FONT_A4, fontSize: Number((fontSize - 0.3).toFixed(1)), bold: true, color: C_A4.ROSE_800, lang: 'ar-SA', rtlMode: true }
       });
-      runs.push({
-        text: stabilizeBidiForPptx(rest),
-        options: { fontFace: PPTX_FONT_A4, fontSize, color: C_A4.SLATE_800 }
-      });
+      runs.push(...buildBidiRunsA4(rest, { fontSize, color: C_A4.SLATE_800 }));
     } else if (/^تكليف متابعة/.test(trimSeg)) {
       const cp = trimSeg.indexOf(':');
       if (cp > 0) {
-        runs.push({
-          text: `${stabilizeBidiForPptx(trimSeg.slice(0, cp).trim())}: `,
-          options: { fontFace: PPTX_FONT_A4, fontSize: fontSize - 0.3, bold: true, color: C_A4.AMBER_800 }
-        });
-        runs.push({
-          text: stabilizeBidiForPptx(trimSeg.slice(cp + 1).trim()),
-          options: { fontFace: PPTX_FONT_A4, fontSize, bold: true, color: C_A4.AMBER_900 }
-        });
+        runs.push(...buildBidiRunsA4(`${trimSeg.slice(0, cp).trim()}: `, { fontSize: Number((fontSize - 0.3).toFixed(1)), bold: true, color: C_A4.AMBER_800 }));
+        runs.push(...buildBidiRunsA4(trimSeg.slice(cp + 1).trim(), { fontSize, bold: true, color: C_A4.AMBER_900 }));
       } else {
-        runs.push({
-          text: stabilizeBidiForPptx(trimSeg),
-          options: { fontFace: PPTX_FONT_A4, fontSize, bold: true, color: C_A4.AMBER_800 }
-        });
+        runs.push(...buildBidiRunsA4(trimSeg, { fontSize, bold: true, color: C_A4.AMBER_800 }));
       }
     } else if (/^(تكليف عاجل|طلب صيانة)/.test(trimSeg)) {
       const cp = trimSeg.indexOf(':');
       if (cp > 0) {
-        runs.push({
-          text: `${stabilizeBidiForPptx(trimSeg.slice(0, cp).trim())}: `,
-          options: { fontFace: PPTX_FONT_A4, fontSize: fontSize - 0.3, bold: true, color: C_A4.ROSE_700 }
-        });
-        runs.push({
-          text: stabilizeBidiForPptx(trimSeg.slice(cp + 1).trim()),
-          options: { fontFace: PPTX_FONT_A4, fontSize, bold: true, color: C_A4.ROSE_900 }
-        });
+        runs.push(...buildBidiRunsA4(`${trimSeg.slice(0, cp).trim()}: `, { fontSize: Number((fontSize - 0.3).toFixed(1)), bold: true, color: C_A4.ROSE_700 }));
+        runs.push(...buildBidiRunsA4(trimSeg.slice(cp + 1).trim(), { fontSize, bold: true, color: C_A4.ROSE_900 }));
       } else {
-        runs.push({
-          text: stabilizeBidiForPptx(trimSeg),
-          options: { fontFace: PPTX_FONT_A4, fontSize, bold: true, color: C_A4.ROSE_700 }
-        });
+        runs.push(...buildBidiRunsA4(trimSeg, { fontSize, bold: true, color: C_A4.ROSE_700 }));
       }
     } else {
-      runs.push({
-        text: stabilizeBidiForPptx(trimSeg),
-        options: { fontFace: PPTX_FONT_A4, fontSize, color: C_A4.SLATE_800 }
-      });
+      runs.push(...buildBidiRunsA4(trimSeg, { fontSize, color: C_A4.SLATE_800 }));
     }
   });
 
@@ -2090,11 +2169,11 @@ function buildSummaryPointRichRunsA4(pointText, fontSize = 10) {
 }
 
 /**
- * رسم عبارة الاعتماد السفلية القانونية الموحدة أسفل الشريحة الأخيرة فقط ضمن هوامش A4
+ * رسم عبارة الاعتماد السفلية القانونية الموحدة أسفل آخر شريحة تحتوي على محتوى فقط ضمن هوامش A4
  */
 function drawComplianceFooterA4(slide, footerDisclaimer) {
   if (!footerDisclaimer || !footerDisclaimer.trim()) return;
-  const lineY = A4_H - 0.42;
+  const lineY = A4_H - 0.40;
   slide.addShape('line', {
     x: A4_MX,
     y: lineY,
@@ -2102,16 +2181,17 @@ function drawComplianceFooterA4(slide, footerDisclaimer) {
     h: 0,
     line: { color: C_A4.SLATE_200, width: 0.9 }
   });
-  slide.addText(stabilizeBidiForPptx(footerDisclaimer.trim()), {
+  slide.addText(buildBidiRunsA4(footerDisclaimer.trim(), {
+    fontSize: 8.5,
+    color: C_A4.SLATE_500
+  }), {
     x: A4_MX,
-    y: lineY + 0.05,
+    y: lineY + 0.04,
     w: A4_CONTENT_W,
     h: 0.28,
-    fontFace: PPTX_FONT_A4,
-    fontSize: 8.5,
-    color: C_A4.SLATE_500,
     align: 'center',
     valign: 'middle',
+    inset: 0,
     rtlMode: true
   });
 }
@@ -2149,25 +2229,30 @@ function getSectionStatusPillsA4(sec) {
   });
 }
 
+/**
+ * تخطيط شريحة القسم الواحد (1 Slide Per Section — بدون أي شرائح تتمة أو قص للنصوص)
+ * يتبع تدرج الكثافة المطابق للـ PDF (normal / dense / ultraDense) بتضييق بسيط في إطار الصور عند الكثافة
+ */
 function prepareSectionPlanA4(sec, idx) {
   const checklist = Array.isArray(sec?.checklist) ? sec.checklist.filter(Boolean) : [];
-  const justs = getDynamicJustifications(sec);
+  const justs = getDynamicJustifications(sec).map(stabilizeBidiForPptx).filter(Boolean);
   const statuses = getSectionStatuses(sec);
   const isResolvedSection = statuses.includes('resolved');
   const hasActionBox = statuses.includes('store_followup') || statuses.includes('management_action');
 
-  const checklistItems = checklist.map((item) => {
+  const checklistItems = checklist.map((rawItem) => {
+    const item = stabilizeBidiForPptx(rawItem);
     const isNeg = isNegativeOrUnappliedFinding(item, null);
     if (isNeg) {
       return {
         kind: 'negative',
-        text: `● ${formatNegativeChecklistLabel(item)}`
+        text: `• ${formatNegativeChecklistLabel(item)}`
       };
     }
     if (!isResolvedSection) {
       return {
         kind: 'inspect',
-        text: `📋 معيار فحص: ${item}`
+        text: `معيار فحص: ${item}`
       };
     }
     return {
@@ -2176,83 +2261,72 @@ function prepareSectionPlanA4(sec, idx) {
     };
   });
 
-  // توسيع الملاحظات الطويلة دون قص أي كلمة
-  const expandedJusts = [];
-  justs.forEach((j) => {
-    const parts = splitLongPptxText(j, 150);
-    parts.forEach((part, pIdx) => {
-      expandedJusts.push(pIdx === 0 ? part : `↳ ${part}`);
-    });
+  // تقسيم بنود المعايير إلى صفوف ثنائية الشارات (Chips) مطابقة لتصميم PDF
+  const chipRows = [];
+  let pendingPair = [];
+  checklistItems.forEach((it) => {
+    if (it.text.length > 44) {
+      if (pendingPair.length > 0) {
+        chipRows.push({ type: 'pair', items: pendingPair });
+        pendingPair = [];
+      }
+      chipRows.push({ type: 'full', items: [it] });
+    } else {
+      pendingPair.push(it);
+      if (pendingPair.length === 2) {
+        chipRows.push({ type: 'pair', items: pendingPair });
+        pendingPair = [];
+      }
+    }
+  });
+  if (pendingPair.length > 0) {
+    chipRows.push({ type: 'pair', items: pendingPair });
+  }
+
+  const totalJustChars = justs.reduce((s, j) => s + j.length, 0);
+  const totalCheckChars = checklistItems.reduce((s, c) => s + c.text.length, 0);
+  const isUltraDense = justs.length >= 9 || checklistItems.length >= 8 || (totalJustChars + totalCheckChars) >= 620;
+  const isDense = !isUltraDense && (justs.length >= 5 || checklistItems.length >= 5 || (totalJustChars + totalCheckChars) >= 340);
+
+  const chipFontPt = isUltraDense ? 7.3 : (isDense ? 7.6 : 8.0);
+  const justFontPt = isUltraDense ? 7.8 : (isDense ? 8.2 : 8.6);
+  const justCharsPerLine = isUltraDense ? 84 : (isDense ? 78 : 74);
+  const justLineH = isUltraDense ? 0.145 : (isDense ? 0.155 : 0.165);
+
+  const chipRowHeights = chipRows.map((row) => {
+    if (row.type === 'full') {
+      const lines = estimateWrappedLines(row.items[0].text, 56);
+      return Math.max(0.23, lines * 0.145 + 0.07);
+    }
+    const maxLines = Math.max(...row.items.map(it => estimateWrappedLines(it.text, 26)));
+    return Math.max(0.23, maxLines * 0.145 + 0.07);
   });
 
-  // تقدير ارتفاع اللوحة السفلية المرنة بما يحاكي تخطيط PDF المرن
-  const totalCheckLines = checklistItems.reduce((acc, it) => acc + estimateWrappedLines(it.text, 44), 0);
-  const totalJustLines = expandedJusts.reduce((acc, txt) => acc + estimateWrappedLines(txt, 66), 0);
+  const rightChecklistH = checklistItems.length > 0
+    ? 0.24 + chipRowHeights.reduce((a, b) => a + b + 0.035, 0)
+    : 0;
+  const actionBoxH = hasActionBox ? 0.54 : 0;
+  const neededRightH = rightChecklistH + (hasActionBox ? (checklistItems.length > 0 ? 0.05 : 0.04) + actionBoxH : 0);
 
-  const neededRightH = (checklistItems.length > 0 ? 0.25 + Math.min(totalCheckLines, 7) * 0.175 : 0) + (hasActionBox ? 0.62 : 0);
-  const neededLeftH = 0.28 + Math.max(1, Math.min(totalJustLines, 8)) * 0.185;
-  const panelH = Number(Math.max(1.48, Math.min(2.42, Math.max(neededRightH, neededLeftH) + 0.12)).toFixed(2));
+  const estJustLines = justs.length === 0
+    ? 1
+    : justs.reduce((sum, txt) => sum + estimateWrappedLines(`✔ ${txt}`, justCharsPerLine), 0);
+  const neededLeftH = 0.28 + estJustLines * justLineH + Math.max(0, justs.length - 1) * 0.03;
 
-  // توزيع العناصر على الشريحة الأساسية وما فاض يرحل إلى شرائح تتمة
-  const maxPrimaryCheckLines = Math.max(2, Math.floor((panelH - 0.34 - (hasActionBox ? 0.62 : 0)) / 0.175));
-  const primaryChecklist = [];
-  let usedCheckLines = 0;
-  for (const it of checklistItems) {
-    const ln = estimateWrappedLines(it.text, 44);
-    if (primaryChecklist.length > 0 && usedCheckLines + ln > maxPrimaryCheckLines) break;
-    primaryChecklist.push(it);
-    usedCheckLines += ln;
-  }
-  const overflowChecklist = checklistItems.slice(primaryChecklist.length);
+  const isStacked = (sec?.layoutType === 'stacked_panorama') ||
+    (sec?.layoutType === 'dual_panorama' && sec?.panoramaOrientation === 'stacked_vertical');
+  const maxAllowedPanelH = isStacked ? 2.75 : 3.25;
+  const minPanelH = 1.48;
+  const rawPanelH = Math.max(minPanelH, Math.max(neededRightH, neededLeftH) + 0.10);
+  const panelH = Number(Math.min(maxAllowedPanelH, rawPanelH).toFixed(3));
 
-  const maxPrimaryJustLines = Math.max(2, Math.floor((panelH - 0.34) / 0.185));
-  const primaryJusts = [];
-  let usedJustLines = 0;
-  for (const txt of expandedJusts) {
-    const ln = estimateWrappedLines(txt, 66);
-    if (primaryJusts.length > 0 && usedJustLines + ln > maxPrimaryJustLines) break;
-    primaryJusts.push(txt);
-    usedJustLines += ln;
-  }
-  const overflowJusts = expandedJusts.slice(primaryJusts.length);
-
-  // بناء قائمة شرائح التتمة إذا كان هناك فائض
-  const continuationChunks = [];
-  const overflowLines = [];
-  if (overflowChecklist.length > 0) {
-    overflowChecklist.forEach((it, cIdx) => {
-      overflowLines.push({
-        kind: 'checklist',
-        label: cIdx === 0 ? `تتمة معايير الـ VM (${checklistItems.length}): ` : '',
-        text: it.text,
-        isNeg: it.kind === 'negative'
-      });
-    });
-  }
-  if (overflowJusts.length > 0) {
-    overflowJusts.forEach((txt, jIdx) => {
-      overflowLines.push({
-        kind: 'note',
-        label: jIdx === 0 ? `تتمة الملاحظات والمبررات الميدانية: ` : '',
-        text: `✔ ${txt}`
-      });
-    });
-  }
-
-  if (overflowLines.length > 0) {
-    let cur = [];
-    let curLines = 0;
-    for (const ln of overflowLines) {
-      const hLines = (ln.label ? 1.4 : 0) + estimateWrappedLines(ln.text, 92);
-      if (cur.length > 0 && (curLines + hLines > 22 || cur.length >= 16)) {
-        continuationChunks.push(cur);
-        cur = [];
-        curLines = 0;
-      }
-      cur.push(ln);
-      curLines += hLines;
-    }
-    if (cur.length > 0) continuationChunks.push(cur);
+  // معايرة إضافية دقيقة عند تجاوز الملاحظات الكثيفة جدا للحد الأقصى لضمان عدم القص داخل الشريحة الواحدة
+  let finalJustFontPt = justFontPt;
+  let finalChipFontPt = chipFontPt;
+  if (rawPanelH > maxAllowedPanelH) {
+    const ratio = (maxAllowedPanelH - 0.30) / Math.max(0.5, neededLeftH - 0.28);
+    finalJustFontPt = Number(Math.max(7.1, justFontPt * Math.sqrt(Math.min(1, ratio))).toFixed(1));
+    finalChipFontPt = Number(Math.max(6.9, chipFontPt * 0.94).toFixed(1));
   }
 
   return {
@@ -2260,40 +2334,47 @@ function prepareSectionPlanA4(sec, idx) {
     idx,
     statuses,
     hasActionBox,
+    isDense,
+    isUltraDense,
     panelH,
     checklistCount: checklistItems.length,
-    primaryChecklist,
-    overflowChecklistCount: overflowChecklist.length,
-    primaryJusts,
-    overflowJustsCount: overflowJusts.length,
-    continuationChunks
+    chipRows,
+    chipRowHeights,
+    chipFontPt: finalChipFontPt,
+    justs,
+    justFontPt: finalJustFontPt
   };
 }
 
 function drawFloatingImageBadgeA4(slide, pres, { x, y, text, fill, border, color = C_A4.WHITE, width }) {
-  const pillW = width || measurePillWidthIn(text, 8.5, 0.32, 0.9, 3.6);
-  const pillH = 0.25;
+  const clean = stabilizeBidiForPptx(text);
+  const isArabic = /[\u0600-\u06FF]/.test(clean);
+  const pillW = width || measurePillWidthIn(clean, 8.5, 0.34, 0.94, 3.8);
+  const pillH = 0.24;
   slide.addShape(pres.ShapeType.roundRect, {
     x,
     y,
     w: pillW,
     h: pillH,
-    rectRadius: 0.125,
+    rectRadius: 0.12,
     fill: { color: fill },
     line: { color: border, width: 1.0 }
   });
-  slide.addText(stabilizeBidiForPptx(text), {
+  slide.addText(buildBidiRunsA4(clean, {
+    fontSize: 8.5,
+    bold: true,
+    color,
+    rtlMode: isArabic
+  }), {
     x,
     y,
     w: pillW,
     h: pillH,
-    fontFace: PPTX_FONT_A4,
-    fontSize: 8.5,
-    bold: true,
-    color,
     align: 'center',
     valign: 'middle',
-    rtlMode: /[\u0600-\u06FF]/.test(text)
+    inset: 0,
+    wrap: false,
+    rtlMode: isArabic
   });
 }
 
@@ -2329,36 +2410,38 @@ function drawFittedImageWithSlotA4(slide, pres, imgObj, slot, emptyText, badgeSp
         h: fittedBox.h
       });
     } catch (err) {
-      slide.addText(stabilizeBidiForPptx(emptyText || 'تعذر إدراج الصورة'), {
+      slide.addText(buildBidiRunsA4(emptyText || 'تعذر إدراج الصورة', {
+        fontSize: 10,
+        color: C_A4.SLATE_500
+      }), {
         x: innerX,
         y: innerY,
         w: innerW,
         h: innerH,
-        fontFace: PPTX_FONT_A4,
-        fontSize: 10,
-        color: C_A4.SLATE_500,
         align: 'center',
         valign: 'middle',
+        inset: 0.04,
         rtlMode: true
       });
     }
   } else {
-    slide.addText(stabilizeBidiForPptx(emptyText || 'لا توجد صورة مسجلة'), {
+    slide.addText(buildBidiRunsA4(emptyText || 'لا توجد صورة مسجلة', {
+      fontSize: 10,
+      color: C_A4.SLATE_400
+    }), {
       x: innerX,
       y: innerY,
       w: innerW,
       h: innerH,
-      fontFace: PPTX_FONT_A4,
-      fontSize: 10,
-      color: C_A4.SLATE_400,
       align: 'center',
       valign: 'middle',
+      inset: 0.04,
       rtlMode: true
     });
   }
 
   if (badgeSpec && badgeSpec.text) {
-    const bw = badgeSpec.width || measurePillWidthIn(badgeSpec.text, 8.5, 0.30, 0.92, Math.min(3.8, slot.w - 0.16));
+    const bw = badgeSpec.width || measurePillWidthIn(badgeSpec.text, 8.5, 0.34, 0.94, Math.min(3.8, slot.w - 0.16));
     const anchor = imgObj ? fittedBox : slot;
     let bx = anchor.x + (anchor.w - bw) / 2;
     if (badgeSpec.corner === 'top-right') {
@@ -2380,7 +2463,7 @@ function drawFittedImageWithSlotA4(slide, pres, imgObj, slot, emptyText, badgeSp
 }
 
 /**
- * بناء كائن العرض التقديمي الكامل بمقاس A4 أفقي مطابق لتصميم PDF المعتمد (قابل لإعادة الاستخدام والاختبار)
+ * بناء كائن العرض التقديمي الكامل بمقاس A4 أفقي (14 شريحة قياسية لتقرير 12 قسماً)
  */
 export async function buildAuditPptxA4Presentation(auditData = currentAudit, brandingInput = null, options = {}) {
   const audit = auditData || {};
@@ -2403,7 +2486,6 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
   const scoreColors = getReadinessBadgeColors(scoreResult, sections.length > 0);
   const scoreTextDisplay = sections.length === 0 ? '—' : (scoreResult.text || `${scoreResult.percent}%`);
 
-  // تحضير الشعار الرسمي مع Fallback آمن لشعار الشياكة المدمج
   const primaryLogoSrc = (branding.logoData && branding.logoData !== '/assets/alshiak_logo_2x.png')
     ? branding.logoData
     : ALSHIAK_LOGO_BASE64;
@@ -2412,13 +2494,9 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
     logoObj = await preparePptxImageWithMeta(ALSHIAK_LOGO_BASE64);
   }
 
-  // تجهيز البيانات والتقسيمات المسبقة لتحديد الشريحة الأخيرة بدقة تامة ومنع أي تداخل مع عبارة الاعتماد السفلية
-  const visitSummaryPoints = getEffectiveVisitSummary(audit);
-  const summaryPages = paginateSummaryPointsA4(
-    visitSummaryPoints,
-    showFooterCompliance ? 4.35 : 4.75,
-    showFooterCompliance ? 5.95 : 6.35
-  );
+  const visitSummaryPoints = getEffectiveVisitSummary(audit)
+    .map(pt => stabilizeBidiForPptx(cleanSummaryPointText ? cleanSummaryPointText(pt) : pt))
+    .filter(Boolean);
 
   let showMatrixPage = true;
   if (typeof options.showMatrixPage === 'boolean') {
@@ -2428,9 +2506,6 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
   }
 
   const { strengthsList, pendingList } = buildMatrixDatasets(sections);
-  const matrixPages = showMatrixPage
-    ? paginateMatrixDualTablesA4(strengthsList, pendingList, showFooterCompliance ? 5.55 : 5.95)
-    : [];
 
   const sectionPlans = [];
   for (let i = 0; i < sections.length; i++) {
@@ -2441,111 +2516,99 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
     sectionPlans.push({ ...plan, beforeImgObj, afterImgObj });
   }
 
-  // تحديد معرف الشريحة الأخيرة الفعلية
-  let lastSlideTag = 'summary:0';
-  if (sectionPlans.length > 0) {
-    const lastSecPlan = sectionPlans[sectionPlans.length - 1];
-    if (lastSecPlan.continuationChunks.length > 0) {
-      lastSlideTag = `sec-cont:${sectionPlans.length - 1}:${lastSecPlan.continuationChunks.length - 1}`;
-    } else {
-      lastSlideTag = `sec-main:${sectionPlans.length - 1}`;
-    }
-  } else if (matrixPages.length > 0) {
-    lastSlideTag = `matrix:${matrixPages.length - 1}`;
-  } else if (summaryPages.length > 0) {
-    lastSlideTag = `summary:${summaryPages.length - 1}`;
-  }
+  const lastSlideTag = sectionPlans.length > 0
+    ? `sec:${sectionPlans.length - 1}`
+    : (showMatrixPage ? 'matrix:0' : 'summary:0');
 
   const PptxConstructor = typeof pptxgen === 'function' ? pptxgen : (pptxgen.default || pptxgen);
   const pres = new PptxConstructor();
   pres.defineLayout({ name: 'A4_LANDSCAPE', width: A4_W, height: A4_H });
   pres.layout = 'A4_LANDSCAPE';
   pres.rtlMode = true;
+  pres.theme = { headFontFace: PPTX_FONT_A4, bodyFontFace: PPTX_FONT_A4 };
   pres.title = `${companyName} A4 Audit - ${branchName}`;
   pres.subject = 'Visual Merchandising Field Audit Report (A4 Landscape)';
   pres.author = auditorName;
   pres.company = companyName;
 
   // =========================================================================
-  // 1. الشريحة الأولى: ترويسة التقرير الرسمية + بطاقة ملخص الزيارة التنفيذي
+  // 1. الشريحة الأولى (Slide 1 فقط): ترويسة التقرير + ملخص الزيارة التنفيذي كاملاً
   // =========================================================================
   const s1 = pres.addSlide();
   s1.background = { color: C_A4.WHITE };
   const s1IsLast = (lastSlideTag === 'summary:0');
-  const s1BottomLimit = A4_H - (s1IsLast && showFooterCompliance ? A4_FOOTER_RESERVE_H + 0.14 : 0.24);
+  const s1BottomLimit = A4_H - (s1IsLast && showFooterCompliance ? A4_FOOTER_RESERVE_H + 0.12 : 0.22);
 
-  // الطرف الأيمن من الهيدر: شارة الشركة + اسم الفرع + العنوان الفرعي العربي والإنجليزي
+  // الطرف الأيمن: شارة الشركة + اسم الفرع + العنوان الفرعي
+  const rightColEdge = A4_W - A4_MX; // 11.29"
   const badgeLabel = `${companyName}  |  تدقيق أسبوعي`;
-  const badgeW = measurePillWidthIn(badgeLabel, 8.8, 0.36, 1.45, 3.6);
-  const rightColEdge = A4_W - A4_MX; // 11.27"
+  const badgeW = measurePillWidthIn(badgeLabel, 8.6, 0.36, 1.55, 3.6);
 
   s1.addShape(pres.ShapeType.roundRect, {
     x: rightColEdge - badgeW,
     y: A4_TOP,
     w: badgeW,
-    h: 0.26,
-    rectRadius: 0.13,
+    h: 0.25,
+    rectRadius: 0.125,
     fill: { color: C_A4.SLATE_900 },
     line: { color: C_A4.SLATE_800, width: 0.8 }
   });
   s1.addText([
-    { text: stabilizeBidiForPptx(companyName), options: { fontFace: PPTX_FONT_A4, fontSize: 8.8, bold: true, color: C_A4.AMBER_400 } },
-    { text: '  |  ', options: { fontFace: PPTX_FONT_A4, fontSize: 8.5, color: C_A4.SLATE_400 } },
-    { text: 'تدقيق أسبوعي', options: { fontFace: PPTX_FONT_A4, fontSize: 8.5, bold: true, color: C_A4.SLATE_200 } }
+    ...buildBidiRunsA4(companyName, { fontSize: 8.6, bold: true, color: C_A4.AMBER_400, rtlMode: true }),
+    { text: '  |  ', options: { fontFace: PPTX_FONT_A4, fontSize: 8.4, color: C_A4.SLATE_400, lang: 'ar-SA', rtlMode: true } },
+    { text: 'تدقيق أسبوعي', options: { fontFace: PPTX_FONT_A4, fontSize: 8.4, bold: true, color: C_A4.SLATE_200, lang: 'ar-SA', rtlMode: true } }
   ], {
-    x: rightColEdge - badgeW + 0.08,
+    x: rightColEdge - badgeW + 0.04,
     y: A4_TOP,
-    w: badgeW - 0.16,
-    h: 0.26,
+    w: badgeW - 0.08,
+    h: 0.25,
     align: 'center',
     valign: 'middle',
+    inset: 0,
+    wrap: false,
     rtlMode: true
   });
 
-  s1.addText(stabilizeBidiForPptx(branchName), {
-    x: 7.35,
-    y: A4_TOP + 0.31,
-    w: rightColEdge - 7.35,
-    h: 0.38,
-    fontFace: PPTX_FONT_A4,
-    fontSize: 15.5,
-    bold: true,
-    color: C_A4.SLATE_950,
+  s1.addText(buildBidiRunsA4(branchName, { fontSize: 15.0, bold: true, color: C_A4.SLATE_950 }), {
+    x: 7.42,
+    y: A4_TOP + 0.29,
+    w: rightColEdge - 7.42,
+    h: 0.36,
     align: 'right',
     valign: 'middle',
+    inset: 0,
     rtlMode: true
   });
 
-  s1.addText(stabilizeBidiForPptx(companySubtitle), {
-    x: 7.35,
-    y: A4_TOP + 0.72,
-    w: rightColEdge - 7.35,
-    h: 0.26,
-    fontFace: PPTX_FONT_A4,
-    fontSize: 10,
-    bold: true,
-    color: C_A4.SLATE_700,
+  s1.addText(buildBidiRunsA4(companySubtitle, { fontSize: 9.8, bold: true, color: C_A4.SLATE_700 }), {
+    x: 7.42,
+    y: A4_TOP + 0.67,
+    w: rightColEdge - 7.42,
+    h: 0.24,
     align: 'right',
     valign: 'middle',
+    inset: 0,
     rtlMode: true
   });
 
   s1.addText('Visual Merchandising & Commercial Styling', {
-    x: 7.35,
-    y: A4_TOP + 0.99,
-    w: rightColEdge - 7.35,
-    h: 0.22,
+    x: 7.42,
+    y: A4_TOP + 0.92,
+    w: rightColEdge - 7.42,
+    h: 0.21,
     fontFace: PPTX_FONT_A4,
-    fontSize: 8.5,
+    fontSize: 8.3,
     color: C_A4.SLATE_500,
     align: 'right',
     valign: 'middle',
+    inset: 0,
+    lang: 'en-US',
     rtlMode: false
   });
 
-  // الوسط المطلق: الشعار الرسمي للشركة مع الحفاظ الكامل على نسبة الأبعاد
+  // الوسط: الشعار الرسمي للشركة مع الحفاظ الكامل على نسبة الأبعاد
   if (logoObj) {
-    const logoBox = fitContainBox(4.35, A4_TOP + 0.14, 2.85, 0.92, logoObj.naturalW, logoObj.naturalH);
+    const logoBox = fitContainBox(4.32, A4_TOP + 0.14, 2.92, 0.94, logoObj.naturalW, logoObj.naturalH);
     try {
       const addLogo = logoObj.data ? { data: logoObj.data } : { path: logoObj.path };
       s1.addImage({
@@ -2558,11 +2621,11 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
     } catch (e) {}
   }
 
-  // الطرف الأيسر: بطاقة بيانات التقرير الرسمية مع مؤشر الجاهزية البصرية
+  // الطرف الأيسر: بطاقة بيانات التقرير الرسمية مع مؤشر الجاهزية
   const metaCardX = A4_MX;
   const metaCardY = A4_TOP;
-  const metaCardW = 3.72;
-  const metaCardH = 1.38;
+  const metaCardW = 3.74;
+  const metaCardH = 1.30;
 
   s1.addShape(pres.ShapeType.roundRect, {
     x: metaCardX,
@@ -2575,75 +2638,72 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
   });
 
   const metaRows = [
-    { label: 'اسم المعرض:', val: branchName, pill: null },
-    { label: 'أخصائي الـ VM:', val: auditorName, pill: null },
+    { label: 'اسم المعرض:', val: branchName, pill: null, ltrVal: false },
+    { label: 'أخصائي الـ VM:', val: auditorName, pill: null, ltrVal: false },
     { label: 'تاريخ التدقيق:', val: auditDate, pill: null, ltrVal: true },
     {
       label: 'إجمالي الأقسام:',
       val: `${sections.length} أقسام`,
-      pill: { bg: C_A4.AMBER_100, border: C_A4.AMBER_300, text: C_A4.AMBER_800 }
+      pill: { bg: C_A4.AMBER_100, border: C_A4.AMBER_300, text: C_A4.AMBER_800 },
+      ltrVal: false
     }
   ];
 
   metaRows.forEach((r, rIdx) => {
-    const ry = metaCardY + 0.08 + rIdx * 0.24;
-    s1.addText(stabilizeBidiForPptx(r.label), {
+    const ry = metaCardY + 0.06 + rIdx * 0.225;
+    s1.addText(buildBidiRunsA4(r.label, { fontSize: 8.3, bold: true, color: C_A4.SLATE_700 }), {
       x: metaCardX + metaCardW - 1.32,
       y: ry,
       w: 1.18,
-      h: 0.21,
-      fontFace: PPTX_FONT_A4,
-      fontSize: 8.5,
-      bold: true,
-      color: C_A4.SLATE_700,
+      h: 0.20,
       align: 'right',
       valign: 'middle',
+      inset: 0,
       rtlMode: true
     });
 
     if (r.pill) {
-      const pw = measurePillWidthIn(r.val, 8.2, 0.24, 0.78, 1.4);
+      const pw = measurePillWidthIn(r.val, 8.0, 0.26, 0.80, 1.45);
       s1.addShape(pres.ShapeType.roundRect, {
         x: metaCardX + 0.14,
         y: ry + 0.01,
         w: pw,
-        h: 0.19,
+        h: 0.185,
         rectRadius: 0.05,
         fill: { color: r.pill.bg },
         line: { color: r.pill.border, width: 0.7 }
       });
-      s1.addText(stabilizeBidiForPptx(r.val), {
+      s1.addText(buildBidiRunsA4(r.val, { fontSize: 8.0, bold: true, color: r.pill.text }), {
         x: metaCardX + 0.14,
         y: ry + 0.01,
         w: pw,
-        h: 0.19,
-        fontFace: PPTX_FONT_A4,
-        fontSize: 8.2,
-        bold: true,
-        color: r.pill.text,
+        h: 0.185,
         align: 'center',
         valign: 'middle',
+        inset: 0,
+        wrap: false,
         rtlMode: true
       });
     } else {
-      s1.addText(stabilizeBidiForPptx(r.val), {
+      s1.addText(buildBidiRunsA4(r.val, {
+        fontSize: 8.6,
+        bold: true,
+        color: C_A4.SLATE_950,
+        rtlMode: !r.ltrVal
+      }), {
         x: metaCardX + 0.14,
         y: ry,
         w: metaCardW - 1.50,
-        h: 0.21,
-        fontFace: PPTX_FONT_A4,
-        fontSize: 8.8,
-        bold: true,
-        color: C_A4.SLATE_950,
+        h: 0.20,
         align: 'left',
         valign: 'middle',
+        inset: 0,
         rtlMode: !r.ltrVal
       });
     }
   });
 
-  // خط فاصل ومؤشر الجاهزية البصرية أسفل بطاقة البيانات
-  const scoreRowY = metaCardY + 1.07;
+  const scoreRowY = metaCardY + 1.00;
   s1.addShape('line', {
     x: metaCardX + 0.12,
     y: scoreRowY - 0.03,
@@ -2651,46 +2711,40 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
     h: 0,
     line: { color: C_A4.SLATE_200, width: 0.7 }
   });
-  s1.addText('مؤشر الجاهزية:', {
+  s1.addText(buildBidiRunsA4('مؤشر الجاهزية:', { fontSize: 8.3, bold: true, color: C_A4.SLATE_700 }), {
     x: metaCardX + metaCardW - 1.32,
     y: scoreRowY,
     w: 1.18,
-    h: 0.24,
-    fontFace: PPTX_FONT_A4,
-    fontSize: 8.5,
-    bold: true,
-    color: C_A4.SLATE_700,
+    h: 0.23,
     align: 'right',
     valign: 'middle',
+    inset: 0,
     rtlMode: true
   });
 
-  const scorePillW = Math.min(metaCardW - 1.48, measurePillWidthIn(scoreTextDisplay, 8.0, 0.22, 0.72, 2.22));
+  const scorePillW = Math.min(metaCardW - 1.48, measurePillWidthIn(scoreTextDisplay, 7.9, 0.24, 0.76, 2.26));
   s1.addShape(pres.ShapeType.roundRect, {
     x: metaCardX + 0.12,
     y: scoreRowY + 0.01,
     w: scorePillW,
-    h: 0.22,
+    h: 0.21,
     rectRadius: 0.05,
     fill: { color: scoreColors.bg },
     line: { color: scoreColors.border, width: 0.8 }
   });
-  s1.addText(stabilizeBidiForPptx(scoreTextDisplay), {
+  s1.addText(buildBidiRunsA4(scoreTextDisplay, { fontSize: 7.9, bold: true, color: scoreColors.text }), {
     x: metaCardX + 0.12,
     y: scoreRowY + 0.01,
     w: scorePillW,
-    h: 0.22,
-    fontFace: PPTX_FONT_A4,
-    fontSize: 8.0,
-    bold: true,
-    color: scoreColors.text,
+    h: 0.21,
     align: 'center',
     valign: 'middle',
+    inset: 0,
+    wrap: false,
     rtlMode: true
   });
 
-  // خط الهيدر الرئيسي الداكن (#0F172A)
-  const headerBottomLineY = metaCardY + metaCardH + 0.12; // ~1.80"
+  const headerBottomLineY = metaCardY + metaCardH + 0.10; // ~1.65"
   s1.addShape('line', {
     x: A4_MX,
     y: headerBottomLineY,
@@ -2699,263 +2753,223 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
     line: { color: C_A4.SLATE_900, width: 1.6 }
   });
 
-  // بطاقة الملخص التنفيذي للزيارة على الصفحة الأولى
-  const renderSummaryCardOnSlide = (slide, ptsPage, cardY, cardH, pageIdx, totalPages) => {
-    slide.addShape(pres.ShapeType.roundRect, {
-      x: A4_MX,
-      y: cardY,
-      w: A4_CONTENT_W,
-      h: cardH,
-      rectRadius: 0.08,
-      fill: { color: C_A4.WHITE },
-      line: { color: C_A4.SLATE_300, width: 1.0 }
-    });
-    // شريط علوي كحلي داكن مطابق لـ border-t-4 border-t-slate-900
-    slide.addShape(pres.ShapeType.rect, {
-      x: A4_MX + 0.02,
-      y: cardY,
-      w: A4_CONTENT_W - 0.04,
-      h: 0.065,
-      fill: { color: C_A4.SLATE_900 },
-      line: { color: C_A4.SLATE_900, width: 0 }
-    });
+  // بطاقة الملخص التنفيذي للزيارة (جميع النقاط 1..N في الشريحة الأولى فقط)
+  const cardY = headerBottomLineY + 0.11;
+  const cardH = Math.max(2.0, s1BottomLimit - cardY);
 
-    // رأس بطاقة الملخص
-    const innerR = A4_MX + A4_CONTENT_W - 0.22;
-    slide.addShape(pres.ShapeType.roundRect, {
-      x: innerR - 0.28,
-      y: cardY + 0.16,
-      w: 0.28,
-      h: 0.28,
-      rectRadius: 0.06,
-      fill: { color: C_A4.SLATE_900 },
-      line: { color: C_A4.SLATE_900, width: 0 }
-    });
-    slide.addText('⭐', {
-      x: innerR - 0.28,
-      y: cardY + 0.16,
-      w: 0.28,
-      h: 0.28,
-      fontFace: PPTX_FONT_A4,
+  s1.addShape(pres.ShapeType.roundRect, {
+    x: A4_MX,
+    y: cardY,
+    w: A4_CONTENT_W,
+    h: cardH,
+    rectRadius: 0.08,
+    fill: { color: C_A4.WHITE },
+    line: { color: C_A4.SLATE_300, width: 1.0 }
+  });
+  s1.addShape(pres.ShapeType.rect, {
+    x: A4_MX + 0.02,
+    y: cardY,
+    w: A4_CONTENT_W - 0.04,
+    h: 0.06,
+    fill: { color: C_A4.SLATE_900 },
+    line: { color: C_A4.SLATE_900, width: 0 }
+  });
+
+  const innerR = A4_MX + A4_CONTENT_W - 0.20;
+  s1.addShape(pres.ShapeType.roundRect, {
+    x: innerR - 0.26,
+    y: cardY + 0.14,
+    w: 0.26,
+    h: 0.26,
+    rectRadius: 0.06,
+    fill: { color: C_A4.SLATE_900 },
+    line: { color: C_A4.SLATE_900, width: 0 }
+  });
+  s1.addText('★', {
+    x: innerR - 0.26,
+    y: cardY + 0.14,
+    w: 0.26,
+    h: 0.26,
+    fontFace: PPTX_FONT_A4,
+    fontSize: 10.5,
+    bold: true,
+    color: C_A4.AMBER_400,
+    align: 'center',
+    valign: 'middle',
+    inset: 0,
+    lang: 'en-US',
+    rtlMode: false
+  });
+
+  s1.addText([
+    { text: 'ملخص إنجازات وتعديلات الزيارة الميدانية  ', options: { fontFace: PPTX_FONT_A4, fontSize: 11.2, bold: true, color: C_A4.SLATE_900, lang: 'ar-SA', rtlMode: true } },
+    { text: '\u200E(Executive Visit Summary)\u200E', options: { fontFace: PPTX_FONT_A4, fontSize: 8.8, color: C_A4.SLATE_500, lang: 'en-US', rtlMode: true } }
+  ], {
+    x: A4_MX + 1.65,
+    y: cardY + 0.13,
+    w: innerR - 0.34 - (A4_MX + 1.65),
+    h: 0.28,
+    align: 'right',
+    valign: 'middle',
+    inset: 0,
+    rtlMode: true
+  });
+
+  const ptsBadgeText = `${visitSummaryPoints.length} نقاط`;
+  const ptsBadgeW = measurePillWidthIn(ptsBadgeText, 8.3, 0.28, 0.82, 1.40);
+  s1.addShape(pres.ShapeType.roundRect, {
+    x: A4_MX + 0.20,
+    y: cardY + 0.15,
+    w: ptsBadgeW,
+    h: 0.24,
+    rectRadius: 0.12,
+    fill: { color: C_A4.EMERALD_100 },
+    line: { color: C_A4.EMERALD_300, width: 0.8 }
+  });
+  s1.addText(buildBidiRunsA4(ptsBadgeText, { fontSize: 8.3, bold: true, color: C_A4.EMERALD_800 }), {
+    x: A4_MX + 0.20,
+    y: cardY + 0.15,
+    w: ptsBadgeW,
+    h: 0.24,
+    align: 'center',
+    valign: 'middle',
+    inset: 0,
+    wrap: false,
+    rtlMode: true
+  });
+
+  s1.addShape('line', {
+    x: A4_MX + 0.18,
+    y: cardY + 0.48,
+    w: A4_CONTENT_W - 0.36,
+    h: 0,
+    line: { color: C_A4.SLATE_200, width: 0.8 }
+  });
+
+  if (visitSummaryPoints.length === 0) {
+    s1.addText(buildBidiRunsA4('لم يتم تدوين نقاط ملخص للزيارة الميدانية في هذا التقرير حتى الآن.', {
       fontSize: 10,
-      color: C_A4.AMBER_400,
-      align: 'center',
-      valign: 'middle'
-    });
-
-    const titleText = pageIdx === 0
-      ? 'ملخص إنجازات وتعديلات الزيارة الميدانية'
-      : `تتمة ملخص إنجازات وتعديلات الزيارة الميدانية (${pageIdx + 1}/${totalPages})`;
-
-    slide.addText([
-      { text: `${titleText}  `, options: { fontFace: PPTX_FONT_A4, fontSize: 11.5, bold: true, color: C_A4.SLATE_900 } },
-      { text: '(Executive Visit Summary)', options: { fontFace: PPTX_FONT_A4, fontSize: 9, color: C_A4.SLATE_500 } }
-    ], {
-      x: A4_MX + 1.65,
-      y: cardY + 0.15,
-      w: innerR - 0.36 - (A4_MX + 1.65),
-      h: 0.30,
-      align: 'right',
-      valign: 'middle',
-      rtlMode: true
-    });
-
-    const ptsBadgeText = `${visitSummaryPoints.length} نقاط`;
-    const ptsBadgeW = measurePillWidthIn(ptsBadgeText, 8.5, 0.26, 0.78, 1.35);
-    slide.addShape(pres.ShapeType.roundRect, {
-      x: A4_MX + 0.22,
-      y: cardY + 0.17,
-      w: ptsBadgeW,
-      h: 0.25,
-      rectRadius: 0.125,
-      fill: { color: C_A4.EMERALD_100 },
-      line: { color: C_A4.EMERALD_300, width: 0.8 }
-    });
-    slide.addText(stabilizeBidiForPptx(ptsBadgeText), {
-      x: A4_MX + 0.22,
-      y: cardY + 0.17,
-      w: ptsBadgeW,
-      h: 0.25,
-      fontFace: PPTX_FONT_A4,
-      fontSize: 8.5,
-      bold: true,
-      color: C_A4.EMERALD_800,
+      color: C_A4.SLATE_500
+    }), {
+      x: A4_MX + 0.30,
+      y: cardY + 0.68,
+      w: A4_CONTENT_W - 0.60,
+      h: cardH - 0.86,
       align: 'center',
       valign: 'middle',
+      inset: 0,
       rtlMode: true
     });
+  } else {
+    const bodyTopY = cardY + 0.56;
+    const bodyAvailH = (cardY + cardH - 0.12) - bodyTopY;
 
-    slide.addShape('line', {
-      x: A4_MX + 0.20,
-      y: cardY + 0.52,
-      w: A4_CONTENT_W - 0.40,
-      h: 0,
-      line: { color: C_A4.SLATE_200, width: 0.8 }
-    });
+    // فحص ملاءمة العمود الواحد المدمج كملف PDF، مع التحول الذكي لعمودين (1..6 يمين، 7..12 يسار) عند الكثافة
+    const singleColEstH = visitSummaryPoints.reduce((acc, pt) => {
+      const lines = estimateWrappedLines(pt, 108);
+      return acc + Math.max(0.30, lines * 0.165 + 0.085);
+    }, 0);
 
-    if (!ptsPage || ptsPage.length === 0) {
-      slide.addText('لم يتم تدوين نقاط ملخص للزيارة الميدانية في هذا التقرير حتى الآن.', {
-        x: A4_MX + 0.30,
-        y: cardY + 0.72,
-        w: A4_CONTENT_W - 0.60,
-        h: cardH - 0.90,
-        fontFace: PPTX_FONT_A4,
-        fontSize: 10,
-        color: C_A4.SLATE_500,
-        align: 'center',
-        valign: 'middle',
-        rtlMode: true
+    const useTwoColumns = visitSummaryPoints.length >= 8 && singleColEstH > bodyAvailH - 0.08;
+
+    const renderSummaryColumn = (items, colLeftX, colRightX, availH, fontPt, charsPerLine, startNum) => {
+      const badgeW = 0.28;
+      const badgeH = 0.22;
+      const weights = items.map(pt => Math.max(1.3, estimateWrappedLines(pt, charsPerLine) * 1.15 + 0.25));
+      const totalW = weights.reduce((a, b) => a + b, 0);
+      const rowGap = items.length <= 6 ? 0.055 : 0.032;
+      const usableH = Math.max(1.0, availH - rowGap * Math.max(0, items.length - 1));
+      let curY = bodyTopY;
+
+      items.forEach((pt, idx) => {
+        const slotH = Number(((weights[idx] / totalW) * usableH).toFixed(3));
+        const numStr = String(startNum + idx);
+
+        s1.addShape(pres.ShapeType.roundRect, {
+          x: colRightX - badgeW,
+          y: curY + 0.025,
+          w: badgeW,
+          h: badgeH,
+          rectRadius: 0.05,
+          fill: { color: C_A4.SLATE_900 },
+          line: { color: C_A4.SLATE_900, width: 0 }
+        });
+        s1.addText(numStr, {
+          x: colRightX - badgeW,
+          y: curY + 0.025,
+          w: badgeW,
+          h: badgeH,
+          fontFace: PPTX_FONT_A4,
+          fontSize: 8.2,
+          bold: true,
+          color: C_A4.AMBER_400,
+          align: 'center',
+          valign: 'middle',
+          inset: 0,
+          wrap: false,
+          lang: 'en-US',
+          rtlMode: false
+        });
+
+        s1.addText(buildSummaryPointRichRunsA4(pt, fontPt), {
+          x: colLeftX,
+          y: curY,
+          w: (colRightX - badgeW - 0.10) - colLeftX,
+          h: Math.max(0.26, slotH),
+          align: 'right',
+          valign: 'top',
+          inset: 0,
+          lineSpacingMultiple: 1.04,
+          rtlMode: true
+        });
+
+        curY += slotH + rowGap;
       });
-      return;
+    };
+
+    if (!useTwoColumns) {
+      const fontPt = visitSummaryPoints.length >= 9 ? 8.6 : (visitSummaryPoints.length >= 6 ? 9.2 : 9.8);
+      renderSummaryColumn(visitSummaryPoints, A4_MX + 0.20, innerR, bodyAvailH, fontPt, 108, 1);
+    } else {
+      const midIdx = Math.ceil(visitSummaryPoints.length / 2);
+      const rightItems = visitSummaryPoints.slice(0, midIdx);
+      const leftItems = visitSummaryPoints.slice(midIdx);
+      const centerX = A4_MX + A4_CONTENT_W / 2;
+
+      s1.addShape('line', {
+        x: centerX,
+        y: bodyTopY + 0.04,
+        w: 0,
+        h: bodyAvailH - 0.08,
+        line: { color: C_A4.SLATE_200, width: 0.75 }
+      });
+
+      const maxColCount = Math.max(rightItems.length, leftItems.length);
+      const maxColChars = Math.max(...visitSummaryPoints.map(p => p.length));
+      const twoColFont = (maxColCount >= 7 || maxColChars > 195) ? 7.9 : 8.4;
+
+      renderSummaryColumn(rightItems, centerX + 0.16, innerR, bodyAvailH, twoColFont, 52, 1);
+      renderSummaryColumn(leftItems, A4_MX + 0.20, centerX - 0.16, bodyAvailH, twoColFont, 52, midIdx + 1);
     }
+  }
 
-    let cursorY = cardY + 0.64;
-    const itemCount = ptsPage.length;
-    const fontPt = itemCount >= 9 ? 9.2 : (itemCount >= 6 ? 9.8 : 10.4);
-    const numSize = 0.23;
-
-    ptsPage.forEach((pt) => {
-      const boxH = Math.min(pt.heightIn + 0.04, Math.max(0.32, (cardY + cardH - 0.16) - cursorY));
-      if (boxH < 0.25) return;
-
-      // رقم البند الكحلي الداكن على اليمين
-      slide.addShape(pres.ShapeType.roundRect, {
-        x: innerR - numSize,
-        y: cursorY + 0.03,
-        w: numSize,
-        h: numSize,
-        rectRadius: 0.05,
-        fill: { color: C_A4.SLATE_900 },
-        line: { color: C_A4.SLATE_900, width: 0 }
-      });
-      slide.addText(pt.num, {
-        x: innerR - numSize,
-        y: cursorY + 0.03,
-        w: numSize,
-        h: numSize,
-        fontFace: PPTX_FONT_A4,
-        fontSize: 8.5,
-        bold: true,
-        color: C_A4.AMBER_400,
-        align: 'center',
-        valign: 'middle'
-      });
-
-      slide.addText(buildSummaryPointRichRunsA4(pt.text, fontPt), {
-        x: A4_MX + 0.22,
-        y: cursorY,
-        w: innerR - numSize - 0.12 - (A4_MX + 0.22),
-        h: boxH,
-        align: 'right',
-        valign: 'top',
-        rtlMode: true
-      });
-
-      cursorY += boxH + (itemCount <= 5 ? 0.08 : 0.04);
-    });
-  };
-
-  const s1SummaryY = headerBottomLineY + 0.14;
-  renderSummaryCardOnSlide(
-    s1,
-    summaryPages[0] || [],
-    s1SummaryY,
-    Math.max(2.0, s1BottomLimit - s1SummaryY),
-    0,
-    Math.max(1, summaryPages.length)
-  );
   if (s1IsLast && showFooterCompliance) {
     drawComplianceFooterA4(s1, footerDisclaimer);
   }
 
-  // شرائح تتمة ملخص الزيارة إن تجاوزت الصفحة الأولى
-  for (let pIdx = 1; pIdx < summaryPages.length; pIdx++) {
-    const scSlide = pres.addSlide();
-    scSlide.background = { color: C_A4.WHITE };
-    const isLast = (lastSlideTag === `summary:${pIdx}`);
-    const scBottom = A4_H - (isLast && showFooterCompliance ? A4_FOOTER_RESERVE_H + 0.14 : 0.24);
-    renderSummaryCardOnSlide(
-      scSlide,
-      summaryPages[pIdx],
-      A4_TOP,
-      scBottom - A4_TOP,
-      pIdx,
-      summaryPages.length
-    );
-    if (isLast && showFooterCompliance) {
-      drawComplianceFooterA4(scSlide, footerDisclaimer);
-    }
-  }
-
   // =========================================================================
-  // 2. الصفحة الثانية (+ تتمة المصفوفة عند الحاجة): مصفوفة التدقيق التنفيذي المزدوجة
+  // 2. الشريحة الثانية (Slide 2 فقط): مصفوفة التدقيق التنفيذي المزدوجة
   // =========================================================================
-  matrixPages.forEach((mPage, mIdx) => {
+  if (showMatrixPage) {
     const ms = pres.addSlide();
     ms.background = { color: C_A4.WHITE };
-    const isLast = (lastSlideTag === `matrix:${mIdx}`);
-    const mBottomLimit = A4_H - (isLast && showFooterCompliance ? A4_FOOTER_RESERVE_H + 0.12 : 0.24);
+    const isLast = (lastSlideTag === 'matrix:0');
+    const mBottomLimit = A4_H - (isLast && showFooterCompliance ? A4_FOOTER_RESERVE_H + 0.10 : 0.22);
 
-    // ترويسة المصفوفة العلوية
     const hdrY = A4_TOP;
-    const hdrRight = A4_W - A4_MX;
+    const hdrRight = A4_W - A4_MX; // 11.29"
 
-    ms.addShape(pres.ShapeType.roundRect, {
-      x: hdrRight - 0.36,
-      y: hdrY + 0.02,
-      w: 0.36,
-      h: 0.36,
-      rectRadius: 0.07,
-      fill: { color: C_A4.SLATE_900 },
-      line: { color: C_A4.AMBER_500, width: 0.9 }
-    });
-    ms.addText('M2', {
-      x: hdrRight - 0.36,
-      y: hdrY + 0.02,
-      w: 0.36,
-      h: 0.36,
-      fontFace: PPTX_FONT_A4,
-      fontSize: 9.5,
-      bold: true,
-      color: C_A4.AMBER_400,
-      align: 'center',
-      valign: 'middle'
-    });
-
-    const mTitle = mIdx === 0
-      ? 'مصفوفة التدقيق التنفيذي: نقاط القوة والبنود المعلقة'
-      : `تتمة مصفوفة التدقيق التنفيذي (${mIdx + 1}/${matrixPages.length})`;
-    const branchMetaTag = auditWeek
-      ? `${branchName} | ${auditDate} | ${auditWeek}`
-      : `${branchName} | ${auditDate}`;
-
-    ms.addText([
-      { text: `${mTitle}  `, options: { fontFace: PPTX_FONT_A4, fontSize: 11, bold: true, color: C_A4.SLATE_900 } },
-      { text: `[${stabilizeBidiForPptx(branchMetaTag)}]`, options: { fontFace: PPTX_FONT_A4, fontSize: 8.5, bold: true, color: C_A4.AMBER_800 } }
-    ], {
-      x: 4.40,
-      y: hdrY,
-      w: hdrRight - 0.44 - 4.40,
-      h: 0.28,
-      align: 'right',
-      valign: 'middle',
-      rtlMode: true
-    });
-
-    ms.addText([
-      { text: 'Executive Action Matrix', options: { fontFace: PPTX_FONT_A4, fontSize: 8.0, color: C_A4.SLATE_500 } },
-      { text: ' • مقارنة متوازنة للإنجازات الميدانية المعتمدة وبنود المتابعة والتكليف', options: { fontFace: PPTX_FONT_A4, fontSize: 8.0, color: C_A4.SLATE_500 } }
-    ], {
-      x: 4.40,
-      y: hdrY + 0.27,
-      w: hdrRight - 0.44 - 4.40,
-      h: 0.22,
-      align: 'right',
-      valign: 'middle',
-      rtlMode: true
-    });
-
-    // 3 مؤشرات سريعة على الطرف الأيسر من الترويسة (بنفس ألوان PDF)
+    // 3 مؤشرات KPI على الطرف الأيسر أولاً لحساب المساحة الدقيقة للعنوان ومنع أي تداخل
     const kpiPills = [
       { label: `المعلقات: ${pendingList.length}`, bg: C_A4.AMBER_50, border: C_A4.AMBER_300, text: C_A4.AMBER_900 },
       { label: `المكتمل: ${strengthsList.length}`, bg: C_A4.EMERALD_50, border: C_A4.EMERALD_300, text: C_A4.EMERALD_900 },
@@ -2963,33 +2977,94 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
     ];
     let kpiX = A4_MX;
     kpiPills.forEach((kp) => {
-      const kw = measurePillWidthIn(kp.label, 8.2, 0.24, 0.92, 1.55);
+      const kw = measurePillWidthIn(kp.label, 8.0, 0.26, 0.92, 1.52);
       ms.addShape(pres.ShapeType.roundRect, {
         x: kpiX,
         y: hdrY + 0.08,
         w: kw,
-        h: 0.28,
+        h: 0.26,
         rectRadius: 0.06,
         fill: { color: kp.bg },
         line: { color: kp.border, width: 0.85 }
       });
-      ms.addText(stabilizeBidiForPptx(kp.label), {
+      ms.addText(buildBidiRunsA4(kp.label, { fontSize: 8.0, bold: true, color: kp.text }), {
         x: kpiX,
         y: hdrY + 0.08,
         w: kw,
-        h: 0.28,
-        fontFace: PPTX_FONT_A4,
-        fontSize: 8.2,
-        bold: true,
-        color: kp.text,
+        h: 0.26,
         align: 'center',
         valign: 'middle',
+        inset: 0,
+        wrap: false,
         rtlMode: true
       });
-      kpiX += kw + 0.08;
+      kpiX += kw + 0.07;
     });
 
-    const mHeaderLineY = hdrY + 0.54;
+    // شارة M2 واسعة بدون التفاف وبهامش داخلي 0
+    const m2W = 0.44;
+    const m2H = 0.36;
+    ms.addShape(pres.ShapeType.roundRect, {
+      x: hdrRight - m2W,
+      y: hdrY + 0.03,
+      w: m2W,
+      h: m2H,
+      rectRadius: 0.07,
+      fill: { color: C_A4.SLATE_900 },
+      line: { color: C_A4.AMBER_500, width: 0.9 }
+    });
+    ms.addText('M2', {
+      x: hdrRight - m2W,
+      y: hdrY + 0.03,
+      w: m2W,
+      h: m2H,
+      fontFace: PPTX_FONT_A4,
+      fontSize: 9.8,
+      bold: true,
+      color: C_A4.AMBER_400,
+      align: 'center',
+      valign: 'middle',
+      inset: 0,
+      wrap: false,
+      lang: 'en-US',
+      rtlMode: false
+    });
+
+    const titleLeftX = kpiX + 0.18;
+    const titleW = (hdrRight - m2W - 0.10) - titleLeftX;
+    const branchMetaTag = auditWeek
+      ? `${branchName} | ${auditDate} | ${auditWeek}`
+      : `${branchName} | ${auditDate}`;
+
+    ms.addText([
+      { text: 'مصفوفة التدقيق التنفيذي: نقاط القوة والبنود المعلقة  ', options: { fontFace: PPTX_FONT_A4, fontSize: 10.6, bold: true, color: C_A4.SLATE_900, lang: 'ar-SA', rtlMode: true } },
+      ...buildBidiRunsA4(`[${branchMetaTag}]`, { fontSize: 8.2, bold: true, color: C_A4.AMBER_800 })
+    ], {
+      x: titleLeftX,
+      y: hdrY,
+      w: titleW,
+      h: 0.27,
+      align: 'right',
+      valign: 'middle',
+      inset: 0,
+      rtlMode: true
+    });
+
+    ms.addText([
+      { text: '\u200EExecutive Action Matrix\u200E', options: { fontFace: PPTX_FONT_A4, fontSize: 7.9, color: C_A4.SLATE_500, lang: 'en-US', rtlMode: true } },
+      { text: ' • مقارنة متوازنة للإنجازات الميدانية المعتمدة وبنود المتابعة والتكليف', options: { fontFace: PPTX_FONT_A4, fontSize: 7.9, color: C_A4.SLATE_500, lang: 'ar-SA', rtlMode: true } }
+    ], {
+      x: titleLeftX,
+      y: hdrY + 0.26,
+      w: titleW,
+      h: 0.21,
+      align: 'right',
+      valign: 'middle',
+      inset: 0,
+      rtlMode: true
+    });
+
+    const mHeaderLineY = hdrY + 0.50;
     ms.addShape('line', {
       x: A4_MX,
       y: mHeaderLineY,
@@ -2998,16 +3073,17 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
       line: { color: C_A4.SLATE_900, width: 1.5 }
     });
 
-    // أعمدة المصفوفة المزدوجة: اليمين (الأخضر) + اليسار (البني/البرتقالي)
-    const gridY = mHeaderLineY + 0.12;
+    const gridY = mHeaderLineY + 0.10;
     const gridMaxH = mBottomLimit - gridY;
     const colGap = 0.21;
-    const colW = (A4_CONTENT_W - colGap) / 2; // 5.32"
+    const colW = (A4_CONTENT_W - colGap) / 2; // 5.34"
     const rightColX = A4_MX + colW + colGap;   // 5.95"
-    const leftColX = A4_MX;                    // 0.42"
-    const bannerH = 0.34;
+    const leftColX = A4_MX;                    // 0.40"
+    const bannerH = 0.32;
 
-    // --- العمود الأيمن: نقاط القوة والإنجازات الميدانية (Emerald Theme) ---
+    const matrixFontPt = Math.max(strengthsList.length, pendingList.length) >= 10 ? 7.5 : 7.9;
+
+    // --- العمود الأيمن: نقاط القوة والإنجازات الميدانية ---
     ms.addShape(pres.ShapeType.roundRect, {
       x: rightColX,
       y: gridY,
@@ -3025,79 +3101,67 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
       fill: { color: C_A4.EMERALD_900 },
       line: { color: C_A4.EMERALD_800, width: 0.6 }
     });
-    ms.addText('● نقاط القوة والإنجازات الميدانية', {
-      x: rightColX + 0.95,
+    ms.addText(buildBidiRunsA4('● نقاط القوة والإنجازات الميدانية', { fontSize: 9.3, bold: true, color: C_A4.WHITE }), {
+      x: rightColX + 0.98,
       y: gridY + 0.01,
-      w: colW - 1.08,
+      w: colW - 1.10,
       h: bannerH,
-      fontFace: PPTX_FONT_A4,
-      fontSize: 9.5,
-      bold: true,
-      color: C_A4.WHITE,
       align: 'right',
       valign: 'middle',
+      inset: 0,
       rtlMode: true
     });
     ms.addShape(pres.ShapeType.roundRect, {
       x: rightColX + 0.10,
-      y: gridY + 0.06,
-      w: 0.78,
-      h: 0.24,
+      y: gridY + 0.05,
+      w: 0.80,
+      h: 0.22,
       rectRadius: 0.05,
       fill: { color: C_A4.EMERALD_950 },
       line: { color: C_A4.EMERALD_600, width: 0.6 }
     });
-    ms.addText(`${strengthsList.length} بنود`, {
+    ms.addText(buildBidiRunsA4(`${strengthsList.length} بنود`, { fontSize: 7.9, bold: true, color: C_A4.EMERALD_200 }), {
       x: rightColX + 0.10,
-      y: gridY + 0.06,
-      w: 0.78,
-      h: 0.24,
-      fontFace: PPTX_FONT_A4,
-      fontSize: 8.0,
-      bold: true,
-      color: C_A4.EMERALD_200,
+      y: gridY + 0.05,
+      w: 0.80,
+      h: 0.22,
       align: 'center',
       valign: 'middle',
+      inset: 0,
+      wrap: false,
       rtlMode: true
     });
 
-    if (mPage.strengths.length === 0) {
-      const emptyMsg = strengthsList.length === 0
-        ? 'لم تُسجل بنود إنجاز ميداني مكتملة حتى الآن في هذه الجولة'
-        : 'تم استعراض كافة بنود الإنجاز الميداني في الشريحة السابقة';
-      ms.addText(emptyMsg, {
+    if (strengthsList.length === 0) {
+      ms.addText(buildBidiRunsA4('لم تُسجل بنود إنجاز ميداني مكتملة حتى الآن في هذه الجولة', { fontSize: 9.2, color: C_A4.SLATE_400 }), {
         x: rightColX + 0.20,
         y: gridY + bannerH + 0.20,
         w: colW - 0.40,
         h: Math.min(1.5, gridMaxH - bannerH - 0.30),
-        fontFace: PPTX_FONT_A4,
-        fontSize: 9.5,
-        color: C_A4.SLATE_400,
         align: 'center',
         valign: 'middle',
+        inset: 0,
         rtlMode: true
       });
     } else {
-      // ملاحظة OOXML: pptxgenjs يولّد الجداول Left-to-Right دون rtl="1"، لذا نرتب الأعمدة بصرياً من اليسار لليمين
-      // [الحالة (يسار), أبرز الإنجازات والمعايير, القسم, # (يمين)]
       const sRows = [
         [
-          { text: 'الحالة', options: { fontFace: PPTX_FONT_A4, fontSize: 8.2, bold: true, color: C_A4.EMERALD_950, fill: { color: C_A4.EMERALD_100 }, align: 'center', valign: 'middle', rtlMode: true } },
-          { text: 'أبرز الإنجازات والمعايير', options: { fontFace: PPTX_FONT_A4, fontSize: 8.2, bold: true, color: C_A4.EMERALD_950, fill: { color: C_A4.EMERALD_100 }, align: 'right', valign: 'middle', rtlMode: true } },
-          { text: 'القسم', options: { fontFace: PPTX_FONT_A4, fontSize: 8.2, bold: true, color: C_A4.EMERALD_950, fill: { color: C_A4.EMERALD_100 }, align: 'right', valign: 'middle', rtlMode: true } },
-          { text: '#', options: { fontFace: PPTX_FONT_A4, fontSize: 8.2, bold: true, color: C_A4.EMERALD_950, fill: { color: C_A4.EMERALD_100 }, align: 'center', valign: 'middle' } }
+          { text: 'الحالة', options: { fontFace: PPTX_FONT_A4, fontSize: 7.9, bold: true, color: C_A4.EMERALD_950, fill: { color: C_A4.EMERALD_100 }, align: 'center', valign: 'middle', lang: 'ar-SA', rtlMode: true } },
+          { text: 'أبرز الإنجازات والمعايير', options: { fontFace: PPTX_FONT_A4, fontSize: 7.9, bold: true, color: C_A4.EMERALD_950, fill: { color: C_A4.EMERALD_100 }, align: 'right', valign: 'middle', lang: 'ar-SA', rtlMode: true } },
+          { text: 'القسم', options: { fontFace: PPTX_FONT_A4, fontSize: 7.9, bold: true, color: C_A4.EMERALD_950, fill: { color: C_A4.EMERALD_100 }, align: 'right', valign: 'middle', lang: 'ar-SA', rtlMode: true } },
+          { text: '#', options: { fontFace: PPTX_FONT_A4, fontSize: 7.9, bold: true, color: C_A4.EMERALD_950, fill: { color: C_A4.EMERALD_100 }, align: 'center', valign: 'middle', lang: 'en-US', rtlMode: false } }
         ]
       ];
-      mPage.strengths.forEach((row, rIdx) => {
+      strengthsList.forEach((row, rIdx) => {
         const rowBg = rIdx % 2 === 1 ? 'F7FEFA' : C_A4.WHITE;
         sRows.push([
           {
-            text: stabilizeBidiForPptx(row.statusText),
-            options: {
-              fontFace: PPTX_FONT_A4,
-              fontSize: 7.8,
+            text: buildBidiRunsA4(row.statusText, {
+              fontSize: matrixFontPt - 0.2,
               bold: true,
-              color: row.isDual ? C_A4.TEAL_800 : C_A4.EMERALD_800,
+              color: row.isDual ? C_A4.TEAL_800 : C_A4.EMERALD_800
+            }),
+            options: {
               fill: { color: row.isDual ? C_A4.TEAL_50 : C_A4.EMERALD_50 },
               align: 'center',
               valign: 'middle',
@@ -3105,11 +3169,11 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
             }
           },
           {
-            text: stabilizeBidiForPptx(row.standardsSummary),
+            text: buildBidiRunsA4(row.standardsSummary, {
+              fontSize: matrixFontPt,
+              color: C_A4.SLATE_700
+            }),
             options: {
-              fontFace: PPTX_FONT_A4,
-              fontSize: 8.1,
-              color: C_A4.SLATE_700,
               fill: { color: rowBg },
               align: 'right',
               valign: 'top',
@@ -3117,12 +3181,12 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
             }
           },
           {
-            text: stabilizeBidiForPptx(row.title),
-            options: {
-              fontFace: PPTX_FONT_A4,
-              fontSize: 8.1,
+            text: buildBidiRunsA4(row.title, {
+              fontSize: matrixFontPt,
               bold: true,
-              color: C_A4.SLATE_900,
+              color: C_A4.SLATE_900
+            }),
+            options: {
               fill: { color: rowBg },
               align: 'right',
               valign: 'top',
@@ -3133,12 +3197,14 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
             text: String(row.num),
             options: {
               fontFace: PPTX_FONT_A4,
-              fontSize: 8.2,
+              fontSize: matrixFontPt,
               bold: true,
               color: C_A4.EMERALD_800,
               fill: { color: rowBg },
               align: 'center',
-              valign: 'top'
+              valign: 'top',
+              lang: 'en-US',
+              rtlMode: false
             }
           }
         ]);
@@ -3148,15 +3214,15 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
         x: rightColX + 0.03,
         y: gridY + bannerH + 0.02,
         w: colW - 0.06,
-        colW: [0.95, 2.86, 1.11, 0.34],
+        colW: [0.92, 2.94, 1.12, 0.30],
         border: { type: 'solid', pt: 0.5, color: C_A4.EMERALD_100 },
-        margin: [3, 4, 3, 4],
+        margin: [2, 3, 2, 3],
         fontFace: PPTX_FONT_A4,
         autoPage: false
       });
     }
 
-    // --- العمود الأيسر: البنود المعلقة وجدول التكليف والمتابعة (Amber/Dark Brown Theme) ---
+    // --- العمود الأيسر: البنود المعلقة وجدول التكليف والمتابعة ---
     ms.addShape(pres.ShapeType.roundRect, {
       x: leftColX,
       y: gridY,
@@ -3174,86 +3240,82 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
       fill: { color: C_A4.AMBER_950 },
       line: { color: C_A4.AMBER_900, width: 0.6 }
     });
-    ms.addText('● البنود المعلقة وجدول التكليف والمتابعة', {
-      x: leftColX + 0.95,
+    ms.addText(buildBidiRunsA4('● البنود المعلقة وجدول التكليف والمتابعة', { fontSize: 9.3, bold: true, color: C_A4.WHITE }), {
+      x: leftColX + 0.98,
       y: gridY + 0.01,
-      w: colW - 1.08,
+      w: colW - 1.10,
       h: bannerH,
-      fontFace: PPTX_FONT_A4,
-      fontSize: 9.5,
-      bold: true,
-      color: C_A4.WHITE,
       align: 'right',
       valign: 'middle',
+      inset: 0,
       rtlMode: true
     });
     ms.addShape(pres.ShapeType.roundRect, {
       x: leftColX + 0.10,
-      y: gridY + 0.06,
-      w: 0.78,
-      h: 0.24,
+      y: gridY + 0.05,
+      w: 0.80,
+      h: 0.22,
       rectRadius: 0.05,
       fill: { color: C_A4.SLATE_950 },
       line: { color: C_A4.AMBER_500, width: 0.6 }
     });
-    ms.addText(`${pendingList.length} بنود`, {
+    ms.addText(buildBidiRunsA4(`${pendingList.length} بنود`, { fontSize: 7.9, bold: true, color: C_A4.AMBER_200 }), {
       x: leftColX + 0.10,
-      y: gridY + 0.06,
-      w: 0.78,
-      h: 0.24,
-      fontFace: PPTX_FONT_A4,
-      fontSize: 8.0,
-      bold: true,
-      color: C_A4.AMBER_200,
+      y: gridY + 0.05,
+      w: 0.80,
+      h: 0.22,
       align: 'center',
       valign: 'middle',
+      inset: 0,
+      wrap: false,
       rtlMode: true
     });
 
-    if (mPage.pending.length === 0) {
-      const emptyMsg = pendingList.length === 0
-        ? 'جاهزية ميدانية كاملة 100% — لا توجد بنود معلقة أو ملاحظات تصحيحية حرجة'
-        : 'تم استعراض كافة بنود المتابعة والتكليف في الشريحة السابقة';
-      ms.addText(stabilizeBidiForPptx(emptyMsg), {
+    if (pendingList.length === 0) {
+      ms.addText(buildBidiRunsA4('جاهزية ميدانية كاملة 100% — لا توجد بنود معلقة أو ملاحظات تصحيحية حرجة', {
+        fontSize: 9.2,
+        bold: true,
+        color: C_A4.GREEN_700
+      }), {
         x: leftColX + 0.20,
         y: gridY + bannerH + 0.20,
         w: colW - 0.40,
         h: Math.min(1.5, gridMaxH - bannerH - 0.30),
-        fontFace: PPTX_FONT_A4,
-        fontSize: 9.5,
-        bold: pendingList.length === 0,
-        color: pendingList.length === 0 ? C_A4.GREEN_700 : C_A4.SLATE_400,
         align: 'center',
         valign: 'middle',
+        inset: 0,
         rtlMode: true
       });
     } else {
-      // [التكليف والموعد (يسار), الإجراء والملاحظة المطلوبة, القسم, # (يمين)]
       const pRows = [
         [
-          { text: 'التكليف والموعد', options: { fontFace: PPTX_FONT_A4, fontSize: 8.2, bold: true, color: C_A4.AMBER_950, fill: { color: C_A4.AMBER_100 }, align: 'center', valign: 'middle', rtlMode: true } },
-          { text: 'الإجراء والملاحظة المطلوبة', options: { fontFace: PPTX_FONT_A4, fontSize: 8.2, bold: true, color: C_A4.AMBER_950, fill: { color: C_A4.AMBER_100 }, align: 'right', valign: 'middle', rtlMode: true } },
-          { text: 'القسم', options: { fontFace: PPTX_FONT_A4, fontSize: 8.2, bold: true, color: C_A4.AMBER_950, fill: { color: C_A4.AMBER_100 }, align: 'right', valign: 'middle', rtlMode: true } },
-          { text: '#', options: { fontFace: PPTX_FONT_A4, fontSize: 8.2, bold: true, color: C_A4.AMBER_950, fill: { color: C_A4.AMBER_100 }, align: 'center', valign: 'middle' } }
+          { text: 'التكليف والموعد', options: { fontFace: PPTX_FONT_A4, fontSize: 7.9, bold: true, color: C_A4.AMBER_950, fill: { color: C_A4.AMBER_100 }, align: 'center', valign: 'middle', lang: 'ar-SA', rtlMode: true } },
+          { text: 'الإجراء والملاحظة المطلوبة', options: { fontFace: PPTX_FONT_A4, fontSize: 7.9, bold: true, color: C_A4.AMBER_950, fill: { color: C_A4.AMBER_100 }, align: 'right', valign: 'middle', lang: 'ar-SA', rtlMode: true } },
+          { text: 'القسم', options: { fontFace: PPTX_FONT_A4, fontSize: 7.9, bold: true, color: C_A4.AMBER_950, fill: { color: C_A4.AMBER_100 }, align: 'right', valign: 'middle', lang: 'ar-SA', rtlMode: true } },
+          { text: '#', options: { fontFace: PPTX_FONT_A4, fontSize: 7.9, bold: true, color: C_A4.AMBER_950, fill: { color: C_A4.AMBER_100 }, align: 'center', valign: 'middle', lang: 'en-US', rtlMode: false } }
         ]
       ];
-      mPage.pending.forEach((row, rIdx) => {
+      pendingList.forEach((row, rIdx) => {
         const rowBg = rIdx % 2 === 1 ? 'FFFCF5' : C_A4.WHITE;
         pRows.push([
           {
             text: [
-              {
-                text: `${stabilizeBidiForPptx(row.statusLabel)}\n`,
-                options: { fontFace: PPTX_FONT_A4, fontSize: 7.5, bold: true, color: row.isAction ? C_A4.ROSE_700 : C_A4.AMBER_800 }
-              },
-              {
-                text: `${stabilizeBidiForPptx(row.assignee)}\n`,
-                options: { fontFace: PPTX_FONT_A4, fontSize: 7.8, bold: true, color: C_A4.SLATE_800 }
-              },
-              {
-                text: stabilizeBidiForPptx(row.dueDate),
-                options: { fontFace: PPTX_FONT_A4, fontSize: 7.5, color: C_A4.SLATE_500 }
-              }
+              ...buildBidiRunsA4(row.statusLabel, {
+                fontSize: 7.3,
+                bold: true,
+                color: row.isAction ? C_A4.ROSE_700 : C_A4.AMBER_800,
+                breakLine: true
+              }),
+              ...buildBidiRunsA4(row.assignee, {
+                fontSize: 7.6,
+                bold: true,
+                color: C_A4.SLATE_800,
+                breakLine: true
+              }),
+              ...buildBidiRunsA4(row.dueDate, {
+                fontSize: 7.3,
+                color: C_A4.SLATE_500
+              })
             ],
             options: {
               fill: { color: row.isAction ? C_A4.ROSE_50 : C_A4.AMBER_50 },
@@ -3263,12 +3325,12 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
             }
           },
           {
-            text: stabilizeBidiForPptx(row.actionNotes),
-            options: {
-              fontFace: PPTX_FONT_A4,
-              fontSize: 8.1,
+            text: buildBidiRunsA4(row.actionNotes, {
+              fontSize: matrixFontPt,
               bold: true,
-              color: C_A4.ROSE_800,
+              color: C_A4.ROSE_800
+            }),
+            options: {
               fill: { color: rowBg },
               align: 'right',
               valign: 'top',
@@ -3276,12 +3338,12 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
             }
           },
           {
-            text: stabilizeBidiForPptx(row.title),
-            options: {
-              fontFace: PPTX_FONT_A4,
-              fontSize: 8.1,
+            text: buildBidiRunsA4(row.title, {
+              fontSize: matrixFontPt,
               bold: true,
-              color: C_A4.SLATE_900,
+              color: C_A4.SLATE_900
+            }),
+            options: {
               fill: { color: rowBg },
               align: 'right',
               valign: 'top',
@@ -3292,12 +3354,14 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
             text: String(row.num),
             options: {
               fontFace: PPTX_FONT_A4,
-              fontSize: 8.2,
+              fontSize: matrixFontPt,
               bold: true,
               color: C_A4.AMBER_800,
               fill: { color: rowBg },
               align: 'center',
-              valign: 'top'
+              valign: 'top',
+              lang: 'en-US',
+              rtlMode: false
             }
           }
         ]);
@@ -3307,9 +3371,9 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
         x: leftColX + 0.03,
         y: gridY + bannerH + 0.02,
         w: colW - 0.06,
-        colW: [1.14, 2.67, 1.11, 0.34],
+        colW: [1.14, 2.72, 1.12, 0.30],
         border: { type: 'solid', pt: 0.5, color: C_A4.AMBER_100 },
-        margin: [3, 4, 3, 4],
+        margin: [2, 3, 2, 3],
         fontFace: PPTX_FONT_A4,
         autoPage: false
       });
@@ -3318,103 +3382,104 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
     if (isLast && showFooterCompliance) {
       drawComplianceFooterA4(ms, footerDisclaimer);
     }
-  });
+  }
 
   // =========================================================================
-  // 3. شرائح تفاصيل الأقسام الميدانية (Slides 3..N — تصميم بطاقة PDF الأبيض النظيف)
+  // 3. شرائح الأقسام الميدانية (شريحة واحدة لكل قسم — Slides 3..14)
   // =========================================================================
   for (let pIdx = 0; pIdx < sectionPlans.length; pIdx++) {
     const plan = sectionPlans[pIdx];
     const { sec, idx, beforeImgObj, afterImgObj } = plan;
-    const isMainLast = (lastSlideTag === `sec-main:${pIdx}`);
-    const cardBottomY = A4_H - (isMainLast && showFooterCompliance ? A4_FOOTER_RESERVE_H + 0.12 : 0.24);
-    const cardY = A4_TOP;
-    const cardH = cardBottomY - cardY;
+    const isMainLast = (lastSlideTag === `sec:${pIdx}`);
+    const cardBottomY = A4_H - (isMainLast && showFooterCompliance ? A4_FOOTER_RESERVE_H + 0.10 : 0.22);
+    const sCardY = A4_TOP;
+    const sCardH = cardBottomY - sCardY;
 
     const slide = pres.addSlide();
     slide.background = { color: C_A4.WHITE };
 
-    // البطاقة البيضاء الخارجية المحيطة بالقسم
+    // البطاقة البيضاء الخارجية
     slide.addShape(pres.ShapeType.roundRect, {
       x: A4_MX,
-      y: cardY,
+      y: sCardY,
       w: A4_CONTENT_W,
-      h: cardH,
+      h: sCardH,
       rectRadius: 0.08,
       fill: { color: C_A4.WHITE },
       line: { color: C_A4.SLATE_300, width: 1.0 }
     });
 
-    const cardRight = A4_MX + A4_CONTENT_W; // 11.27"
-    const innerPad = 0.22;
+    const cardRight = A4_MX + A4_CONTENT_W; // 11.29"
+    const innerPad = 0.20;
 
-    // السطر 1 من ترويسة القسم: شارة رقم القسم الكحلية/الذهبية + عنوان القسم موسطاً
-    const cleanSecTitle = stabilizeBidiForPptx(sanitizeSectionTitle(sec.title || `القسم ${idx + 1}`, idx));
-    const badgeSize = 0.34;
+    // السطر 1: شارة رقم القسم الكحلية/الذهبية (عرض 0.40" وinset=0 لمنع التفاف 10/11/12) + عنوان القسم
+    const cleanSecTitle = sanitizeSectionTitle(sec.title || `القسم ${idx + 1}`, idx);
+    const badgeW = 0.40;
+    const badgeH = 0.33;
     slide.addShape(pres.ShapeType.roundRect, {
-      x: cardRight - innerPad - badgeSize,
-      y: cardY + 0.12,
-      w: badgeSize,
-      h: badgeSize,
+      x: cardRight - innerPad - badgeW,
+      y: sCardY + 0.10,
+      w: badgeW,
+      h: badgeH,
       rectRadius: 0.06,
       fill: { color: C_A4.SLATE_900 },
       line: { color: C_A4.SLATE_900, width: 0 }
     });
     slide.addText(String(idx + 1), {
-      x: cardRight - innerPad - badgeSize,
-      y: cardY + 0.12,
-      w: badgeSize,
-      h: badgeSize,
+      x: cardRight - innerPad - badgeW,
+      y: sCardY + 0.10,
+      w: badgeW,
+      h: badgeH,
       fontFace: PPTX_FONT_A4,
       fontSize: 10.5,
       bold: true,
       color: C_A4.AMBER_400,
       align: 'center',
-      valign: 'middle'
+      valign: 'middle',
+      inset: 0,
+      wrap: false,
+      lang: 'en-US',
+      rtlMode: false
     });
 
-    slide.addText(cleanSecTitle, {
-      x: A4_MX + innerPad + 0.40,
-      y: cardY + 0.10,
-      w: A4_CONTENT_W - innerPad * 2 - 0.80,
-      h: 0.38,
-      fontFace: PPTX_FONT_A4,
-      fontSize: 13.5,
-      bold: true,
-      color: C_A4.SLATE_900,
+    slide.addText(buildBidiRunsA4(cleanSecTitle, { fontSize: 13.0, bold: true, color: C_A4.SLATE_900 }), {
+      x: A4_MX + innerPad + 0.46,
+      y: sCardY + 0.09,
+      w: A4_CONTENT_W - innerPad * 2 - 0.92,
+      h: 0.35,
       align: 'center',
       valign: 'middle',
+      inset: 0,
       rtlMode: true
     });
 
-    // السطر 2: شارات الحالة على اليمين والوسوم على اليسار
-    const row2Y = cardY + 0.54;
+    // السطر 2: شارات الحالة على اليمين والوسوم على اليسار مع ضمان عدم التداخل نهائياً
+    const row2Y = sCardY + 0.49;
     const statusPills = getSectionStatusPillsA4(sec);
     let stCursorR = cardRight - innerPad;
     statusPills.forEach((sp) => {
-      const pw = measurePillWidthIn(sp.text, 8.2, 0.28, 1.15, 3.8);
-      if (stCursorR - pw < A4_MX + innerPad + 2.0) return;
+      const cleanStatus = stabilizeBidiForPptx(sp.text);
+      const pw = measurePillWidthIn(cleanStatus, 8.0, 0.34, 1.18, 4.4);
+      if (stCursorR - pw < A4_MX + innerPad + 1.6) return;
       const sx = stCursorR - pw;
       slide.addShape(pres.ShapeType.roundRect, {
         x: sx,
         y: row2Y,
         w: pw,
-        h: 0.26,
-        rectRadius: 0.13,
+        h: 0.25,
+        rectRadius: 0.125,
         fill: { color: sp.bg },
         line: { color: sp.border, width: 0.9 }
       });
-      slide.addText(stabilizeBidiForPptx(sp.text), {
-        x: sx + 0.04,
+      slide.addText(buildBidiRunsA4(cleanStatus, { fontSize: 8.0, bold: true, color: sp.color }), {
+        x: sx + 0.02,
         y: row2Y,
-        w: pw - 0.08,
-        h: 0.26,
-        fontFace: PPTX_FONT_A4,
-        fontSize: 8.2,
-        bold: true,
-        color: sp.color,
+        w: pw - 0.04,
+        h: 0.25,
         align: 'center',
         valign: 'middle',
+        inset: 0,
+        wrap: false,
         rtlMode: true
       });
       stCursorR = sx - 0.08;
@@ -3422,36 +3487,35 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
 
     const tags = Array.isArray(sec.tags) ? sec.tags.filter(Boolean) : [];
     let tagCursorL = A4_MX + innerPad;
-    const maxTagX = stCursorR - 0.15;
+    const maxTagX = stCursorR - 0.16;
     tags.forEach((tg) => {
-      const tw = measurePillWidthIn(tg, 7.8, 0.24, 0.72, 2.35);
+      const cleanTg = stabilizeBidiForPptx(tg);
+      const tw = measurePillWidthIn(cleanTg, 7.6, 0.28, 0.72, 2.55);
       if (tagCursorL + tw > maxTagX) return;
       slide.addShape(pres.ShapeType.roundRect, {
         x: tagCursorL,
         y: row2Y + 0.01,
         w: tw,
-        h: 0.24,
-        rectRadius: 0.12,
+        h: 0.23,
+        rectRadius: 0.115,
         fill: { color: C_A4.WHITE },
         line: { color: C_A4.SLATE_300, width: 0.75 }
       });
-      slide.addText(stabilizeBidiForPptx(tg), {
-        x: tagCursorL + 0.04,
+      slide.addText(buildBidiRunsA4(cleanTg, { fontSize: 7.6, bold: true, color: C_A4.SLATE_800 }), {
+        x: tagCursorL + 0.02,
         y: row2Y + 0.01,
-        w: tw - 0.08,
-        h: 0.24,
-        fontFace: PPTX_FONT_A4,
-        fontSize: 7.8,
-        bold: true,
-        color: C_A4.SLATE_800,
+        w: tw - 0.04,
+        h: 0.23,
         align: 'center',
         valign: 'middle',
+        inset: 0,
+        wrap: false,
         rtlMode: true
       });
       tagCursorL += tw + 0.06;
     });
 
-    const headerDividerY = row2Y + 0.34;
+    const headerDividerY = row2Y + 0.31;
     slide.addShape('line', {
       x: A4_MX + innerPad,
       y: headerDividerY,
@@ -3460,21 +3524,21 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
       line: { color: C_A4.SLATE_100, width: 0.9 }
     });
 
-    // حساب منطقة اللوحة السفلية وساحة الصور بالوسط
+    // حساب منطقة اللوحة السفلية وساحة الصور المتكيفة مع الكثافة
     const panelH = plan.panelH;
-    const panelY = cardBottomY - panelH - 0.12;
-    const imgStageY = headerDividerY + 0.10;
-    const imgStageH = Math.max(2.35, panelY - 0.10 - imgStageY);
+    const panelY = cardBottomY - panelH - 0.10;
+    const imgStageY = headerDividerY + 0.08;
+    const imgStageH = Math.max(2.15, panelY - 0.09 - imgStageY);
     const imgStageX = A4_MX + innerPad;
-    const imgStageW = A4_CONTENT_W - innerPad * 2; // ~10.41"
+    const imgStageW = A4_CONTENT_W - innerPad * 2; // ~10.49"
 
-    // 2) ساحة الصور الطبيعية المتناسبة حسب layoutType
+    // ساحة الصور الطبيعية مع الحفاظ الكامل على نسبة الأبعاد والترتيب والـ badges
     const layoutType = sec.layoutType || 'comparison';
     const isDualStacked = (layoutType === 'dual_panorama' && sec.panoramaOrientation === 'stacked_vertical');
     const customPanoTitle = (sec.panoramaTitle && sec.panoramaTitle.trim()) ? sec.panoramaTitle.trim() : '';
 
     if (layoutType === 'stacked_panorama' || isDualStacked) {
-      const gapY = 0.12;
+      const gapY = 0.10;
       const eachH = (imgStageH - gapY) / 2;
       const topSlot = { x: imgStageX, y: imgStageY, w: imgStageW, h: eachH };
       const botSlot = { x: imgStageX, y: imgStageY + eachH + gapY, w: imgStageW, h: eachH };
@@ -3487,7 +3551,7 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
         isDualStacked ? 'لا توجد صورة للعرض العلوي' : 'لا توجد صورة سابقة مسجلة',
         customPanoTitle
           ? { text: customPanoTitle, fill: C_A4.SLATE_900, border: C_A4.AMBER_500, color: C_A4.AMBER_200, corner: 'center' }
-          : { text: 'Before', fill: C_A4.ROSE_900, border: C_A4.ROSE_400, color: C_A4.WHITE, corner: 'top-right', width: 1.05 }
+          : { text: 'Before', fill: C_A4.ROSE_900, border: C_A4.ROSE_400, color: C_A4.WHITE, corner: 'top-right', width: 1.02 }
       );
       drawFittedImageWithSlotA4(
         slide,
@@ -3497,7 +3561,7 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
         isDualStacked ? 'لا توجد صورة للعرض السفلي' : 'لا توجد صورة بعد التعديل مسجلة',
         customPanoTitle
           ? null
-          : { text: 'After', fill: C_A4.EMERALD_900, border: C_A4.EMERALD_500, color: C_A4.WHITE, corner: 'top-left', width: 1.05 }
+          : { text: 'After', fill: C_A4.EMERALD_900, border: C_A4.EMERALD_500, color: C_A4.WHITE, corner: 'top-left', width: 1.02 }
       );
     } else if (layoutType === 'single_panorama') {
       const activePano = afterImgObj || beforeImgObj;
@@ -3516,8 +3580,7 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
         }
       );
     } else {
-      // الوضع المتجانب (Comparison أو Dual Panorama Horizontal): اليمين قبل / عرض 1، اليسار بعد / عرض 2
-      const gapX = 0.28;
+      const gapX = 0.24;
       const eachW = (imgStageW - gapX) / 2;
       const rightSlot = { x: imgStageX + eachW + gapX, y: imgStageY, w: eachW, h: imgStageH };
       const leftSlot = { x: imgStageX, y: imgStageY, w: eachW, h: imgStageH };
@@ -3531,7 +3594,7 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
         isDualHoriz ? 'لا توجد صورة (1)' : 'لا توجد صورة سابقة مسجلة',
         isDualHoriz
           ? { text: `${customPanoTitle} (1)`, fill: C_A4.SLATE_900, border: C_A4.AMBER_500, color: C_A4.AMBER_200, corner: 'top-right' }
-          : { text: 'Before', fill: C_A4.ROSE_900, border: C_A4.ROSE_400, color: C_A4.WHITE, corner: 'top-right', width: 1.05 }
+          : { text: 'Before', fill: C_A4.ROSE_900, border: C_A4.ROSE_400, color: C_A4.WHITE, corner: 'top-right', width: 1.02 }
       );
       drawFittedImageWithSlotA4(
         slide,
@@ -3541,11 +3604,11 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
         isDualHoriz ? 'لا توجد صورة (2)' : 'لا توجد صورة بعد التعديل مسجلة',
         isDualHoriz
           ? { text: `${customPanoTitle} (2)`, fill: C_A4.SLATE_900, border: C_A4.AMBER_500, color: C_A4.AMBER_200, corner: 'top-left' }
-          : { text: 'After', fill: C_A4.EMERALD_900, border: C_A4.EMERALD_500, color: C_A4.WHITE, corner: 'top-left', width: 1.05 }
+          : { text: 'After', fill: C_A4.EMERALD_900, border: C_A4.EMERALD_500, color: C_A4.WHITE, corner: 'top-left', width: 1.02 }
       );
     }
 
-    // 3) اللوحة السفلية المدمجة من عمودين: اليمين 42% معايير وتكليف، اليسار 58% مبررات وملاحظات
+    // اللوحة السفلية المدمجة: اليمين 42% (معايير على شكل شارات ثنائية + صندوق التكليف) | اليسار 58% (مبررات وملاحظات)
     slide.addShape('line', {
       x: imgStageX,
       y: panelY,
@@ -3554,66 +3617,89 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
       line: { color: C_A4.SLATE_200, width: 0.9 }
     });
 
-    const panelGap = 0.28;
+    const panelGap = 0.24;
     const rightPanelW = Number((imgStageW * 0.42).toFixed(3));
     const leftPanelW = Number((imgStageW - rightPanelW - panelGap).toFixed(3));
     const rightPanelX = imgStageX + leftPanelW + panelGap;
     const leftPanelX = imgStageX;
-    const contentTopY = panelY + 0.08;
+    const contentTopY = panelY + 0.06;
 
-    // --- العمود الأيمن: معايير الـ VM + صندوق التكليف إن وُجد ---
+    // --- العمود الأيمن: شارات المعايير (2 في الصف كملف PDF) + صندوق التكليف ---
     let rightCursorY = contentTopY;
-    if (plan.primaryChecklist.length > 0) {
-      slide.addText(stabilizeBidiForPptx(`📋 معايير وملاحظات الـ VM (${plan.checklistCount}):`), {
+    if (plan.checklistCount > 0) {
+      slide.addText(buildBidiRunsA4(`📋 معايير وملاحظات الـ VM (${plan.checklistCount}):`, {
+        fontSize: 8.5,
+        bold: true,
+        color: C_A4.SLATE_700
+      }), {
         x: rightPanelX,
         y: rightCursorY,
         w: rightPanelW,
-        h: 0.22,
-        fontFace: PPTX_FONT_A4,
-        fontSize: 8.8,
-        bold: true,
-        color: C_A4.SLATE_700,
+        h: 0.20,
         align: 'right',
         valign: 'middle',
+        inset: 0,
         rtlMode: true
       });
-      rightCursorY += 0.23;
+      rightCursorY += 0.22;
 
-      const checkRuns = [];
-      plan.primaryChecklist.forEach((it, cIdx) => {
-        const suffix = cIdx < plan.primaryChecklist.length - 1 ? '\n' : '';
-        const color = it.kind === 'negative'
-          ? C_A4.ROSE_800
-          : (it.kind === 'confirmed' ? C_A4.AMBER_800 : C_A4.SLATE_700);
-        checkRuns.push({
-          text: `${stabilizeBidiForPptx(it.text)}${suffix}`,
-          options: { fontFace: PPTX_FONT_A4, fontSize: 8.2, bold: it.kind === 'negative', color }
-        });
-      });
-      if (plan.overflowChecklistCount > 0) {
-        checkRuns.push({
-          text: `\n◀ +${plan.overflowChecklistCount} معايير إضافية في الشريحة التالية`,
-          options: { fontFace: PPTX_FONT_A4, fontSize: 7.8, bold: true, color: C_A4.AMBER_600 }
-        });
-      }
+      const chipLimitY = (panelY + panelH) - (plan.hasActionBox ? 0.58 : 0.02);
+      const availChipH = Math.max(0.25, chipLimitY - rightCursorY);
+      const rawChipSum = plan.chipRowHeights.reduce((a, b) => a + b + 0.03, 0);
+      const chipScale = rawChipSum > availChipH ? (availChipH / rawChipSum) : 1;
+      const chipGapX = 0.08;
+      const halfChipW = (rightPanelW - chipGapX) / 2;
 
-      const actionReserve = plan.hasActionBox ? 0.62 : 0.04;
-      const checkBoxH = Math.max(0.30, (panelY + panelH - actionReserve) - rightCursorY);
-      slide.addText(checkRuns, {
-        x: rightPanelX,
-        y: rightCursorY,
-        w: rightPanelW,
-        h: checkBoxH,
-        align: 'right',
-        valign: 'top',
-        rtlMode: true
+      plan.chipRows.forEach((row, rIdx) => {
+        const rowH = Number(Math.max(0.20, plan.chipRowHeights[rIdx] * chipScale).toFixed(3));
+        const rowY = rightCursorY;
+
+        const drawChipBox = (it, cx, cw) => {
+          const fillCol = it.kind === 'negative' ? C_A4.ROSE_50 : (it.kind === 'confirmed' ? C_A4.AMBER_50 : C_A4.SLATE_50);
+          const borderCol = it.kind === 'negative' ? C_A4.ROSE_300 : (it.kind === 'confirmed' ? C_A4.AMBER_300 : C_A4.SLATE_300);
+          const textCol = it.kind === 'negative' ? C_A4.ROSE_900 : (it.kind === 'confirmed' ? C_A4.AMBER_900 : C_A4.SLATE_700);
+          slide.addShape(pres.ShapeType.roundRect, {
+            x: cx,
+            y: rowY,
+            w: cw,
+            h: rowH,
+            rectRadius: 0.04,
+            fill: { color: fillCol },
+            line: { color: borderCol, width: 0.65 }
+          });
+          slide.addText(buildBidiRunsA4(it.text, {
+            fontSize: plan.chipFontPt,
+            bold: it.kind === 'negative',
+            color: textCol
+          }), {
+            x: cx + 0.03,
+            y: rowY,
+            w: cw - 0.06,
+            h: rowH,
+            align: 'right',
+            valign: 'middle',
+            inset: 0.015,
+            rtlMode: true
+          });
+        };
+
+        if (row.type === 'full') {
+          drawChipBox(row.items[0], rightPanelX, rightPanelW);
+        } else {
+          // RTL: البند الأول على اليمين، والبند الثاني على اليسار
+          drawChipBox(row.items[0], rightPanelX + halfChipW + chipGapX, halfChipW);
+          if (row.items[1]) {
+            drawChipBox(row.items[1], rightPanelX, halfChipW);
+          }
+        }
+        rightCursorY += rowH + 0.03 * chipScale;
       });
     }
 
     if (plan.hasActionBox) {
       const isAct = plan.statuses.includes('management_action');
       const isFol = plan.statuses.includes('store_followup');
-      const actionH = 0.56;
+      const actionH = 0.52;
       const actionY = panelY + panelH - actionH;
       const actBg = isAct ? C_A4.ROSE_50 : C_A4.AMBER_50;
       const actBorder = isAct ? C_A4.ROSE_200 : C_A4.AMBER_200;
@@ -3632,72 +3718,99 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
         line: { color: actBorder, width: 0.85 }
       });
 
-      slide.addText([
-        { text: `${actTitle}\n`, options: { fontFace: PPTX_FONT_A4, fontSize: 8.4, bold: true, color: actColor } },
-        { text: `المسؤول: ${stabilizeBidiForPptx(sec.actionAssignee || 'مدير المعرض')}   |   `, options: { fontFace: PPTX_FONT_A4, fontSize: 8.0, bold: true, color: C_A4.SLATE_800 } },
-        { text: `التاريخ: ${stabilizeBidiForPptx(sec.actionDueDate || 'خلال أسبوع')}`, options: { fontFace: PPTX_FONT_A4, fontSize: 8.0, bold: true, color: C_A4.SLATE_800 } }
-      ], {
-        x: rightPanelX + 0.10,
+      slide.addText(buildBidiRunsA4(actTitle, { fontSize: 8.2, bold: true, color: actColor }), {
+        x: rightPanelX + 0.08,
         y: actionY + 0.04,
-        w: rightPanelW - 0.20,
-        h: actionH - 0.08,
+        w: rightPanelW - 0.16,
+        h: 0.20,
         align: 'right',
         valign: 'middle',
+        inset: 0,
+        rtlMode: true
+      });
+
+      const metaHalfW = (rightPanelW - 0.24) / 2;
+      const assigneeStr = sec.actionAssignee || 'مدير المعرض';
+      const dueStr = sec.actionDueDate || 'خلال أسبوع';
+
+      slide.addText(buildBidiRunsA4(`المسؤول: ${assigneeStr}`, { fontSize: 7.8, bold: true, color: C_A4.SLATE_800 }), {
+        x: rightPanelX + 0.12 + metaHalfW,
+        y: actionY + 0.25,
+        w: metaHalfW,
+        h: 0.22,
+        align: 'right',
+        valign: 'middle',
+        inset: 0,
+        rtlMode: true
+      });
+      slide.addText(buildBidiRunsA4(`التاريخ: ${dueStr}`, { fontSize: 7.8, bold: true, color: C_A4.SLATE_800 }), {
+        x: rightPanelX + 0.08,
+        y: actionY + 0.25,
+        w: metaHalfW,
+        h: 0.22,
+        align: 'left',
+        valign: 'middle',
+        inset: 0,
         rtlMode: true
       });
     }
 
-    // --- العمود الأيسر: تفاصيل ومبررات التعديل الميداني ---
-    slide.addText('📋 تفاصيل ومبررات التعديل الميداني:', {
+    // --- العمود الأيسر: تفاصيل ومبررات التعديل الميداني (جميعها على الشريحة نفسها دون تداخل) ---
+    slide.addText(buildBidiRunsA4('📋 تفاصيل ومبررات التعديل الميداني:', {
+      fontSize: 9.0,
+      bold: true,
+      color: C_A4.SLATE_800
+    }), {
       x: leftPanelX,
       y: contentTopY,
       w: leftPanelW,
-      h: 0.23,
-      fontFace: PPTX_FONT_A4,
-      fontSize: 9.2,
-      bold: true,
-      color: C_A4.SLATE_800,
+      h: 0.21,
       align: 'right',
       valign: 'middle',
+      inset: 0,
       rtlMode: true
     });
     slide.addShape('line', {
       x: leftPanelX,
-      y: contentTopY + 0.24,
+      y: contentTopY + 0.22,
       w: leftPanelW,
       h: 0,
       line: { color: C_A4.SLATE_200, width: 0.7 }
     });
 
-    const justBoxY = contentTopY + 0.27;
+    const justBoxY = contentTopY + 0.25;
     const justBoxH = Math.max(0.45, (panelY + panelH) - justBoxY);
-    if (plan.primaryJusts.length === 0) {
-      slide.addText('لا توجد ملاحظات تفصيلية مدونة لهذا القسم.', {
+
+    if (plan.justs.length === 0) {
+      slide.addText(buildBidiRunsA4('لا توجد ملاحظات تفصيلية مدونة لهذا القسم.', {
+        fontSize: 8.6,
+        italic: true,
+        color: C_A4.SLATE_400
+      }), {
         x: leftPanelX,
         y: justBoxY,
         w: leftPanelW,
         h: justBoxH,
-        fontFace: PPTX_FONT_A4,
-        fontSize: 8.8,
-        italic: true,
-        color: C_A4.SLATE_400,
         align: 'right',
         valign: 'top',
+        inset: 0,
         rtlMode: true
       });
     } else {
       const justRuns = [];
-      plan.primaryJusts.forEach((txt, jIdx) => {
-        const suffix = jIdx < plan.primaryJusts.length - 1 ? '\n' : '';
-        justRuns.push({ text: '✔ ', options: { fontFace: PPTX_FONT_A4, fontSize: 8.5, bold: true, color: C_A4.AMBER_600 } });
-        justRuns.push({ text: `${stabilizeBidiForPptx(txt)}${suffix}`, options: { fontFace: PPTX_FONT_A4, fontSize: 8.6, color: C_A4.SLATE_800 } });
-      });
-      if (plan.overflowJustsCount > 0) {
+      plan.justs.forEach((txt, jIdx) => {
+        const isLastLine = jIdx === plan.justs.length - 1;
         justRuns.push({
-          text: `\n◀ تتمة الملاحظات والمبررات (${plan.overflowJustsCount} بنود إضافية) في الشريحة التالية...`,
-          options: { fontFace: PPTX_FONT_A4, fontSize: 8.2, bold: true, color: C_A4.AMBER_600 }
+          text: '✔ ',
+          options: { fontFace: PPTX_FONT_A4, fontSize: plan.justFontPt, bold: true, color: C_A4.AMBER_600, lang: 'ar-SA', rtlMode: true }
         });
-      }
+        justRuns.push(...buildBidiRunsA4(txt, {
+          fontSize: plan.justFontPt,
+          color: C_A4.SLATE_800,
+          breakLine: !isLastLine
+        }));
+      });
+
       slide.addText(justRuns, {
         x: leftPanelX,
         y: justBoxY,
@@ -3705,6 +3818,9 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
         h: justBoxH,
         align: 'right',
         valign: 'top',
+        inset: 0,
+        lineSpacingMultiple: 1.05,
+        paraSpaceAfter: 2.2,
         rtlMode: true
       });
     }
@@ -3712,112 +3828,6 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
     if (isMainLast && showFooterCompliance) {
       drawComplianceFooterA4(slide, footerDisclaimer);
     }
-
-    // شرائح تتمة المعايير والملاحظات للقسم فقط عند تجاوز السعة الفعلية
-    plan.continuationChunks.forEach((chunkLines, cIdx) => {
-      const cs = pres.addSlide();
-      cs.background = { color: C_A4.WHITE };
-      const isContLast = (lastSlideTag === `sec-cont:${pIdx}:${cIdx}`);
-      const cBottomY = A4_H - (isContLast && showFooterCompliance ? A4_FOOTER_RESERVE_H + 0.12 : 0.24);
-      const cCardH = cBottomY - A4_TOP;
-
-      cs.addShape(pres.ShapeType.roundRect, {
-        x: A4_MX,
-        y: A4_TOP,
-        w: A4_CONTENT_W,
-        h: cCardH,
-        rectRadius: 0.08,
-        fill: { color: C_A4.WHITE },
-        line: { color: C_A4.SLATE_300, width: 1.0 }
-      });
-
-      cs.addShape(pres.ShapeType.rect, {
-        x: A4_MX + 0.02,
-        y: A4_TOP,
-        w: A4_CONTENT_W - 0.04,
-        h: 0.065,
-        fill: { color: C_A4.SLATE_900 },
-        line: { color: C_A4.SLATE_900, width: 0 }
-      });
-
-      cs.addShape(pres.ShapeType.roundRect, {
-        x: cardRight - innerPad - badgeSize,
-        y: A4_TOP + 0.15,
-        w: badgeSize,
-        h: badgeSize,
-        rectRadius: 0.06,
-        fill: { color: C_A4.SLATE_900 },
-        line: { color: C_A4.SLATE_900, width: 0 }
-      });
-      cs.addText(String(idx + 1), {
-        x: cardRight - innerPad - badgeSize,
-        y: A4_TOP + 0.15,
-        w: badgeSize,
-        h: badgeSize,
-        fontFace: PPTX_FONT_A4,
-        fontSize: 10.5,
-        bold: true,
-        color: C_A4.AMBER_400,
-        align: 'center',
-        valign: 'middle'
-      });
-
-      cs.addText(`${cleanSecTitle} — تتمة المعايير والملاحظات (${cIdx + 1}/${plan.continuationChunks.length})`, {
-        x: A4_MX + innerPad + 0.40,
-        y: A4_TOP + 0.13,
-        w: A4_CONTENT_W - innerPad * 2 - 0.80,
-        h: 0.38,
-        fontFace: PPTX_FONT_A4,
-        fontSize: 12.5,
-        bold: true,
-        color: C_A4.SLATE_900,
-        align: 'center',
-        valign: 'middle',
-        rtlMode: true
-      });
-
-      cs.addShape('line', {
-        x: A4_MX + innerPad,
-        y: A4_TOP + 0.56,
-        w: A4_CONTENT_W - innerPad * 2,
-        h: 0,
-        line: { color: C_A4.SLATE_200, width: 0.9 }
-      });
-
-      const contRuns = [];
-      chunkLines.forEach((ln, lIdx) => {
-        const suffix = lIdx < chunkLines.length - 1 ? '\n' : '';
-        if (ln.label) {
-          contRuns.push({
-            text: `${ln.label}\n`,
-            options: { fontFace: PPTX_FONT_A4, fontSize: 10.2, bold: true, color: ln.kind === 'checklist' ? C_A4.AMBER_800 : C_A4.SLATE_900 }
-          });
-        }
-        contRuns.push({
-          text: `${stabilizeBidiForPptx(ln.text)}${suffix}`,
-          options: {
-            fontFace: PPTX_FONT_A4,
-            fontSize: 9.8,
-            bold: Boolean(ln.isNeg),
-            color: ln.isNeg ? C_A4.ROSE_800 : C_A4.SLATE_800
-          }
-        });
-      });
-
-      cs.addText(contRuns, {
-        x: A4_MX + 0.28,
-        y: A4_TOP + 0.68,
-        w: A4_CONTENT_W - 0.56,
-        h: cCardH - 0.84,
-        align: 'right',
-        valign: 'top',
-        rtlMode: true
-      });
-
-      if (isContLast && showFooterCompliance) {
-        drawComplianceFooterA4(cs, footerDisclaimer);
-      }
-    });
   }
 
   return {
@@ -3830,8 +3840,27 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
 }
 
 /**
- * دالة توليد وتحميل عرض PowerPoint بمقاس A4 أفقي موحد (A4 Landscape - 11.69 × 8.27 بوصة)
- * مطابق تماماً لتصميم تقرير الطباعة والـ PDF المعتمد في SAMX-VM
+ * دالة مساعدة لتنزيل مصفوفة بايتات العرض في المتصفح كملف .pptx
+ */
+function downloadPptxUint8ArrayBrowser(bytes, fileName) {
+  const blob = new Blob([bytes], {
+    type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+  });
+  const url = window.URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.setAttribute('style', 'display:none;');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  setTimeout(() => {
+    window.URL.revokeObjectURL(url);
+    if (link.parentNode) link.parentNode.removeChild(link);
+  }, 150);
+}
+
+/**
+ * دالة توليد وتحميل عرض PowerPoint بمقاس A4 أفقي موحد (14 شريحة لتقرير 12 قسماً)
  */
 export async function exportAuditToPptxA4() {
   const sections = currentAudit.sections || [];
@@ -3849,11 +3878,18 @@ export async function exportAuditToPptxA4() {
       getBrandingSettings()
     );
 
+    const rawBytes = await pres.write({ outputType: 'uint8array' });
+    const { buffer: sanitizedBytes } = await sanitizeA4PptxZipBuffer(rawBytes);
+
     const cleanCompany = (companyName || 'SAMX_VM').replace(/[\\/:*?"<>|]/g, '_').trim();
     const cleanBranch = branchName.replace(/[\\/:*?"<>|]/g, '_').trim() || 'فرع';
     const fileName = `تقرير_تدقيق_${cleanCompany}_A4_${cleanBranch}_أسبوع_${weekNumber}.pptx`;
 
-    await pres.writeFile({ fileName });
+    if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+      downloadPptxUint8ArrayBrowser(sanitizedBytes, fileName);
+    } else {
+      await pres.writeFile({ fileName });
+    }
 
     showToast(`🎉 تم تحميل عرض PowerPoint مقاس A4 أفقي بنجاح: ${fileName}`, 'success');
   } catch (err) {
@@ -3868,4 +3904,5 @@ if (typeof window !== 'undefined') {
   window.exportPptxReport = exportAuditToPptx;
   window.exportAuditToPptxA4 = exportAuditToPptxA4;
 }
+
 
