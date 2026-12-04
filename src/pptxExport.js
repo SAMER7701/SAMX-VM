@@ -166,13 +166,140 @@ export function collectSectionDetailLines(sec) {
 }
 
 /**
- * تحويل رابط صورة (URL / Blob) إلى Data URL عالي الدقة مع الحفاظ على صيغة PNG الشفافة عند الحاجة
+ * اكتشاف نوع الصورة الفعلي من البصمة السحرية لبايتات Base64 لمنع تضارب الامتداد مع Content_Types في PowerPoint
  */
-function fetchImageAsBase64(url) {
-  return new Promise((resolve) => {
-    if (!url || typeof url !== 'string' || typeof document === 'undefined' || typeof Image === 'undefined') {
-      return resolve(null);
+function detectBase64ImageMime(b64Body) {
+  if (!b64Body || typeof b64Body !== 'string') return null;
+  const clean = b64Body.replace(/[\r\n\s]/g, '');
+  if (clean.startsWith('/9j/')) return 'image/jpeg';
+  if (clean.startsWith('iVBORw0KGgo')) return 'image/png';
+  if (clean.startsWith('R0lGOD')) return 'image/gif';
+  if (clean.startsWith('UklGR')) return 'image/webp';
+  if (clean.startsWith('Qk')) return 'image/bmp';
+  if (clean.startsWith('PHN2Zy') || clean.startsWith('PD94bWw')) return 'image/svg+xml';
+  return null;
+}
+
+/**
+ * تحويل Blob صورة عبر المتصفح (createImageBitmap ثم Image+Canvas) إلى Data URL بصيغة PNG أو JPEG متوافقة 100% مع PowerPoint
+ */
+async function convertBlobToCanvasDataUrl(blob, prefersPng = false) {
+  if (!blob || typeof document === 'undefined') return null;
+
+  let bitmap = null;
+  let objectUrl = null;
+  try {
+    const outPng = prefersPng || /^image\/(?:png|svg\+xml)$/i.test(blob.type || '');
+    const canvas = document.createElement('canvas');
+
+    if (typeof createImageBitmap === 'function') {
+      try {
+        bitmap = await createImageBitmap(blob);
+        if (bitmap && bitmap.width > 0 && bitmap.height > 0) {
+          canvas.width = bitmap.width;
+          canvas.height = bitmap.height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return null;
+          if (!outPng) {
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+          }
+          ctx.drawImage(bitmap, 0, 0);
+          return outPng ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.92);
+        }
+      } catch (_) {
+        // المتابعة إلى مسار Image كخيار احتياطي
+      }
     }
+
+    if (typeof Image === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      return null;
+    }
+
+    objectUrl = URL.createObjectURL(blob);
+    return await new Promise((resolve) => {
+      let settled = false;
+      const done = (val) => {
+        if (settled) return;
+        settled = true;
+        resolve(val);
+      };
+      const img = new Image();
+      const timer = setTimeout(() => done(null), 12000);
+      img.onload = () => {
+        clearTimeout(timer);
+        try {
+          canvas.width = img.naturalWidth || img.width || 800;
+          canvas.height = img.naturalHeight || img.height || 600;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return done(null);
+          if (!outPng) {
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+          }
+          ctx.drawImage(img, 0, 0);
+          done(outPng ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.92));
+        } catch (_) {
+          done(null);
+        }
+      };
+      img.onerror = () => {
+        clearTimeout(timer);
+        done(null);
+      };
+      img.src = objectUrl;
+    });
+  } catch (_) {
+    return null;
+  } finally {
+    if (bitmap && typeof bitmap.close === 'function') {
+      try { bitmap.close(); } catch (_) {}
+    }
+    if (objectUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      try { URL.revokeObjectURL(objectUrl); } catch (_) {}
+    }
+  }
+}
+
+/**
+ * تحويل رابط صورة (Data URL / Blob / URL / مسار محلي) إلى Data URL بصيغة JPEG/PNG سليمة دون تسريب WebP أو صور ملوثة CORS
+ */
+async function fetchImageAsBase64(url) {
+  if (!url || typeof url !== 'string' || typeof document === 'undefined') {
+    return null;
+  }
+
+  const prefersPng = /\.png(\?|#|$)/i.test(url) || /^data:image\/(?:png|svg\+xml)/i.test(url);
+
+  // 1. المحاولة الأساسية عبر fetch -> Blob -> createImageBitmap/Canvas (تتجاوز تعارض crossOrigin في كاش Service Worker وتضمن تطابق البايتات)
+  if (typeof fetch === 'function') {
+    const fetchAttempts = url.startsWith('data:') || url.startsWith('blob:')
+      ? [{}]
+      : [
+          { credentials: 'same-origin', cache: 'no-store' },
+          { mode: 'cors', cache: 'no-store' },
+          {}
+        ];
+
+    for (const opts of fetchAttempts) {
+      try {
+        const resp = await fetch(url, opts);
+        if (!resp || !resp.ok) continue;
+        const blob = await resp.blob();
+        if (!blob || blob.size < 16) continue;
+        const converted = await convertBlobToCanvasDataUrl(blob, prefersPng);
+        if (converted && /^data:image\/(?:png|jpeg|jpg|gif);base64,/i.test(converted)) {
+          return converted;
+        }
+      } catch (_) {
+        // التجربة بالخيار التالي
+      }
+    }
+  }
+
+  // 2. مسار احتياطي عبر Image + Canvas
+  if (typeof Image === 'undefined') return null;
+  return await new Promise((resolve) => {
     let settled = false;
     const finish = (val) => {
       if (settled) return;
@@ -184,7 +311,7 @@ function fetchImageAsBase64(url) {
       if (!url.startsWith('data:') && !url.startsWith('blob:')) {
         img.crossOrigin = 'anonymous';
       }
-      const timer = setTimeout(() => finish(null), 6000);
+      const timer = setTimeout(() => finish(null), 12000);
       img.onload = () => {
         clearTimeout(timer);
         try {
@@ -193,8 +320,6 @@ function fetchImageAsBase64(url) {
           canvas.height = img.naturalHeight || img.height || 600;
           const ctx = canvas.getContext('2d');
           if (!ctx) return finish(null);
-          const prefersPng = /\.png(\?|#|$)/i.test(url) ||
-            /^data:image\/(?:png|svg\+xml)/i.test(url);
           if (!prefersPng) {
             ctx.fillStyle = '#FFFFFF';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -202,9 +327,9 @@ function fetchImageAsBase64(url) {
           ctx.drawImage(img, 0, 0);
           const dataUrl = prefersPng
             ? canvas.toDataURL('image/png')
-            : canvas.toDataURL('image/jpeg', 0.93);
+            : canvas.toDataURL('image/jpeg', 0.92);
           finish(dataUrl);
-        } catch (e) {
+        } catch (_) {
           finish(null);
         }
       };
@@ -213,15 +338,16 @@ function fetchImageAsBase64(url) {
         finish(null);
       };
       img.src = url;
-    } catch (e) {
+    } catch (_) {
       finish(null);
     }
   });
 }
 
 /**
- * تجهيز كائن الصورة المتوافق تماماً مع مكتبة pptxgenjs ومع كل إصدارات Microsoft PowerPoint
- * (يحوّل WebP وSVG تلقائياً إلى JPEG/PNG في المتصفح لأن بعض إصدارات PowerPoint المكتبية لا تدعم WebP)
+ * تجهيز كائن الصورة المتوافق تماماً مع مكتبة pptxgenjs ومع معايير OOXML في Microsoft PowerPoint:
+ * - يتحقق من البصمة السحرية الفعلية للصورة (PNG/JPEG/GIF/WebP)
+ * - يحوّل WebP وSVG وروابط R2/API إلى JPEG/PNG ولا يسمح أبداً بتمرير WebP أو SVG خام إلى pptxgenjs
  */
 async function preparePptxImage(src) {
   if (!src || typeof src !== 'string') return null;
@@ -235,46 +361,53 @@ async function preparePptxImage(src) {
     const b64Body = trimmed.slice(b64MarkerIdx + 7).replace(/[\r\n\s]/g, '');
     if (b64Body.length < 16) return null;
 
-    let clean = trimmed.startsWith('data:') ? trimmed : `data:${trimmed}`;
-    if (!clean.toLowerCase().includes('image/')) {
-      clean = `data:image/jpeg;base64,${b64Body}`;
-    }
+    const detectedMime = detectBase64ImageMime(b64Body);
+    const headerMatch = trimmed.match(/^data:(image\/[a-z0-9.+\-]+);/i);
+    const declaredMime = headerMatch ? headerMatch[1].toLowerCase() : null;
+    const effectiveMime = detectedMime || declaredMime || 'image/jpeg';
+    const normalizedDataUrl = `data:${effectiveMime};base64,${b64Body}`;
 
-    const isWebpOrSvg = /^data:image\/(?:webp|svg\+xml)/i.test(clean);
-    if (isWebpOrSvg && typeof document !== 'undefined') {
-      const converted = await fetchImageAsBase64(clean);
-      if (converted && converted.toLowerCase().includes('base64,')) {
-        return { data: converted };
+    const isSafePowerPointMime = /^image\/(?:jpeg|jpg|png|gif)$/i.test(effectiveMime);
+    if (!isSafePowerPointMime) {
+      if (typeof document !== 'undefined') {
+        const converted = await fetchImageAsBase64(normalizedDataUrl);
+        if (converted && /^data:image\/(?:jpeg|jpg|png|gif);base64,/i.test(converted)) {
+          return { data: converted };
+        }
       }
-      if (/^data:image\/svg\+xml/i.test(clean)) {
-        return null;
-      }
+      // عدم تسريب WebP أو SVG خام إلى pptxgenjs لأن PowerPoint المكتبي يرفض حزمة OPC بدون ContentType مطابق
+      return null;
     }
-    return { data: clean };
+    return { data: normalizedDataUrl };
   }
 
   if (trimmed.length > 100 && /^[A-Za-z0-9+/=_\-\r\n\s]+$/.test(trimmed)) {
     const raw = trimmed.replace(/[\r\n\s]/g, '');
-    let mime = 'image/jpeg';
-    if (raw.startsWith('iVBORw0KGgo')) mime = 'image/png';
-    else if (raw.startsWith('R0lGOD')) mime = 'image/gif';
-    else if (raw.startsWith('UklGR')) mime = 'image/webp';
+    const mime = detectBase64ImageMime(raw) || 'image/jpeg';
     const dataUrl = `data:${mime};base64,${raw}`;
-    if (mime === 'image/webp' && typeof document !== 'undefined') {
-      const converted = await fetchImageAsBase64(dataUrl);
-      if (converted && converted.toLowerCase().includes('base64,')) {
-        return { data: converted };
+    if (!/^image\/(?:jpeg|jpg|png|gif)$/i.test(mime)) {
+      if (typeof document !== 'undefined') {
+        const converted = await fetchImageAsBase64(dataUrl);
+        if (converted && /^data:image\/(?:jpeg|jpg|png|gif);base64,/i.test(converted)) {
+          return { data: converted };
+        }
       }
+      return null;
     }
     return { data: dataUrl };
   }
 
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('blob:') || trimmed.startsWith('/')) {
     const base64Data = await fetchImageAsBase64(trimmed);
-    if (base64Data && base64Data.toLowerCase().includes('base64,')) {
+    if (base64Data && /^data:image\/(?:jpeg|jpg|png|gif);base64,/i.test(base64Data)) {
       return { data: base64Data };
     }
-    if ((trimmed.startsWith('http://') || trimmed.startsWith('https://')) && !/\.(?:webp|svg)(\?|#|$)/i.test(trimmed)) {
+    // خارج المتصفح فقط يمكن تمرير روابط HTTPS ذات امتداد صورة صريح متوافق
+    if (
+      typeof document === 'undefined' &&
+      (trimmed.startsWith('http://') || trimmed.startsWith('https://')) &&
+      /\.(?:jpe?g|png|gif)(\?|#|$)/i.test(trimmed)
+    ) {
       return { path: trimmed };
     }
   }
@@ -512,7 +645,7 @@ export async function buildAuditPptx16x9Presentation(auditData = currentAudit, b
     x: MX, y: sumCardY, w: CW, h: sumCardH, rectRadius: 0.07, fill: { color: C_A4.WHITE }, line: { color: C_A4.SLATE_300, width: 0.95 }
   });
   s1.addShape(pres.ShapeType.rect, {
-    x: MX + 0.02, y: sumCardY, w: CW - 0.04, h: 0.05, fill: { color: C_A4.SLATE_900 }, line: { color: C_A4.SLATE_900, width: 0 }
+    x: MX + 0.02, y: sumCardY, w: CW - 0.04, h: 0.05, fill: { color: C_A4.SLATE_900 }, line: { type: 'none' }
   });
   const sInnerR = rightEdge - 0.16;
   s1.addText([
@@ -546,7 +679,7 @@ export async function buildAuditPptx16x9Presentation(auditData = currentAudit, b
       items.forEach((pt, idx) => {
         const slotH = Number(((weights[idx] / totW) * usableH).toFixed(3));
         s1.addShape(pres.ShapeType.roundRect, {
-          x: colR - bw, y: curY + 0.02, w: bw, h: bh, rectRadius: 0.045, fill: { color: C_A4.SLATE_900 }, line: { color: C_A4.SLATE_900, width: 0 }
+          x: colR - bw, y: curY + 0.02, w: bw, h: bh, rectRadius: 0.045, fill: { color: C_A4.SLATE_900 }, line: { type: 'none' }
         });
         s1.addText(String(startNum + idx), {
           x: colR - bw, y: curY + 0.02, w: bw, h: bh, fontFace: PPTX_FONT_A4, fontSize: 7.4, bold: true, color: C_A4.AMBER_400, align: 'center', valign: 'middle', inset: 0, wrap: false, lang: 'en-US', rtlMode: false
@@ -692,7 +825,7 @@ export async function buildAuditPptx16x9Presentation(auditData = currentAudit, b
     const cleanTitle = sanitizeSectionTitle(sec.title || `القسم ${idx + 1}`, idx);
     const bW = 0.36;
     const bH = 0.28;
-    slide.addShape(pres.ShapeType.roundRect, { x: rightEdge - innerPad - bW, y: sCardY + 0.08, w: bW, h: bH, rectRadius: 0.05, fill: { color: C_A4.SLATE_900 }, line: { color: C_A4.SLATE_900, width: 0 } });
+    slide.addShape(pres.ShapeType.roundRect, { x: rightEdge - innerPad - bW, y: sCardY + 0.08, w: bW, h: bH, rectRadius: 0.05, fill: { color: C_A4.SLATE_900 }, line: { type: 'none' } });
     slide.addText(String(idx + 1), { x: rightEdge - innerPad - bW, y: sCardY + 0.08, w: bW, h: bH, fontFace: PPTX_FONT_A4, fontSize: 9.2, bold: true, color: C_A4.AMBER_400, align: 'center', valign: 'middle', inset: 0, wrap: false, lang: 'en-US', rtlMode: false });
     slide.addText(buildBidiRunsA4(cleanTitle, { fontSize: 11.4, bold: true, color: C_A4.SLATE_900 }), { x: MX + innerPad + 0.42, y: sCardY + 0.07, w: CW - innerPad * 2 - 0.84, h: 0.30, align: 'center', valign: 'middle', inset: 0, rtlMode: true });
 
@@ -931,6 +1064,7 @@ export function stabilizeBidiForPptx(str) {
   clean = clean
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g, '')
     .replace(/↳/g, ' ')
+    .replace(/\(\(\s*([A-Za-z0-9][^()]*?)\s*\)\s+([^()]+?)\)/g, '($1 $2)')
     .replace(/\s{2,}/g, ' ')
     .trim();
   return clean;
@@ -1057,6 +1191,34 @@ function isValidXmlText(xmlText) {
   }
 }
 
+function escapeXmlTextSafe(val) {
+  return String(val ?? '')
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '')
+    .replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function detectImageExtensionFromBytes(bytes) {
+  if (!bytes || bytes.length < 12) return null;
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    return { ext: 'png', mime: 'image/png' };
+  }
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return { ext: 'jpg', mime: 'image/jpeg' };
+  }
+  if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) {
+    return { ext: 'gif', mime: 'image/gif' };
+  }
+  if (
+    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+  ) {
+    return { ext: 'webp', mime: 'image/webp' };
+  }
+  return null;
+}
+
 export async function sanitizeA4PptxZipBuffer(rawBuffer) {
   const zip = await JSZip.loadAsync(rawBuffer);
 
@@ -1065,6 +1227,7 @@ export async function sanitizeA4PptxZipBuffer(rawBuffer) {
   if (themeFile) {
     const origThemeXml = await themeFile.async('string');
     const updatedThemeXml = origThemeXml
+      .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '')
       .replace(/<a:font script="Arab" typeface="(?:Times New Roman|Arial)"\s*\/>/g, '<a:font script="Arab" typeface="Cairo"/>')
       .replace(/(<a:majorFont>[\s\S]*?)<a:cs typeface=""\s*\/>/g, '$1<a:cs typeface="Cairo"/>')
       .replace(/(<a:minorFont>[\s\S]*?)<a:cs typeface=""\s*\/>/g, '$1<a:cs typeface="Cairo"/>');
@@ -1073,7 +1236,31 @@ export async function sanitizeA4PptxZipBuffer(rawBuffer) {
     }
   }
 
-  // 2. إصلاح كل شريحة من الشرائح داخل ppt/slides/slide*.xml بأمان تام على وسوم <a:pPr>
+  // 2. ترميز حقول <Company> وغيرها في docProps/app.xml وdocProps/core.xml لمنع كسر XML عند وجود & أو < أو >
+  const appPropsFile = zip.file('docProps/app.xml');
+  if (appPropsFile) {
+    const origAppXml = await appPropsFile.async('string');
+    const safeAppXml = origAppXml
+      .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '')
+      .replace(/<Company>([\s\S]*?)<\/Company>/g, (_, inner) => `<Company>${escapeXmlTextSafe(inner)}</Company>`);
+    if (isValidXmlText(safeAppXml)) {
+      zip.file('docProps/app.xml', safeAppXml);
+    }
+  }
+
+  const corePropsFile = zip.file('docProps/core.xml');
+  if (corePropsFile) {
+    const origCoreXml = await corePropsFile.async('string');
+    const safeCoreXml = origCoreXml.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '');
+    if (isValidXmlText(safeCoreXml)) {
+      zip.file('docProps/core.xml', safeCoreXml);
+    }
+  }
+
+  // 3. إصلاح كل شريحة من الشرائح داخل ppt/slides/slide*.xml:
+  // - إزالة محارف التحكم و U+2066..U+2069 ووسوم <a:ln></a:ln> الفارغة
+  // - إزالة تكرار <a:pPr> وإلزام rtl="1" لأي فقرة تحتوي عربية + ضبط lang="ar-SA" في endParaRPr
+  // - إعادة ترقيم <p:cNvPr id="..."/> بشكل فريد متسلسل داخل كل شريحة لمنع تعارض الجداول مع الأشكال (Slide 2)
   const slidePaths = Object.keys(zip.files)
     .filter(p => /^ppt\/slides\/slide\d+\.xml$/i.test(p))
     .sort((a, b) => {
@@ -1084,7 +1271,9 @@ export async function sanitizeA4PptxZipBuffer(rawBuffer) {
 
   for (const slidePath of slidePaths) {
     const origXml = await zip.file(slidePath).async('string');
-    let xml = origXml.replace(/[\u2066-\u2069]/g, '');
+    let xml = origXml
+      .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\u2066-\u2069]/g, '')
+      .replace(/<a:ln(?:\s[^>]*)?>\s*<\/a:ln>/g, '');
 
     xml = xml.replace(/<a:p(?:\s[^>]*)?>([\s\S]*?)<\/a:p>/g, (fullPara, inner) => {
       const openTagEnd = fullPara.indexOf('>') + 1;
@@ -1092,7 +1281,7 @@ export async function sanitizeA4PptxZipBuffer(rawBuffer) {
       let firstPpr = null;
       let isRtlPara = false;
 
-      // مطابقة كاملة لوسم <a:pPr> سواء كان مغلقاً ذاتياً أو يحتوي على وسوم فرعية ذاتية الإغلاق مثل <a:buNone/> و<a:spcPct/>
+      // مطابقة كاملة لوسم <a:pPr> سواء كان مغلقاً ذاتياً أو يحتوي على وسوم فرعية ذاتية الإغلاق
       const withoutAllPpr = inner.replace(/<a:pPr\b(?:"[^"]*"|'[^']*'|[^'">])*(?:\/>|>[\s\S]*?<\/a:pPr>)/g, (pprTag) => {
         if (firstPpr === null) {
           firstPpr = pprTag;
@@ -1101,12 +1290,31 @@ export async function sanitizeA4PptxZipBuffer(rawBuffer) {
         return '';
       });
 
+      const paraHasArabic = /[\u0600-\u06FF]/.test(withoutAllPpr);
+      if (firstPpr && paraHasArabic && !isRtlPara) {
+        if (/\brtl="0"/.test(firstPpr)) {
+          firstPpr = firstPpr.replace(/\brtl="0"/, 'rtl="1"');
+        } else {
+          firstPpr = firstPpr.replace(/^<a:pPr\b/, '<a:pPr rtl="1"');
+        }
+        isRtlPara = true;
+      }
+
       const rebuiltInner = firstPpr ? `${firstPpr}${withoutAllPpr}` : withoutAllPpr;
       const finalInner = isRtlPara
         ? rebuiltInner.replace(/<a:endParaRPr\b([^>]*?)lang="en-US"/g, '<a:endParaRPr$1lang="ar-SA"')
         : rebuiltInner;
 
       return `${openTag}${finalInner}</a:p>`;
+    });
+
+    let nextShapeId = 1;
+    xml = xml.replace(/<p:cNvPr\b([^>]*?)(\/?)>/g, (_, attrs, slash) => {
+      const idStr = String(nextShapeId++);
+      const fixedAttrs = /\bid="/.test(attrs)
+        ? attrs.replace(/\bid="[^"]*"/, `id="${idStr}"`)
+        : ` id="${idStr}"${attrs}`;
+      return `<p:cNvPr${fixedAttrs}${slash}>`;
     });
 
     if (isValidXmlText(xml)) {
@@ -1117,14 +1325,40 @@ export async function sanitizeA4PptxZipBuffer(rawBuffer) {
     }
   }
 
-  // 3. إزالة أي إعلان Override يشير إلى جزء غير موجود فعلياً داخل الأرشيف لضمان توافق OPC الصارم
+  // 4. فحص ملفات الوسائط والتأكد من وجود إعلانات OPC Default وOverride سليمة في [Content_Types].xml
+  const mediaExtsPresent = new Map();
+  const mediaPaths = Object.keys(zip.files).filter(p => /^ppt\/media\/[^/]+$/i.test(p) && !zip.files[p].dir);
+  for (const mp of mediaPaths) {
+    const extMatch = mp.match(/\.([a-z0-9]+)$/i);
+    const ext = extMatch ? extMatch[1].toLowerCase() : '';
+    const bytes = await zip.file(mp).async('uint8array');
+    const detected = detectImageExtensionFromBytes(bytes);
+    if (ext) {
+      const fallbackMime = ext === 'png'
+        ? 'image/png'
+        : (ext === 'gif' ? 'image/gif' : (ext === 'webp' ? 'image/webp' : 'image/jpeg'));
+      mediaExtsPresent.set(ext, detected?.mime || fallbackMime);
+    }
+  }
+
   const ctFile = zip.file('[Content_Types].xml');
   if (ctFile) {
     const origCt = await ctFile.async('string');
-    const updatedCt = origCt.replace(/<Override\s+[^>]*PartName="([^"]+)"[^>]*\/>\s*/g, (tag, partName) => {
+    let updatedCt = origCt.replace(/<Override\s+[^>]*PartName="([^"]+)"[^>]*\/>\s*/g, (tag, partName) => {
       const normalized = String(partName || '').replace(/^\/+/, '');
       return normalized && zip.file(normalized) ? tag : '';
     });
+
+    for (const [ext, mime] of mediaExtsPresent.entries()) {
+      const hasDefault = new RegExp(`<Default\\s+[^>]*Extension="${ext}"`, 'i').test(updatedCt);
+      if (!hasDefault) {
+        updatedCt = updatedCt.replace(
+          /<Types\b([^>]*)>/,
+          `<Types$1><Default Extension="${ext}" ContentType="${mime}"/>`
+        );
+      }
+    }
+
     if (isValidXmlText(updatedCt)) {
       zip.file('[Content_Types].xml', updatedCt);
     }
@@ -2181,7 +2415,7 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
     w: A4_CONTENT_W - 0.04,
     h: 0.06,
     fill: { color: C_A4.SLATE_900 },
-    line: { color: C_A4.SLATE_900, width: 0 }
+    line: { type: 'none' }
   });
 
   const innerR = A4_MX + A4_CONTENT_W - 0.20;
@@ -2192,7 +2426,7 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
     h: 0.26,
     rectRadius: 0.06,
     fill: { color: C_A4.SLATE_900 },
-    line: { color: C_A4.SLATE_900, width: 0 }
+    line: { type: 'none' }
   });
   s1.addText('★', {
     x: innerR - 0.26,
@@ -2303,7 +2537,7 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
           h: badgeH,
           rectRadius: 0.05,
           fill: { color: C_A4.SLATE_900 },
-          line: { color: C_A4.SLATE_900, width: 0 }
+          line: { type: 'none' }
         });
         s1.addText(numStr, {
           x: colRightX - badgeW,
@@ -2840,7 +3074,7 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
       h: badgeH,
       rectRadius: 0.06,
       fill: { color: C_A4.SLATE_900 },
-      line: { color: C_A4.SLATE_900, width: 0 }
+      line: { type: 'none' }
     });
     slide.addText(String(idx + 1), {
       x: cardRight - innerPad - badgeW,
