@@ -1,12 +1,13 @@
 /**
  * SAMX-VM Core Data & State Store
- * Version: 1.7.10
+ * Version: 1.8.0
  * Architecture: IndexedDB-First + Memory Cache + R2 Cloud Sync
  */
 
-export const APP_VERSION = '1.7.10';
+export const APP_VERSION = '1.8.0';
 
 import { ALSHIAK_LOGO_BASE64 } from './logo.js';
+export { ALSHIAK_LOGO_BASE64 };
 import { analyzeTourWithAI } from './smartAuditor.js';
 import {
   openDatabase,
@@ -65,11 +66,11 @@ export const DEFAULT_STATUS_SUB_OPTIONS = {
   ]
 };
 
-// الهوية البصرية وشعار الشركة الافتراضي
+// الهوية البصرية الافتراضية المحايدة (White-Label Neutral Default)
 export const DEFAULT_BRANDING = {
-  companyName: 'الشياكة',
+  companyName: 'SAMX-VM',
   companySubtitle: 'العرض المرئي والتنسيق التجاري',
-  logoData: ALSHIAK_LOGO_BASE64, // الشعار الرسمي لشركة الشياكة (الشياكة alshiak)
+  logoData: '', // فارغ افتراضياً؛ يتم استخدام شارة SAMX-VM المحايدة حتى يرفع المستخدم شعاره
   footerDisclaimer: 'تقرير تدقيق معتمد صادر من منصة العرض المرئي الميداني SAMX-VM • سري وخاص بإدارة المعارض',
   showFooterCompliance: true // التحكم في ظهور عبارة الاعتماد السفلية
 };
@@ -1248,7 +1249,7 @@ export function getBrandingSettings() {
       return {
         companyName: (parsed.companyName && parsed.companyName.trim()) || DEFAULT_BRANDING.companyName,
         companySubtitle: subtitle || DEFAULT_BRANDING.companySubtitle,
-        logoData: (parsed.logoData && parsed.logoData.trim()) || ALSHIAK_LOGO_BASE64,
+        logoData: (parsed.logoData && parsed.logoData.trim()) ? parsed.logoData.trim() : DEFAULT_BRANDING.logoData,
         footerDisclaimer: parsed.footerDisclaimer !== undefined ? parsed.footerDisclaimer : DEFAULT_BRANDING.footerDisclaimer,
         showFooterCompliance: parsed.showFooterCompliance !== undefined ? Boolean(parsed.showFooterCompliance) : DEFAULT_BRANDING.showFooterCompliance
       };

@@ -1,6 +1,6 @@
 /**
  * SAMX-VM Main Controller & Boot Layer
- * Version: 1.7.10
+ * Version: 1.8.0
  * Architecture: ES Modules Coordinator
  */
 
@@ -132,10 +132,70 @@ import * as samxApi from './api.js';
 import { exportAuditToPptx, exportAuditToPptxA4 } from './pptxExport.js';
 import { exportAuditToPdf, exportBulkMonthlyAuditPdf, exportBulkSelectedJson } from './pdfExport.js';
 
+// ==================== تبديل الوضع الداكن / الفاتح (Calm Dark / Light Switch - v1.8.0) ====================
+const UI_THEME_STORAGE_KEY = 'samx_ui_theme';
+
+function syncThemeToggleControls(isLight) {
+  const headerBtn = document.getElementById('btn-header-theme-toggle');
+  const headerIcon = document.getElementById('header-theme-icon');
+  const headerLabel = document.getElementById('header-theme-label');
+  if (headerIcon) headerIcon.textContent = isLight ? '🌙' : '☀️';
+  if (headerLabel) headerLabel.textContent = isLight ? 'داكن' : 'فاتح';
+  if (headerBtn) {
+    headerBtn.setAttribute('aria-pressed', String(isLight));
+    headerBtn.title = isLight ? 'التبديل إلى الوضع الداكن الهادئ' : 'التبديل إلى الوضع الفاتح';
+  }
+
+  const settingsStatus = document.getElementById('settings-theme-status');
+  const settingsIcon = document.getElementById('settings-theme-icon');
+  const settingsBtnText = document.getElementById('settings-theme-btn-text');
+  const settingsBtn = document.getElementById('btn-settings-theme-toggle');
+  if (settingsStatus) settingsStatus.textContent = isLight ? 'الوضع الفاتح' : 'الوضع الداكن';
+  if (settingsIcon) settingsIcon.textContent = isLight ? '🌙' : '☀️';
+  if (settingsBtnText) settingsBtnText.textContent = isLight ? 'التبديل إلى الوضع الداكن الهادئ' : 'التبديل إلى الوضع الفاتح';
+  if (settingsBtn) settingsBtn.setAttribute('aria-pressed', String(isLight));
+
+  const metaTheme = document.getElementById('meta-theme-color') || document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) {
+    metaTheme.setAttribute('content', isLight ? '#f1f5f9' : '#0b0f19');
+  }
+}
+
+export function initUiTheme() {
+  try {
+    const saved = localStorage.getItem(UI_THEME_STORAGE_KEY);
+    const theme = saved === 'light' ? 'light' : 'dark';
+    const isLight = theme === 'light';
+    document.documentElement.classList.toggle('light', isLight);
+    syncThemeToggleControls(isLight);
+    return theme;
+  } catch (err) {
+    console.warn('initUiTheme error:', err);
+    return 'dark';
+  }
+}
+
+export function toggleUiTheme() {
+  try {
+    const isCurrentlyLight = document.documentElement.classList.contains('light');
+    const nextTheme = isCurrentlyLight ? 'dark' : 'light';
+    const nextIsLight = nextTheme === 'light';
+    document.documentElement.classList.toggle('light', nextIsLight);
+    try {
+      localStorage.setItem(UI_THEME_STORAGE_KEY, nextTheme);
+    } catch (_) {}
+    syncThemeToggleControls(nextIsLight);
+    return nextTheme;
+  } catch (err) {
+    console.error('toggleUiTheme error:', err);
+    return 'dark';
+  }
+}
+
 // توقيت فتح آخر نافذة لمنع ارتداد النقرات أو الإغلاق التلقائي العرضي
 let lastModalOpenTime = 0;
 
-// دوال مركزية موحدة ومحصنة لفتح وإغلاق النوافذ المنبثقة
+// دوال مركزية موحدة ومحصنة لفتح وإغلاق النوافذ المنبثقة وفق خريطة الطبقات (z-index Scale)
 export function showModal(modalId) {
   try {
     const modal = typeof modalId === 'string' ? document.getElementById(modalId) : modalId;
@@ -143,6 +203,10 @@ export function showModal(modalId) {
       console.warn('showModal: element missing:', modalId);
       return;
     }
+    const resolvedId = typeof modalId === 'string' ? modalId : (modal && modal.id ? modal.id : '');
+    const isOverlayModal = resolvedId === 'annotator-modal' || resolvedId === 'image-lightbox';
+    const zLayer = isOverlayModal ? 'var(--z-overlay)' : 'var(--z-modal)';
+
     lastModalOpenTime = Date.now();
     modal.classList.remove('hidden');
     modal.style.display = 'flex';
@@ -154,7 +218,7 @@ export function showModal(modalId) {
     modal.style.bottom = '0px';
     modal.style.width = '100vw';
     modal.style.height = '100vh';
-    modal.style.zIndex = '99999';
+    modal.style.zIndex = zLayer;
     modal.style.visibility = 'visible';
     modal.style.opacity = '1';
     modal.style.pointerEvents = 'auto';
@@ -730,8 +794,7 @@ export function lockOrLogoutSession() {
   clearActiveAuthSession();
   syncUserHeaderUI(null);
 
-  const modal = document.getElementById('user-settings-modal');
-  if (modal) modal.style.display = 'none';
+  hideModal('user-settings-modal');
 
   const splash = document.getElementById('samx-splash');
   if (splash) {
@@ -821,19 +884,20 @@ export function openUserSettingsModal() {
     }
   }
 
-  modal.style.display = 'flex';
+  syncThemeToggleControls(document.documentElement.classList.contains('light'));
+  showModal('user-settings-modal');
   if (window.lucide && typeof window.lucide.createIcons === 'function') {
     try { window.lucide.createIcons(); } catch(e){}
   }
 }
 
 export function closeUserSettingsModal() {
-  const modal = document.getElementById('user-settings-modal');
-  if (modal) modal.style.display = 'none';
+  hideModal('user-settings-modal');
 }
 
 // تشغيل التطبيق بحصانة تامة ودعم لكافة حالات الجاهزية
 export async function bootApp() {
+  try { initUiTheme(); } catch(e) {}
   try { initSplashScreen(); } catch(e) {}
 
   // 0. تهيئة محرك التخزين الفائق IndexedDB وهجرة وتنظيف مساحة التخزين المحلي فوراً
@@ -3930,26 +3994,8 @@ export function openSmartAuditorModal() {
   try {
     lastModalOpenTime = Date.now();
 
-    // 0. ضمان إظهار النافذة وتطبيق أقصى z-index و display: flex بشكل قطعي وفوري
-    const modal = document.getElementById('smart-auditor-modal');
-    if (modal) {
-      modal.classList.remove('hidden');
-      modal.style.display = 'flex';
-      modal.style.setProperty('display', 'flex', 'important');
-      modal.style.position = 'fixed';
-      modal.style.top = '0px';
-      modal.style.left = '0px';
-      modal.style.right = '0px';
-      modal.style.bottom = '0px';
-      modal.style.width = '100vw';
-      modal.style.height = '100vh';
-      modal.style.zIndex = '99999';
-      modal.style.setProperty('z-index', '99999', 'important');
-      modal.style.visibility = 'visible';
-      modal.style.opacity = '1';
-      modal.style.pointerEvents = 'auto';
-      modal.removeAttribute('aria-hidden');
-    }
+    // 0. ضمان إظهار النافذة وتطبيق طبقة z-index القياسية (var(--z-modal)) بشكل فوري
+    showModal('smart-auditor-modal');
 
     // استدعاء محرك التدقيق الذكي من smartAuditor.js
     tempAuditorAnalysis = (typeof analyzeTourWithAI === 'function')
@@ -5002,6 +5048,8 @@ if (typeof window !== 'undefined') {
   window.setupTextAutocorrectListeners = setupTextAutocorrectListeners;
   window.analyzeSectionSemantics = analyzeSectionSemantics;
 
+  window.initUiTheme = initUiTheme;
+  window.toggleUiTheme = toggleUiTheme;
   window.bootApp = bootApp;
 }
 

@@ -1,6 +1,6 @@
 /**
  * SAMX-VM UI Renderers Layer
- * Version: 1.7.10
+ * Version: 1.8.0
  * Architecture: Decoupled UI Rendering Routines + Smart Semantic Engine
  */
 
@@ -1273,7 +1273,7 @@ export function updateKPIs() {
 
 // مزامنة عروض تفاصيل المعرض في الهيدر والتقرير المطبوع وشريط سياق الجوال
 export function syncQuickDisplays() {
-  const branchDisplay = sanitizeCorporateText(currentAudit.branchName, 'فرع المعرض العام');
+  const branchDisplay = sanitizeCorporateText(currentAudit.branchName, 'اسم المعرض');
   const auditorDisplay = sanitizeCorporateText(currentAudit.auditorName, 'أخصائي العرض المرئي');
 
   const quickStore = document.getElementById('quick-store-name');
@@ -1409,17 +1409,23 @@ export function syncBrandingUI() {
     headerSubtitle.innerText = branding.companySubtitle || 'العرض المرئي والتنسيق التجاري';
   }
 
-  // 3. الشعار الرسمي الموسط في الترويسة
-  const printLogoImg = document.getElementById('print-header-logo-img');
+  // 3. الشعار الرسمي الموسط في الترويسة (أو شارة SAMX-VM المحايدة إذا كان الشعار فارغاً)
   const logoContainer = document.getElementById('print-header-logo-container');
-  const safeLogoUrl = safeImgSrc(branding.logoData, '/assets/alshiak_logo_2x.png');
-  if (printLogoImg) {
-    printLogoImg.src = safeLogoUrl;
-    printLogoImg.alt = branding.companyName || 'الشعار الرسمي';
-  } else if (logoContainer) {
-    logoContainer.innerHTML = `
-      <img id="print-header-logo-img" src="${escapeHtml(safeLogoUrl)}" alt="${escapeHtml(branding.companyName || 'الشعار الرسمي')}" class="max-h-12 max-w-[210px] w-auto h-auto object-contain drop-shadow-sm" />
-    `;
+  const safeLogoUrl = safeImgSrc(branding.logoData, '');
+  if (logoContainer) {
+    if (safeLogoUrl) {
+      logoContainer.innerHTML = `
+        <img id="print-header-logo-img" src="${escapeHtml(safeLogoUrl)}" alt="${escapeHtml(branding.companyName || 'SAMX-VM')}" class="max-h-12 max-w-[210px] w-auto h-auto object-contain drop-shadow-sm" />
+      `;
+    } else {
+      const badgeTitle = branding.companyName || 'SAMX-VM';
+      logoContainer.innerHTML = `
+        <div id="print-header-logo-fallback" class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900 text-amber-400 border border-slate-800 shadow-xs">
+          <span class="w-7 h-7 rounded-lg bg-amber-500 text-slate-950 font-black text-xs inline-flex items-center justify-center tracking-tighter">SX</span>
+          <span class="font-black text-sm tracking-wider text-white">${escapeHtml(badgeTitle)}</span>
+        </div>
+      `;
+    }
   }
 
   // 4. التذييل والملاحظات القانونية الرسمية مع التحكم بخيار الإظهار/الإخفاء وتثبيته أسفل آخر صفحة محتوى

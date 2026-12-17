@@ -11,7 +11,19 @@
 
   <!-- PWA Web App Manifest & Standalone App Capabilities -->
   <link rel="manifest" href="./manifest.json">
-  <meta name="theme-color" content="#0b0f19">
+  <meta name="theme-color" id="meta-theme-color" content="#0b0f19">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('samx_ui_theme');
+        if (saved === 'light') {
+          document.documentElement.classList.add('light');
+          var meta = document.getElementById('meta-theme-color');
+          if (meta) meta.setAttribute('content', '#f1f5f9');
+        }
+      } catch (e) {}
+    })();
+  </script>
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -65,11 +77,78 @@
   </script>
 
   <style>
+    /* ==================== منظومة رموز التصميم القياسية (W3C Design Tokens + WCAG 2.2 AA - v1.8.0) ==================== */
+    :root {
+      color-scheme: dark;
+
+      /* السطوح والخلفيات - الوضع الداكن الهادئ (Calm Dark Default) */
+      --surface-base: #060a12;
+      --surface-card: #0b1120;
+      --surface-elevated: #11192e;
+      --surface-subtle: #1e293b;
+      --surface-overlay: rgba(2, 6, 23, 0.84);
+
+      /* النصوص والحدود (تباين >= 4.5:1 للنصوص و >= 3:1 للعناصر التفاعلية) */
+      --text-primary: #f1f5f9;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+      --border-subtle: #1e293b;
+      --border-strong: #475569;
+
+      /* فصل لون الهوية عن الدلالات التشغيلية */
+      --brand-accent: #f59e0b;
+      --brand-accent-soft: rgba(245, 158, 11, 0.14);
+      --status-resolved: #10b981;
+      --status-followup: #f59e0b;
+      --status-action: #f43f5e;
+
+      /* معايير اللمس والوصول والـ RTL */
+      --touch-min: 44px;
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+
+      /* خريطة الطبقات المنضبطة (Disciplined z-index Scale) */
+      --z-base: 10;
+      --z-sticky: 30;
+      --z-nav: 40;
+      --z-dropdown: 50;
+      --z-sheet: 60;
+      --z-modal: 70;
+      --z-overlay: 80;
+      --z-splash: 90;
+      --z-toast: 100;
+    }
+
+    html.light {
+      color-scheme: light;
+
+      /* السطوح والخلفيات - الوضع الفاتح الهادئ (Calm Light) */
+      --surface-base: #f1f5f9;
+      --surface-card: #ffffff;
+      --surface-elevated: #f8fafc;
+      --surface-subtle: #e2e8f0;
+      --surface-overlay: rgba(15, 23, 42, 0.56);
+
+      /* النصوص والحدود بتباين WCAG 2.2 AA */
+      --text-primary: #0f172a;
+      --text-secondary: #334155;
+      --text-muted: #475569;
+      --border-subtle: #cbd5e1;
+      --border-strong: #64748b;
+
+      /* لون الهوية والدلالات التشغيلية للوضع الفاتح */
+      --brand-accent: #b45309;
+      --brand-accent-soft: rgba(180, 83, 9, 0.12);
+      --status-resolved: #047857;
+      --status-followup: #b45309;
+      --status-action: #be123c;
+    }
+
     /* ==================== قفل الإزاحة الأفقية الكلية (Global RTL Viewport Lock) ==================== */
     html, body {
       width: 100%;
       max-width: 100vw;
-      overflow-x: hidden;
+      overflow-x: clip;
       position: relative;
       margin: 0;
       padding: 0;
@@ -78,7 +157,164 @@
 
     body {
       font-family: 'Cairo', 'Tajawal', sans-serif;
+      background-color: var(--surface-base);
+      color: var(--text-primary);
       -webkit-tap-highlight-color: transparent;
+      padding-block-end: calc(5rem + var(--safe-bottom));
+      transition: background-color 0.2s ease, color 0.2s ease;
+    }
+
+    @media (min-width: 768px) {
+      body {
+        padding-block-end: 2rem;
+      }
+    }
+
+    /* معايير الوصول والتركيز الواضح (WCAG 2.2 AA Focus Visible) */
+    :is(button, a, input, select, textarea, summary, [tabindex], [role="button"]):focus-visible {
+      outline: 2px solid var(--brand-accent);
+      outline-offset: 2px;
+    }
+
+    /* أرقام جدولية ثابتة العرض لمؤشرات الأداء والتواريخ */
+    .tabular-nums,
+    [id^="kpi-"],
+    #badge-total-items,
+    #quick-audit-date,
+    #input-date,
+    #print-header-date,
+    #print-header-count,
+    #print-header-readiness-score,
+    #visit-summary-live-count,
+    #drawer-badge-branches,
+    #drawer-badge-specialists,
+    #drawer-list-counter,
+    #team-members-count,
+    #ai-auditor-score-slider-val,
+    #ai-auditor-score-badge,
+    #ai-auditor-strengths-count,
+    #ai-auditor-pending-count {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* زر تبديل المظهر بمساحة لمس قياسية */
+    .samx-theme-toggle-btn {
+      min-width: var(--touch-min);
+      min-height: var(--touch-min);
+      padding-inline: 0.625rem;
+      background-color: var(--surface-elevated);
+      color: var(--text-primary);
+      border: 1px solid var(--border-subtle);
+      transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.15s ease;
+    }
+    .samx-theme-toggle-btn:hover {
+      background-color: var(--surface-subtle);
+      border-color: var(--brand-accent);
+    }
+
+    /* ربط الهيدر وشريط التنقل بالمتغيرات وخريطة الطبقات */
+    .samx-header {
+      background-color: var(--surface-card);
+      border-bottom-color: var(--border-subtle);
+      z-index: var(--z-sticky);
+      padding-block-start: var(--safe-top);
+    }
+    #mobile-tour-context-bar,
+    .samx-desktop-subnav {
+      background-color: var(--surface-elevated);
+      border-top-color: var(--border-subtle);
+    }
+    .samx-bottom-nav {
+      background-color: var(--surface-card);
+      border-top-color: var(--border-subtle);
+      z-index: var(--z-nav);
+      padding-block-end: calc(0.375rem + var(--safe-bottom));
+      inset-inline: 0;
+    }
+    #inline-management-drawer {
+      position: relative;
+      z-index: var(--z-dropdown);
+    }
+
+    /* دعم الوضع الفاتح الكامل على البطاقات والنوافذ والمدخلات دون المساس بالتقرير المطبوع أو شاشة الترحيب */
+    html.light body {
+      background-color: var(--surface-base) !important;
+      color: var(--text-primary) !important;
+    }
+    html.light .samx-header,
+    html.light .samx-bottom-nav {
+      background-color: var(--surface-card) !important;
+      border-color: var(--border-subtle) !important;
+      box-shadow: 0 4px 20px -4px rgba(15, 23, 42, 0.08);
+    }
+    html.light #mobile-tour-context-bar,
+    html.light .samx-desktop-subnav {
+      background-color: var(--surface-elevated) !important;
+      border-color: var(--border-subtle) !important;
+    }
+    html.light :is(main, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.bg-corp-900, .bg-corp-900\/95, .bg-corp-900\/70, .bg-corp-900\/60, .bg-corp-900\/50, .bg-corp-900\/40, .from-corp-900) {
+      background-color: var(--surface-card) !important;
+      background-image: none !important;
+    }
+    html.light :is(main, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.bg-corp-950, .bg-corp-950\/95, .bg-corp-950\/90, .bg-corp-950\/80, .bg-corp-950\/70, .bg-corp-950\/60, .bg-corp-950\/40, .bg-corp-850, .bg-corp-850\/80, .bg-slate-900\/60, .from-corp-950) {
+      background-color: var(--surface-elevated) !important;
+      background-image: none !important;
+    }
+    html.light :is(main, header, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.bg-corp-800, .bg-corp-850):not(.samx-preserve-dark) {
+      background-color: var(--surface-subtle) !important;
+    }
+    html.light :is(header, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.border-corp-800, .border-corp-850, .border-corp-700, .border-corp-800\/80, .border-corp-700\/60, .divide-corp-800, .divide-corp-800\/60) {
+      border-color: var(--border-subtle) !important;
+    }
+    html.light :is(header, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.text-white, .text-slate-100):not(#print-sheet-wrapper *):not(.samx-paper-preview *):not(.samx-preserve-white):not([class*="from-emerald-"]):not([class*="from-teal-"]):not([class*="from-sky-"]):not([class*="from-indigo-"]):not([class*="bg-rose-600"]):not([class*="bg-emerald-600"]):not([class*="bg-sky-600"]):not([class*="bg-indigo-600"]) {
+      color: var(--text-primary) !important;
+    }
+    html.light :is(header, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.text-slate-200, .text-slate-300):not(#print-sheet-wrapper *):not(.samx-paper-preview *):not(.samx-preserve-white) {
+      color: var(--text-secondary) !important;
+    }
+    html.light :is(header, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.text-slate-400, .text-slate-500):not(#print-sheet-wrapper *):not(.samx-paper-preview *) {
+      color: var(--text-muted) !important;
+    }
+    html.light :is(header, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.text-gold-400, .text-gold-300, .text-amber-400, .text-amber-300):not(#print-sheet-wrapper *):not(.samx-paper-preview *):not(.samx-preserve-dark *):not([class*="from-sky-"]):not([class*="from-indigo-"]) {
+      color: var(--brand-accent) !important;
+    }
+    html.light :is(header, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.text-emerald-400, .text-emerald-300):not(#print-sheet-wrapper *):not(.samx-paper-preview *) {
+      color: var(--status-resolved) !important;
+    }
+    html.light :is(header, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.text-rose-400, .text-rose-300, .text-rose-200):not(#print-sheet-wrapper *):not(.samx-paper-preview *):not([class*="bg-rose-600"]) {
+      color: var(--status-action) !important;
+    }
+    html.light :is(header, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.text-cyan-400, .text-cyan-300, .text-sky-400, .text-sky-300, .text-indigo-400, .text-indigo-300):not(#print-sheet-wrapper *):not(.samx-paper-preview *) {
+      color: #0369a1 !important;
+    }
+    html.light :is(main, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.bg-emerald-950\/80, .bg-emerald-950\/90) {
+      background-color: #ecfdf5 !important;
+    }
+    html.light :is(main, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.bg-amber-950\/80, .bg-amber-950\/90) {
+      background-color: #fffbeb !important;
+    }
+    html.light :is(main, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.bg-rose-950\/80, .bg-rose-950\/70, .bg-rose-950\/60, .bg-rose-950\/40, .bg-rose-950\/90) {
+      background-color: #fff1f2 !important;
+    }
+    html.light :is(main, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(input, select, textarea):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(#print-sheet-wrapper *) {
+      background-color: var(--surface-card) !important;
+      color: var(--text-primary) !important;
+      border-color: var(--border-subtle) !important;
+    }
+    html.light #toast-container > div {
+      background-color: var(--surface-card) !important;
+      color: var(--text-primary) !important;
+      border-color: var(--border-strong) !important;
+    }
+
+    /* دعم تفضيل تقليل الحركة (Prefers Reduced Motion) */
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
     }
 
     /* حماية كروت الأقسام والشارات من كسر العرض على شاشات الجوال */
@@ -100,10 +336,10 @@
       overflow-x: hidden !important;
     }
     nav[class*="fixed bottom-0"] button[id^="mobile-nav-"] {
-      padding-left: 0.25rem !important;
-      padding-right: 0.25rem !important;
+      padding-inline: 0.25rem !important;
       flex: 1 1 0% !important;
       min-width: 0 !important;
+      min-height: var(--touch-min);
     }
     nav[class*="fixed bottom-0"] button[id^="mobile-nav-"] span {
       white-space: nowrap !important;
@@ -116,17 +352,17 @@
       height: 6px;
     }
     ::-webkit-scrollbar-track {
-      background: #0f172a;
+      background: var(--surface-card);
     }
     ::-webkit-scrollbar-thumb {
-      background: #334155;
+      background: var(--border-strong);
       border-radius: 9999px;
     }
     ::-webkit-scrollbar-thumb:hover {
-      background: #f59e0b;
+      background: var(--brand-accent);
     }
 
-    /* تحسينات الطباعة والتصدير كـ PDF بنظام العرض الأفقي التنفيذي الصارم (Strict A4 Landscape & Zero Clipping - v1.7.10) */
+    /* تحسينات الطباعة والتصدير كـ PDF بنظام العرض الأفقي التنفيذي الصارم (Strict A4 Landscape & Zero Clipping - v1.8.0) */
     @page {
       size: A4 landscape;
       margin: 8mm;
@@ -146,6 +382,13 @@
       @page {
         size: A4 landscape;
         margin: 8mm;
+      }
+
+      /* عزل الطباعة الكامل بغض النظر عن الوضع النشط (داكن أو فاتح) */
+      :root, html, html.light, body {
+        color-scheme: light !important;
+        background-color: #ffffff !important;
+        color: #0f172a !important;
       }
 
       /* 1. Reset all root wrappers so nothing pushes Page 1 down and lock landscape canvas */
@@ -521,7 +764,7 @@
       overflow-x: hidden;
       box-sizing: border-box;
       background: radial-gradient(circle at center, #111c38 0%, #070d1e 100%);
-      z-index: 99999;
+      z-index: var(--z-splash);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -826,7 +1069,7 @@
             <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
             <span class="text-xs font-black text-amber-300">بوابة الدخول الموحد</span>
           </div>
-          <span class="text-[10px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">v1.7.10</span>
+          <span class="text-[10px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">v1.8.0</span>
         </div>
 
         <form id="login-form" onsubmit="event.preventDefault(); handleLoginSubmit();" class="space-y-3">
@@ -899,7 +1142,7 @@
             <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
             <span class="text-xs font-black text-emerald-300">إعداد حساب المدير الأول</span>
           </div>
-          <span class="text-[10px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">v1.7.10</span>
+          <span class="text-[10px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">v1.8.0</span>
         </div>
 
         <p class="text-[11px] text-slate-300 leading-relaxed mb-3">
@@ -941,13 +1184,13 @@
   </div>
 
   <!-- ==================== رأس النظام الفاخر (EXECUTIVE HEADER) ==================== -->
-  <header class="no-print bg-corp-900/95 backdrop-blur-md border-b border-corp-800 sticky top-0 z-40 shadow-xl">
+  <header class="samx-header no-print backdrop-blur-md border-b sticky top-0 shadow-xl">
     <div class="w-full max-w-[96vw] mx-auto px-3 sm:px-6 py-2.5 flex items-center justify-between gap-2 sm:gap-4">
       
       <!-- شعار النظام وهوية SAMX-VM بدون أي تداخل مع منع التفاف النص نهائياً -->
       <div class="flex items-center gap-2.5 sm:gap-3 cursor-pointer select-none group shrink-0" onclick="replaySplashScreen()" title="إعادة تشغيل شاشة الترحيب السينمائية">
         <!-- مربع الشعار الأيقوني 40px × 40px مع إبراز SX و VM بنقاء تام دون أي تداخل -->
-        <div class="relative flex items-center justify-center w-10 h-10 rounded-xl bg-gradient-to-br from-gold-500 via-amber-500 to-amber-700 text-slate-950 font-black text-lg shadow-lg shadow-gold-500/15 tracking-normal group-hover:scale-105 transition-transform shrink-0">
+        <div class="samx-preserve-dark relative flex items-center justify-center w-10 h-10 rounded-xl bg-gradient-to-br from-gold-500 via-amber-500 to-amber-700 text-slate-950 font-black text-lg shadow-lg shadow-gold-500/15 tracking-normal group-hover:scale-105 transition-transform shrink-0">
           <span class="font-black tracking-tighter">SX</span>
           <span class="absolute -top-1.5 -left-1.5 bg-slate-950 border border-gold-500/60 text-gold-400 text-[8px] font-black px-1 py-0.5 rounded shadow-md leading-none">VM</span>
         </div>
@@ -956,7 +1199,7 @@
             <h1 class="text-base sm:text-lg md:text-xl font-black text-white tracking-wide whitespace-nowrap" style="letter-spacing: 0.5px; white-space: nowrap;">
               <span>SAMX-VM</span>
             </h1>
-            <span class="bg-corp-800 border border-corp-700 text-gold-400 text-[10px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap">v1.7.10</span>
+            <span class="bg-corp-800 border border-corp-700 text-gold-400 text-[10px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap tabular-nums">v1.8.0</span>
           </div>
           <p class="text-[11px] text-slate-400 hidden md:block whitespace-nowrap">العرض المرئي والتنسيق التجاري</p>
         </div>
@@ -964,6 +1207,12 @@
 
       <!-- مؤشرات الحالة وأزرار الإجراءات السريعة والمستخدم النشط -->
       <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <!-- زر تبديل الوضع الداكن / الفاتح (Calm Dark / Light Switch) -->
+        <button type="button" id="btn-header-theme-toggle" onclick="toggleUiTheme()" class="samx-theme-toggle-btn rounded-xl flex items-center justify-center gap-1.5 active:scale-95 cursor-pointer shrink-0" aria-label="تبديل الوضع الداكن والفاتح" title="تبديل المظهر (داكن / فاتح)">
+          <span id="header-theme-icon" class="text-sm leading-none" aria-hidden="true">☀️</span>
+          <span id="header-theme-label" class="hidden lg:inline text-[11px] font-bold whitespace-nowrap">فاتح</span>
+        </button>
+
         <!-- شارة زر المستخدم النشط وإعدادات الحساب (تفتح نافذة إعدادات المستخدم) -->
         <div id="header-user-badge" class="hidden whitespace-nowrap shrink-0">
           <!-- تُملأ ديناميكياً بواسطة syncUserHeaderUI -->
@@ -997,7 +1246,7 @@
     </div>
 
     <!-- شريط سياق الجولة النشطة وإجراءاتها السريعة للجوال (Mobile Active Tour Context Bar) -->
-    <div id="mobile-tour-context-bar" class="md:hidden bg-corp-950/95 border-t border-corp-850 px-3 py-1.5 flex items-center justify-between gap-2 text-xs select-none">
+    <div id="mobile-tour-context-bar" class="md:hidden border-t px-3 py-1.5 flex items-center justify-between gap-2 text-xs select-none">
       <!-- اسم المعرض يتسع بالكامل مع أيقونة المعرض -->
       <div class="flex items-center gap-1.5 min-w-0 text-slate-200 font-bold flex-1 truncate">
         <span class="text-amber-400 shrink-0 text-xs">🏠</span>
@@ -1018,7 +1267,7 @@
     </div>
 
     <!-- شريط التنقل العلوي للشاشات المتوسطة والكبيرة -->
-    <div class="hidden md:block bg-corp-950/60 border-t border-corp-850 px-4 sm:px-6">
+    <div class="samx-desktop-subnav hidden md:block border-t px-4 sm:px-6">
       <div class="w-full max-w-[96vw] mx-auto flex items-center justify-between text-xs">
         <div class="flex items-center gap-1">
           <button onclick="switchTab('audit')" id="tab-nav-audit" class="px-4 py-2.5 font-bold border-b-2 border-gold-500 text-gold-400 flex items-center gap-2 transition">
@@ -1297,12 +1546,12 @@
 
         <!-- الصف الثالث: زران مباشرين ظاهران بجانب بعضهما (✨ تدقيق الجاهزية الذكي و ⭐ تخصيص ملخص الزيارة) -->
         <div class="grid grid-cols-2 gap-2.5 w-full">
-          <button type="button" id="btn-smart-readiness-audit" data-action="smart-readiness-audit" onclick="openSmartAuditorModal()" class="w-full min-w-0 min-h-[40px] px-2 py-2 text-[11.5px] sm:text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 text-center truncate bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white shadow-sm border border-sky-400/40 active:scale-95 transition cursor-pointer" style="pointer-events: auto; position: relative; z-index: 10;" title="تشغيل المدقق الذكي لمؤشر الجاهزية">
+          <button type="button" id="btn-smart-readiness-audit" data-action="smart-readiness-audit" onclick="openSmartAuditorModal()" class="w-full min-w-0 min-h-[40px] px-2 py-2 text-[11.5px] sm:text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 text-center truncate bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white shadow-sm border border-sky-400/40 active:scale-95 transition cursor-pointer" style="pointer-events: auto; position: relative; z-index: var(--z-base);" title="تشغيل المدقق الذكي لمؤشر الجاهزية">
             <i data-lucide="sparkles" class="w-4 h-4 text-amber-300 shrink-0 pointer-events-none"></i>
             <span class="truncate font-bold pointer-events-none">تدقيق الجاهزية الذكي ✨</span>
           </button>
           
-          <button type="button" id="btn-customize-visit-summary" data-action="customize-visit-summary" onclick="openVisitSummaryModal()" class="w-full min-w-0 min-h-[40px] px-2 py-2 text-[11.5px] sm:text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 text-center truncate bg-corp-850 hover:bg-corp-800 text-amber-300 border border-amber-500/30 shadow-sm active:scale-95 transition cursor-pointer" style="pointer-events: auto; position: relative; z-index: 10;" title="مراجعة وتعديل ملخص إنجازات وتعديلات الزيارة">
+          <button type="button" id="btn-customize-visit-summary" data-action="customize-visit-summary" onclick="openVisitSummaryModal()" class="w-full min-w-0 min-h-[40px] px-2 py-2 text-[11.5px] sm:text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 text-center truncate bg-corp-850 hover:bg-corp-800 text-amber-300 border border-amber-500/30 shadow-sm active:scale-95 transition cursor-pointer" style="pointer-events: auto; position: relative; z-index: var(--z-base);" title="مراجعة وتعديل ملخص إنجازات وتعديلات الزيارة">
             <i data-lucide="list-checks" class="w-4 h-4 text-amber-400 shrink-0 pointer-events-none"></i>
             <span class="truncate font-bold pointer-events-none">تخصيص ملخص الزيارة ⭐</span>
           </button>
@@ -1326,12 +1575,12 @@
                 <div class="flex flex-col items-start text-right min-w-[220px] shrink-0" dir="rtl">
                   <!-- شارة الشركة الكبسولية الداكنة المخصصة ديناميكياً -->
                   <div class="inline-flex items-center gap-1.5 bg-slate-900 text-amber-400 text-[10px] font-black px-2.5 py-0.5 rounded-full border border-slate-800 shadow-sm mb-1">
-                    <span id="print-badge-company-name">الشياكة</span>
+                    <span id="print-badge-company-name">SAMX-VM</span>
                     <span class="text-slate-400 font-normal">|</span>
                     <span class="text-slate-200 font-bold">تدقيق أسبوعي</span>
                   </div>
                   <!-- اسم المعرض/الفرع المختار ديناميكياً -->
-                  <h2 class="text-lg md:text-xl font-black text-slate-950 tracking-tight leading-tight" id="print-header-store">فرع العليا العام - الرياض</h2>
+                  <h2 class="text-lg md:text-xl font-black text-slate-950 tracking-tight leading-tight" id="print-header-store">اسم المعرض</h2>
                   <!-- العنوان الفرعي العربي من إعدادات الهوية -->
                   <p class="text-xs text-slate-700 mt-0.5 font-bold leading-snug" id="print-header-subtitle">العرض المرئي والتنسيق التجاري</p>
                   <!-- الترجمة الإنجليزية بخط أصغر وأخف -->
@@ -1340,18 +1589,21 @@
 
                 <!-- 2. الوسط المطلق: الشعار الرسمي للشركة (توسيط كامل ونقي) -->
                 <div class="flex-1 flex items-center justify-center px-4" id="print-header-logo-container">
-                  <img id="print-header-logo-img" src="/assets/alshiak_logo_2x.png" alt="الشياكة alShiaka" class="max-h-12 max-w-[210px] w-auto h-auto object-contain drop-shadow-sm" />
+                  <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900 text-amber-400 border border-slate-800 shadow-xs">
+                    <span class="w-7 h-7 rounded-lg bg-amber-500 text-slate-950 font-black text-xs inline-flex items-center justify-center tracking-tighter">SX</span>
+                    <span class="font-black text-sm tracking-wider text-white" dir="ltr">SAMX-VM</span>
+                  </div>
                 </div>
 
                 <!-- 3. الطرف الأيسر: بطاقة بيانات التقرير الرسمية مع مؤشر الجاهزية البصرية -->
                 <div class="text-right text-[10px] space-y-1 bg-slate-50/90 p-2.5 rounded-xl border border-slate-300 min-w-[195px] shrink-0 shadow-sm" dir="rtl">
-                  <div class="flex items-center justify-between gap-3"><span class="text-slate-700 font-bold">اسم المعرض:</span> <span class="font-black text-slate-950 text-[10.5px]" id="print-header-branch">فرع العليا العام</span></div>
-                  <div class="flex items-center justify-between gap-3"><span class="text-slate-700 font-bold">أخصائي الـ VM:</span> <span class="font-black text-slate-950 text-[10.5px]" id="print-header-auditor">أحمد المهندس</span></div>
-                  <div class="flex items-center justify-between gap-3"><span class="text-slate-700 font-bold">تاريخ التدقيق:</span> <span class="font-black text-slate-950 text-[10.5px]" id="print-header-date">2026-10-30</span></div>
-                  <div class="flex items-center justify-between gap-3"><span class="text-slate-700 font-bold">إجمالي الأقسام:</span> <span class="font-black text-amber-800 bg-amber-100 border border-amber-300 px-1.5 py-0.2 rounded" id="print-header-count">0</span></div>
+                  <div class="flex items-center justify-between gap-3"><span class="text-slate-700 font-bold">اسم المعرض:</span> <span class="font-black text-slate-950 text-[10.5px]" id="print-header-branch">اسم المعرض</span></div>
+                  <div class="flex items-center justify-between gap-3"><span class="text-slate-700 font-bold">أخصائي الـ VM:</span> <span class="font-black text-slate-950 text-[10.5px]" id="print-header-auditor">أخصائي العرض المرئي</span></div>
+                  <div class="flex items-center justify-between gap-3"><span class="text-slate-700 font-bold">تاريخ التدقيق:</span> <span class="font-black text-slate-950 text-[10.5px] tabular-nums" id="print-header-date">--</span></div>
+                  <div class="flex items-center justify-between gap-3"><span class="text-slate-700 font-bold">إجمالي الأقسام:</span> <span class="font-black text-amber-800 bg-amber-100 border border-amber-300 px-1.5 py-0.2 rounded tabular-nums" id="print-header-count">0</span></div>
                   <div id="print-header-score-row" class="flex items-center justify-between gap-3 pt-1 border-t border-slate-200">
                     <span class="text-slate-700 font-bold">مؤشر الجاهزية:</span>
-                    <span id="print-header-readiness-score" class="font-black text-[10px] px-1.5 py-0.5 rounded border bg-emerald-100 text-emerald-800 border-emerald-300">—</span>
+                    <span id="print-header-readiness-score" class="font-black text-[10px] px-1.5 py-0.5 rounded border bg-emerald-100 text-emerald-800 border-emerald-300 tabular-nums">—</span>
                   </div>
                 </div>
 
@@ -1436,7 +1688,7 @@
               </div>
               <div>
                 <div class="text-[11px] text-slate-600 mb-2 flex items-center justify-between font-medium">
-                  <span>الأخصائي المعتمد: <strong class="text-slate-900" id="print-sign-auditor">أحمد المهندس</strong></span>
+                  <span>الأخصائي المعتمد: <strong class="text-slate-900" id="print-sign-auditor">أخصائي العرض المرئي</strong></span>
                 </div>
                 <div class="h-14 border-2 border-dashed border-slate-300 rounded-lg bg-white flex items-end justify-between px-3 pb-1.5 text-slate-400 text-[11px]">
                   <span>التوقيع الميداني / الرقمي:</span>
@@ -1456,7 +1708,7 @@
               </div>
               <div>
                 <div class="text-[11px] text-slate-600 mb-2 flex items-center justify-between font-medium">
-                  <span>المعرض: <strong class="text-slate-900" id="print-sign-branch">فرع المعرض</strong></span>
+                  <span>المعرض: <strong class="text-slate-900" id="print-sign-branch">اسم المعرض</strong></span>
                   <span>الصفة: <strong>مدير / مشرف المعرض</strong></span>
                 </div>
                 <div class="h-14 border-2 border-dashed border-slate-300 rounded-lg bg-white flex items-center justify-center px-3 text-slate-400 text-[11px] text-center">
@@ -1811,7 +2063,7 @@
   </main>
 
   <!-- ==================== شريط التنقل السفلي للجوال (BOTTOM NAVIGATION) ==================== -->
-  <nav class="no-print md:hidden fixed bottom-0 left-0 right-0 w-full max-w-full bg-corp-900/95 backdrop-blur-md border-t border-corp-800 px-1 py-1.5 z-40 box-border overflow-hidden">
+  <nav class="samx-bottom-nav no-print md:hidden fixed bottom-0 left-0 right-0 w-full max-w-full backdrop-blur-md border-t px-1 py-1.5 box-border overflow-hidden">
     <div class="flex items-center justify-between w-full max-w-full gap-0.5 box-border">
       
       <button onclick="switchTab('audit')" id="mobile-nav-audit" class="flex flex-col items-center gap-1 py-1 px-1.5 flex-1 min-w-0 text-gold-400 font-bold text-[11px] transition">
@@ -1843,7 +2095,7 @@
   </nav>
 
   <!-- ==================== النافذة المنبثقة لتوثيق القسم (MODAL / DIALOG) ==================== -->
-  <div id="section-modal" style="display: none; position: fixed; inset: 0; z-index: 99999; align-items: center; justify-content: center; background-color: rgba(0, 0, 0, 0.8); backdrop-filter: blur(4px);" class="modal-backdrop p-0 md:p-4">
+  <div id="section-modal" style="display: none; position: fixed; inset: 0; z-index: var(--z-modal); align-items: center; justify-content: center; background-color: var(--surface-overlay); backdrop-filter: blur(4px);" class="modal-backdrop p-0 md:p-4">
     <div class="bg-corp-900 border border-corp-800 w-full max-w-2xl max-h-[92vh] rounded-t-3xl md:rounded-3xl flex flex-col overflow-hidden shadow-2xl animate-in fade-in zoom-in-95 duration-200">
       
       <!-- رأس النافذة -->
@@ -2315,7 +2567,7 @@
   </div>
 
   <!-- ==================== نافذة أداة التأشير والملاحظات البصرية (ANNOTATOR MODAL) ==================== -->
-  <div id="annotator-modal" style="display: none; position: fixed; inset: 0; z-index: 99999; align-items: center; justify-content: center; background-color: rgba(0, 0, 0, 0.9); backdrop-filter: blur(8px);" class="modal-backdrop p-2 sm:p-4">
+  <div id="annotator-modal" style="display: none; position: fixed; inset: 0; z-index: var(--z-overlay); align-items: center; justify-content: center; background-color: rgba(0, 0, 0, 0.9); backdrop-filter: blur(8px);" class="modal-backdrop p-2 sm:p-4">
     <div class="bg-corp-900 border border-corp-800 w-full max-w-4xl max-h-[96vh] rounded-2xl md:rounded-3xl flex flex-col overflow-hidden shadow-2xl animate-in fade-in zoom-in-95 duration-150">
       
       <!-- شريط أدوات التأشير العلوي -->
@@ -2385,7 +2637,7 @@
   </div>
 
   <!-- ==================== نافذة التكبير والمقارنة للصور (LIGHTBOX) ==================== -->
-  <div id="image-lightbox" style="display: none; position: fixed; inset: 0; z-index: 99999; flex-direction: column; align-items: center; justify-content: center; background-color: rgba(0, 0, 0, 0.9);" class="p-4" onclick="closeLightbox()">
+  <div id="image-lightbox" style="display: none; position: fixed; inset: 0; z-index: var(--z-overlay); flex-direction: column; align-items: center; justify-content: center; background-color: rgba(0, 0, 0, 0.9);" class="p-4" onclick="closeLightbox()">
     <div class="max-w-4xl w-full flex flex-col items-center" onclick="event.stopPropagation()">
       <div class="flex items-center justify-between w-full mb-3 text-white">
         <h4 id="lightbox-title" class="font-bold text-sm">معاينة الصورة</h4>
@@ -2401,7 +2653,7 @@
 
 
   <!-- ==================== نافذة إدارة الهوية البصرية وشعار الشركة (BRAND IDENTITY MODAL) ==================== -->
-  <div id="branding-modal" style="display: none; position: fixed; inset: 0; z-index: 99999; align-items: center; justify-content: center; background-color: rgba(0, 0, 0, 0.85); backdrop-filter: blur(6px);" onclick="if(event.target === this) closeBrandingModal();" class="p-2 sm:p-4">
+  <div id="branding-modal" style="display: none; position: fixed; inset: 0; z-index: var(--z-modal); align-items: center; justify-content: center; background-color: var(--surface-overlay); backdrop-filter: blur(6px);" onclick="if(event.target === this) closeBrandingModal();" class="p-2 sm:p-4">
     <div class="bg-corp-900 border border-corp-700 w-full max-w-4xl rounded-2xl md:rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[94vh]" onclick="event.stopPropagation();">
       
       <!-- رأس النافذة -->
@@ -2438,7 +2690,7 @@
               </span>
               <span class="text-[10px] text-gold-500/90 font-medium">* مطلوب</span>
             </label>
-            <input type="text" id="branding-input-company-name" placeholder="مثال: مجموعة الشياكة للأزياء / العبداللطيف" class="w-full bg-corp-950 border border-corp-700 rounded-xl px-3.5 py-2.5 text-xs md:text-sm text-white focus:border-gold-500 focus:ring-1 focus:ring-gold-500 outline-none transition placeholder:text-slate-500 font-semibold" />
+            <input type="text" id="branding-input-company-name" placeholder="مثال: اسم الشركة أو العلامة التجارية" class="w-full bg-corp-950 border border-corp-700 rounded-xl px-3.5 py-2.5 text-xs md:text-sm text-white focus:border-gold-500 focus:ring-1 focus:ring-gold-500 outline-none transition placeholder:text-slate-500 font-semibold" />
           </div>
 
           <!-- حقل القسم أو المسمى الإداري -->
@@ -2512,17 +2764,17 @@
           </div>
 
           <!-- ورقة مصغرة واقعية تماثل رأس صفحة A4 الحقيقية -->
-          <div class="bg-white text-slate-900 rounded-xl p-4 shadow-lg border border-slate-300 flex flex-col gap-3 select-none">
+          <div class="samx-paper-preview bg-white text-slate-900 rounded-xl p-4 shadow-lg border border-slate-300 flex flex-col gap-3 select-none">
             
             <!-- ترويسة المعاينة (تطابق تام: اليمين هوية مكدسة، اليسار الشعار الرسمي) -->
             <div class="border-b-2 border-slate-900 pb-3 flex items-start justify-between gap-2" dir="rtl">
               <div class="text-right">
                 <div class="inline-flex items-center gap-1 bg-slate-900 text-amber-400 text-[9px] font-black px-2 py-0.5 rounded-full border border-slate-800 tracking-wider mb-1">
-                  <span id="branding-preview-name">الشياكة</span>
+                  <span id="branding-preview-name">SAMX-VM</span>
                   <span class="text-slate-400 font-normal">|</span>
                   <span class="text-slate-200 font-bold">تدقيق أسبوعي</span>
                 </div>
-                <h4 class="text-xs font-black text-slate-950 mt-0.5">فرع العليا العام - الرياض</h4>
+                <h4 class="text-xs font-black text-slate-950 mt-0.5">اسم المعرض</h4>
                 <p class="text-[9px] text-slate-700 font-bold" id="branding-preview-sub">العرض المرئي والتنسيق التجاري</p>
                 <p class="text-[7.5px] text-slate-400 font-medium tracking-wide mt-0.5" dir="ltr" style="text-align: right;">Visual Merchandising & Commercial Styling</p>
               </div>
@@ -2580,7 +2832,7 @@
   </div>
 
   <!-- ==================== نافذة تخصيص ملخص إنجازات وتعديلات الزيارة الميدانية (VISIT ACHIEVEMENTS MODAL) ==================== -->
-  <div id="visit-summary-modal" style="display: none; position: fixed; inset: 0; z-index: 99999; align-items: center; justify-content: center; background-color: rgba(0, 0, 0, 0.85); backdrop-filter: blur(6px);" onclick="if(event.target === this) closeVisitSummaryModal();" class="p-2 sm:p-4">
+  <div id="visit-summary-modal" style="display: none; position: fixed; inset: 0; z-index: var(--z-modal); align-items: center; justify-content: center; background-color: var(--surface-overlay); backdrop-filter: blur(6px);" onclick="if(event.target === this) closeVisitSummaryModal();" class="p-2 sm:p-4">
     <div class="bg-corp-900 border border-corp-700 w-full max-w-2xl rounded-2xl md:rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh]" onclick="event.stopPropagation();">
       
       <!-- الرأس -->
@@ -2668,7 +2920,7 @@
   </div>
 
   <!-- ==================== نافذة المدقق الذكي ومحلل الجاهزية (SMART AI AUDITOR MODAL) ==================== -->
-  <div id="smart-auditor-modal" style="display: none; position: fixed; inset: 0; z-index: 99999; align-items: center; justify-content: center; background-color: rgba(0, 0, 0, 0.85); backdrop-filter: blur(8px);" onclick="if(event.target === this) closeSmartAuditorModal(false);" class="p-2 sm:p-4">
+  <div id="smart-auditor-modal" style="display: none; position: fixed; inset: 0; z-index: var(--z-modal); align-items: center; justify-content: center; background-color: var(--surface-overlay); backdrop-filter: blur(8px);" onclick="if(event.target === this) closeSmartAuditorModal(false);" class="p-2 sm:p-4">
     <div class="bg-corp-900 border border-corp-700 w-full max-w-2xl rounded-2xl md:rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh]" onclick="event.stopPropagation();">
       
       <!-- الرأس -->
@@ -2793,7 +3045,7 @@
   </div>
 
   <!-- ==================== نافذة إدارة وتخصيص أقسام المعرض ومعايير الـ VM (SECTIONS & STANDARDS MODAL) ==================== -->
-  <div id="section-manager-modal" style="display: none; position: fixed; inset: 0; z-index: 99999; align-items: center; justify-content: center; background-color: rgba(0, 0, 0, 0.8); backdrop-filter: blur(4px);" onclick="if(event.target === this) closeSectionManagerModal();" class="p-2 sm:p-4">
+  <div id="section-manager-modal" style="display: none; position: fixed; inset: 0; z-index: var(--z-modal); align-items: center; justify-content: center; background-color: var(--surface-overlay); backdrop-filter: blur(4px);" onclick="if(event.target === this) closeSectionManagerModal();" class="p-2 sm:p-4">
     <div class="bg-corp-900 border border-corp-700 w-full max-w-3xl rounded-2xl md:rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh]" onclick="event.stopPropagation();">
       <!-- الرأس -->
       <div class="p-4 bg-corp-950 border-b border-corp-800 flex items-center justify-between">
@@ -2886,7 +3138,7 @@
   </div>
 
   <!-- ==================== نافذة إدارة القوائم (الفروع والأخصائيين - MANAGEMENT MODAL) ==================== -->
-  <div id="management-modal" style="display: none; position: fixed; inset: 0; z-index: 99999; align-items: center; justify-content: center; background-color: rgba(0, 0, 0, 0.75); backdrop-filter: blur(4px);" onclick="if(event.target === this) closeManagementModal(false);" class="p-3 sm:p-4">
+  <div id="management-modal" style="display: none; position: fixed; inset: 0; z-index: var(--z-modal); align-items: center; justify-content: center; background-color: var(--surface-overlay); backdrop-filter: blur(4px);" onclick="if(event.target === this) closeManagementModal(false);" class="p-3 sm:p-4">
     <div class="bg-corp-900 border border-corp-700 w-full max-w-lg rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]" onclick="event.stopPropagation();">
       <!-- الرأس مع العنوان وزر الإغلاق -->
       <div class="p-4 bg-corp-950 border-b border-corp-800 flex items-center justify-between">
@@ -3005,7 +3257,7 @@
   </div>
 
   <!-- ==================== نافذة التحقق من جودة التقرير قبل التصدير (PRE-EXPORT QUALITY CHECK) ==================== -->
-  <div id="validation-check-modal" style="display: none; position: fixed; inset: 0; z-index: 99999; align-items: center; justify-content: center; background-color: rgba(0, 0, 0, 0.85); backdrop-filter: blur(4px);" class="p-3 sm:p-4">
+  <div id="validation-check-modal" style="display: none; position: fixed; inset: 0; z-index: var(--z-modal); align-items: center; justify-content: center; background-color: var(--surface-overlay); backdrop-filter: blur(4px);" class="p-3 sm:p-4">
     <div class="bg-corp-900 border border-corp-700 w-full max-w-lg rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
       <!-- رأس التنبيه -->
       <div class="p-4 bg-corp-950 border-b border-corp-800 flex items-center justify-between">
@@ -3050,7 +3302,7 @@
   </div>
 
   <!-- ==================== نافذة معاينة جولة مؤرشفة سريعة (ARCHIVED AUDIT PREVIEW MODAL) ==================== -->
-  <div id="archived-audit-preview-modal" style="display: none; position: fixed; inset: 0; z-index: 99999; align-items: center; justify-content: center; background-color: rgba(0, 0, 0, 0.85); backdrop-filter: blur(4px);" class="p-3 sm:p-4">
+  <div id="archived-audit-preview-modal" style="display: none; position: fixed; inset: 0; z-index: var(--z-modal); align-items: center; justify-content: center; background-color: var(--surface-overlay); backdrop-filter: blur(4px);" class="p-3 sm:p-4">
     <div class="bg-corp-900 border border-corp-700 w-full max-w-2xl rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
       <!-- رأس النافذة -->
       <div class="p-4 bg-corp-950 border-b border-corp-800 flex items-center justify-between">
@@ -3093,7 +3345,7 @@
   </div>
 
   <!-- ==================== نافذة إعدادات الحساب والمستخدم الموحدة (USER SETTINGS & ACCOUNT MODAL) ==================== -->
-  <div id="user-settings-modal" style="display: none; z-index: 100000;" class="fixed inset-0 bg-slate-950/80 backdrop-blur-md items-center justify-center p-4">
+  <div id="user-settings-modal" style="display: none; z-index: var(--z-modal); background-color: var(--surface-overlay);" class="fixed inset-0 backdrop-blur-md items-center justify-center p-4">
     <div class="bg-corp-900 border border-gold-500/40 rounded-3xl w-full max-w-md shadow-2xl overflow-hidden relative text-right flex flex-col max-h-[90vh]" dir="rtl">
       
       <!-- الهيدر الأنيق للمودال -->
@@ -3126,14 +3378,29 @@
                 <h4 id="user-settings-name" class="font-black text-base text-white truncate">مدير النظام</h4>
                 <span id="user-settings-role-badge" class="px-2 py-0.5 rounded-full text-[10px] font-black bg-gold-500/20 text-gold-300 border border-gold-500/40">مدير النظام الفائق</span>
               </div>
-              <p id="user-settings-username" class="text-xs text-slate-400 font-mono mt-0.5">@sam</p>
+              <p id="user-settings-username" class="text-xs text-slate-400 font-mono mt-0.5">@username</p>
             </div>
           </div>
 
           <div class="mt-3 pt-3 border-t border-corp-850 flex items-center justify-between text-xs text-slate-300">
             <span class="text-slate-400">الفروع المخصصة:</span>
-            <span id="user-settings-branches" class="font-bold text-amber-300">جميع فروع المملكة</span>
+            <span id="user-settings-branches" class="font-bold text-amber-300">جميع الفروع</span>
           </div>
+        </div>
+
+        <!-- 1.5. المظهر العام للواجهة (الوضع الداكن الهادئ / الوضع الفاتح) -->
+        <div class="bg-corp-950/80 border border-corp-800 rounded-2xl p-4 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="text-amber-400 text-base">🌗</span>
+              <h5 class="font-bold text-xs text-white">مظهر الواجهة (الوضع الداكن / الفاتح)</h5>
+            </div>
+            <span id="settings-theme-status" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-corp-800 text-gold-400 border border-corp-700">الوضع الداكن</span>
+          </div>
+          <button type="button" id="btn-settings-theme-toggle" onclick="toggleUiTheme()" class="samx-theme-toggle-btn w-full py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-2 active:scale-95 cursor-pointer">
+            <span id="settings-theme-icon" class="text-sm" aria-hidden="true">☀️</span>
+            <span id="settings-theme-btn-text">التبديل إلى الوضع الفاتح</span>
+          </button>
         </div>
 
         <!-- 2. قسم الأمان البيومتري (Biometric WebAuthn) -->
@@ -3161,7 +3428,7 @@
               <span class="text-amber-400 text-base">⚡</span>
               <h5 class="font-bold text-xs text-white">نظام التخزين والمزامنة السحابية</h5>
             </div>
-            <span class="text-[10px] font-mono text-gold-400 font-bold bg-gold-500/10 border border-gold-500/30 px-2 py-0.5 rounded">v1.7.10</span>
+            <span class="text-[10px] font-mono text-gold-400 font-bold bg-gold-500/10 border border-gold-500/30 px-2 py-0.5 rounded tabular-nums">v1.8.0</span>
           </div>
           
           <div class="space-y-1.5 text-[11px] text-slate-300 bg-corp-900/60 p-2.5 rounded-xl border border-corp-850">
@@ -3220,7 +3487,7 @@
   </div>
 
   <!-- حاوية التنبيهات الميدانية (TOAST CONTAINER) -->
-  <div id="toast-container" style="z-index: 999999;" class="no-print fixed top-5 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 pointer-events-none w-full max-w-sm px-4"></div>
+  <div id="toast-container" style="z-index: var(--z-toast);" class="no-print fixed top-5 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 pointer-events-none w-full max-w-sm px-4"></div>
 
   <!-- ==================== المنطق البرمجي المجزأ (MODULAR ES MODULES) ==================== -->
   <!--

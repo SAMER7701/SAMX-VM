@@ -1,11 +1,11 @@
 /**
  * SAMX-VM Enterprise Service Worker
- * Version: 1.7.10
- * Cache Version: samx-vm-v1.7.10
+ * Version: 1.8.0
+ * Cache Version: samx-vm-v1.8.0
  * Strategy: Cache First for core assets with Network Fallback, IndexedDB offline persistence
  */
 
-const CACHE_NAME = 'samx-vm-v1.7.10';
+const CACHE_NAME = 'samx-vm-v1.8.0';
 
 const CORE_ASSETS = [
   './',
@@ -84,8 +84,14 @@ self.addEventListener('fetch', (event) => {
       }
 
       return fetch(event.request).then((networkResponse) => {
-        // Cache successful local asset responses
-        if (networkResponse && networkResponse.status === 200 && (url.origin === location.origin || url.hostname.includes('unpkg.com') || url.hostname.includes('googleapis.com') || url.hostname.includes('gstatic.com'))) {
+        // Cache successful local & trusted CDN asset responses (including Tailwind CDN for offline resilience)
+        const isTrustedOrigin =
+          url.origin === location.origin ||
+          url.hostname.includes('cdn.tailwindcss.com') ||
+          url.hostname.includes('unpkg.com') ||
+          url.hostname.includes('googleapis.com') ||
+          url.hostname.includes('gstatic.com');
+        if (networkResponse && isTrustedOrigin && (networkResponse.status === 200 || networkResponse.type === 'opaque')) {
           const responseToCache = networkResponse.clone();
           caches.open(CACHE_NAME).then((cache) => {
             cache.put(event.request, responseToCache);
