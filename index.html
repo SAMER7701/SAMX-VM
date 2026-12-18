@@ -811,6 +811,7 @@
       .samx-topbar,
       .samx-bottom-nav,
       #toast-container,
+      #export-progress-overlay,
       .modal-backdrop {
         display: none !important;
       }
@@ -1080,7 +1081,40 @@
       }
     }
 
-    /* ==================== معاينة ورقة التقرير القياسية المتوافقة مع كافة المتصفحات (Standard Transform Scale Preview - v1.8.4) ==================== */
+    /* ==================== طبقة التقدّم الحي للتصدير (Live Export Progress Overlay - v1.8.5) ==================== */
+    #export-progress-overlay {
+      background-color: rgba(2, 6, 23, 0.72);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+    }
+    html.light #export-progress-overlay {
+      background-color: rgba(15, 23, 42, 0.45);
+    }
+    html.light #export-progress-card {
+      background-color: #ffffff !important;
+      border-color: #cbd5e1 !important;
+      box-shadow: 0 20px 45px rgba(15, 23, 42, 0.16) !important;
+    }
+    html.light #export-progress-title {
+      color: #0f172a !important;
+    }
+    html.light #export-progress-subtitle {
+      color: #64748b !important;
+    }
+    html.light #export-progress-stage {
+      color: #334155 !important;
+    }
+    html.light #export-progress-percent {
+      background-color: #fef3c7 !important;
+      border-color: #fcd34d !important;
+      color: #b45309 !important;
+    }
+    html.light #export-progress-track {
+      background-color: #e2e8f0 !important;
+      border-color: #cbd5e1 !important;
+    }
+
+    /* ==================== معاينة ورقة التقرير القياسية المتوافقة مع كافة المتصفحات (Standard Transform Scale Preview - v1.8.5) ==================== */
     .report-preview-viewport {
       width: 100%;
       max-width: 100%;
@@ -1529,7 +1563,7 @@
             <!-- شارة الإصدار ومؤشر حالة الاتصال الحي -->
             <div class="mt-4 flex flex-wrap items-center justify-center lg:justify-start gap-2">
               <span class="inline-flex items-center gap-1.5 text-[11px] font-mono font-bold text-amber-300 bg-slate-950/85 px-2.5 py-1 rounded-lg border border-amber-500/30 tabular-nums">
-                <span>v1.8.4</span>
+                <span>v1.8.5</span>
               </span>
               <span id="splash-conn-badge" class="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-300 bg-emerald-950/50 px-2.5 py-1 rounded-lg border border-emerald-500/30">
                 <span id="splash-conn-dot" class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
@@ -1570,7 +1604,7 @@
                 <span class="w-2 h-2 rounded-full bg-amber-400"></span>
                 <span class="text-sm font-black text-amber-300">بوابة الدخول الموحد</span>
               </div>
-              <span class="text-[11px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800 tabular-nums">v1.8.4</span>
+              <span class="text-[11px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800 tabular-nums">v1.8.5</span>
             </div>
 
             <form id="login-form" onsubmit="event.preventDefault(); handleLoginSubmit();" class="space-y-3.5">
@@ -1662,7 +1696,7 @@
                 <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
                 <span class="text-sm font-black text-emerald-300">إعداد حساب المدير الأول</span>
               </div>
-              <span class="text-[11px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800 tabular-nums">v1.8.4</span>
+              <span class="text-[11px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800 tabular-nums">v1.8.5</span>
             </div>
 
             <p class="text-xs text-slate-300 leading-relaxed mb-3.5">
@@ -1730,7 +1764,7 @@
           <div class="samx-sidebar-brand-text min-w-0">
             <div class="flex items-center gap-1.5 whitespace-nowrap">
               <span id="sidebar-brand-title" class="text-sm font-black text-white tracking-wide truncate">SAMX-VM</span>
-              <span class="bg-corp-800 border border-corp-700 text-gold-400 text-[10px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap tabular-nums">v1.8.4</span>
+              <span class="bg-corp-800 border border-corp-700 text-gold-400 text-[10px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap tabular-nums">v1.8.5</span>
             </div>
             <p id="sidebar-brand-subtitle" class="text-[10px] text-slate-400 truncate">العرض المرئي والتنسيق التجاري</p>
           </div>
@@ -2127,19 +2161,24 @@
             <span>تصدير PowerPoint</span>
           </button>
 
+          <button type="button" onclick="shareExecutivePdf()" id="btn-share-pdf" class="min-h-[44px] lg:min-h-[40px] lg:flex-1 px-3 py-2 bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white font-black text-xs rounded-xl shadow-sm border border-teal-400/35 active:scale-95 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap" title="مشاركة ملف PDF التنفيذي مباشرة عبر نظام المشاركة في الجوال أو تنزيله">
+            <i data-lucide="share-2" class="w-4 h-4 shrink-0"></i>
+            <span>مشاركة PDF</span>
+          </button>
+
+          <button type="button" onclick="copyExecutiveWhatsAppSummary()" id="btn-copy-whatsapp-summary" class="min-h-[44px] lg:min-h-[40px] lg:flex-1 px-3 py-2 bg-emerald-950/90 hover:bg-emerald-900 text-emerald-200 font-bold text-xs rounded-xl border border-emerald-500/40 active:scale-95 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap" title="نسخ الملخص التنفيذي المنسّق باللغة العربية للصقه في واتساب">
+            <i data-lucide="message-square-text" class="w-4 h-4 text-emerald-400 shrink-0"></i>
+            <span>ملخص واتساب</span>
+          </button>
+
           <button type="button" id="btn-customize-visit-summary" data-action="customize-visit-summary" onclick="openVisitSummaryModal()" class="min-h-[44px] lg:min-h-[40px] lg:flex-1 px-3 py-2 bg-corp-850 hover:bg-corp-800 text-amber-300 border border-amber-500/30 font-bold text-xs rounded-xl active:scale-95 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap" title="مراجعة وتعديل ملخص إنجازات وتعديلات الزيارة">
             <i data-lucide="list-checks" class="w-4 h-4 text-amber-400 shrink-0"></i>
             <span>ملخص الزيارة</span>
           </button>
 
-          <button type="button" id="btn-smart-readiness-audit" data-action="smart-readiness-audit" onclick="openSmartAuditorModal()" class="min-h-[44px] lg:min-h-[40px] lg:flex-1 px-3 py-2 bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white font-bold text-xs rounded-xl shadow-sm border border-sky-400/40 active:scale-95 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap" title="تشغيل المدقق الذكي لمؤشر الجاهزية">
+          <button type="button" id="btn-smart-readiness-audit" data-action="smart-readiness-audit" onclick="openSmartAuditorModal()" class="col-span-2 sm:col-span-3 lg:col-span-1 min-h-[44px] lg:min-h-[40px] lg:flex-1 px-3 py-2 bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white font-bold text-xs rounded-xl shadow-sm border border-sky-400/40 active:scale-95 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap" title="تشغيل المدقق الذكي لمؤشر الجاهزية">
             <i data-lucide="sparkles" class="w-4 h-4 text-amber-300 shrink-0"></i>
             <span>المدقق الذكي</span>
-          </button>
-
-          <button type="button" onclick="shareWhatsAppSummary()" id="btn-share-whatsapp" class="min-h-[44px] lg:min-h-[40px] lg:flex-initial px-3 py-2 bg-teal-700/90 hover:bg-teal-600 text-white font-bold text-xs rounded-xl border border-teal-400/30 active:scale-95 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap" title="مشاركة ملخص الجولة عبر واتساب">
-            <i data-lucide="share-2" class="w-4 h-4 shrink-0"></i>
-            <span>مشاركة واتساب</span>
           </button>
         </div>
 
@@ -2365,7 +2404,7 @@
                 <p class="text-xs text-slate-400">إدارة الهوية البصرية، أرشيف الجولات، رادار المتابعات المفتوحة، المعايير، وسعة التخزين</p>
               </div>
             </div>
-            <span class="text-[11px] font-mono font-bold text-gold-400 bg-corp-950 border border-corp-800 px-2.5 py-1 rounded-lg tabular-nums">v1.8.4</span>
+            <span class="text-[11px] font-mono font-bold text-gold-400 bg-corp-950 border border-corp-800 px-2.5 py-1 rounded-lg tabular-nums">v1.8.5</span>
           </div>
 
           <!-- شريط التبويبات الأربعة: أفقي على الكمبيوتر، كبسولات لمسية قابلة للتمرير على الجوال -->
@@ -2834,7 +2873,7 @@
                     <i data-lucide="refresh-cw" class="w-4 h-4 text-amber-400"></i>
                     <span>تحديثات النظام والعروض</span>
                   </div>
-                  <span class="text-[10px] font-mono text-gold-400 bg-corp-900 px-2 py-0.5 rounded border border-corp-800 tabular-nums">v1.8.4</span>
+                  <span class="text-[10px] font-mono text-gold-400 bg-corp-900 px-2 py-0.5 rounded border border-corp-800 tabular-nums">v1.8.5</span>
                 </div>
                 <p class="text-xs text-slate-400 leading-relaxed">
                   تحقق من توفر تحديثات جديدة لتطبيق الويب (PWA) أو صدّر عروض PowerPoint للجولة الحالية.
@@ -4389,7 +4428,7 @@
               <span class="text-amber-400 text-base">⚡</span>
               <h5 class="font-bold text-xs text-white">نظام التخزين والمزامنة السحابية</h5>
             </div>
-            <span class="text-[10px] font-mono text-gold-400 font-bold bg-gold-500/10 border border-gold-500/30 px-2 py-0.5 rounded tabular-nums">v1.8.4</span>
+            <span class="text-[10px] font-mono text-gold-400 font-bold bg-gold-500/10 border border-gold-500/30 px-2 py-0.5 rounded tabular-nums">v1.8.5</span>
           </div>
           
           <div class="space-y-1.5 text-[11px] text-slate-300 bg-corp-900/60 p-2.5 rounded-xl border border-corp-850">
@@ -4448,6 +4487,28 @@
         </button>
       </div>
 
+    </div>
+  </div>
+
+  <!-- طبقة مؤشر التقدّم الحي للتصدير (PDF / PowerPoint) — مخفية افتراضياً ومستبعدة في الطباعة -->
+  <div id="export-progress-overlay" style="z-index: var(--z-overlay);" class="no-print hidden fixed inset-0 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-live="polite" aria-labelledby="export-progress-title">
+    <div id="export-progress-card" class="w-full max-w-sm rounded-2xl bg-corp-900 border border-corp-700/90 shadow-2xl p-5 space-y-3.5 text-right">
+      <div class="flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center shrink-0">
+            <span class="w-4 h-4 rounded-full border-2 border-amber-400 border-t-transparent animate-spin inline-block"></span>
+          </div>
+          <div class="min-w-0">
+            <h3 id="export-progress-title" class="text-sm font-black text-white truncate">جارٍ تجهيز التقرير التنفيذي</h3>
+            <p id="export-progress-subtitle" class="text-[11px] text-slate-400 truncate">يرجى الانتظار لحظات دون إغلاق الصفحة</p>
+          </div>
+        </div>
+        <span id="export-progress-percent" dir="ltr" class="text-xs font-black text-amber-400 bg-amber-500/10 border border-amber-500/30 px-2 py-0.5 rounded-lg tabular-nums shrink-0">0%</span>
+      </div>
+      <div id="export-progress-track" class="w-full h-2 rounded-full bg-corp-950 border border-corp-800 overflow-hidden">
+        <div id="export-progress-bar" class="h-full rounded-full bg-gradient-to-l from-amber-400 via-amber-500 to-emerald-500 transition-all duration-200 ease-out" style="width: 4%;"></div>
+      </div>
+      <p id="export-progress-stage" class="text-xs font-bold text-slate-200 leading-relaxed min-h-[1.25rem]">جارٍ فحص وتحضير الأصول...</p>
     </div>
   </div>
 

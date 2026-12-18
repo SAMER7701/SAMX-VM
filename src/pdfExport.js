@@ -1,7 +1,8 @@
 /**
- * SAMX-VM Client-Side PDF Generation Engine
- * Version: 1.7.10
+ * SAMX-VM Client-Side PDF Generation Engine & Pre-Export Asset Preflight
+ * Version: 1.8.5
  * Generates high-fidelity downloadable A4 Landscape PDF reports reflecting custom brand identity,
+ * unified Pre-Export Asset Preflight (WebP/R2 conversion + corruption fallback), live progress overlay,
  * Cairo BiDi typography, Executive Matrix (M2), 1-page Summary, 1-page-per-Section layout,
  * shrink-wrapped adaptive image frames, and bottom-anchored compliance footer.
  */
@@ -36,9 +37,613 @@ export { parseJustificationNotes } from './renderers.js';
 
 const A4_PDF_WIDTH_PX = 1123;
 const A4_PDF_HEIGHT_PX = 794;
+const EXPORT_ASSET_FETCH_TIMEOUT_MS = 12000;
+const EXPORT_JPEG_QUALITY = 0.88;
+
+// الحد الأدنى الصالح لصورة 1x1 PNG وJPEG للبيئات غير الرسومية (اختبارات Node)
+const FALLBACK_1X1_PNG_DATA_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const FALLBACK_1X1_JPEG_DATA_URL = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=';
 
 /**
- * التأكد من تحميل خطوط Cairo العربية قبل التقاط الصفحات بـ html2canvas
+ * إتاحة إطار رسم للمتصفح حتى ينعكس تحديث شريط التقدّم الحي بسلاسة على الشاشة
+ */
+export function yieldToBrowserFrame() {
+  if (typeof requestAnimationFrame === 'function') {
+    return new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+  }
+  return Promise.resolve();
+}
+
+/**
+ * التحكم في طبقة التقدّم الحي للتصدير (#export-progress-overlay)
+ */
+export function showExportProgressOverlay(title = 'جارٍ تجهيز الملف التنفيذي', stage = 'جارٍ فحص وتحضير الأصول...', percent = 5) {
+  if (typeof document === 'undefined') return;
+  const overlay = document.getElementById('export-progress-overlay');
+  if (!overlay) return;
+  overlay.classList.remove('hidden');
+  updateExportProgressOverlay(stage, percent, title);
+}
+
+export function updateExportProgressOverlay(stage = '', percent = null, title = null) {
+  if (typeof document === 'undefined') return;
+  const titleEl = document.getElementById('export-progress-title');
+  const stageEl = document.getElementById('export-progress-stage');
+  const barEl = document.getElementById('export-progress-bar');
+  const pctEl = document.getElementById('export-progress-percent');
+
+  if (title && titleEl) {
+    titleEl.textContent = title;
+  }
+  if (typeof stage === 'string' && stage && stageEl) {
+    stageEl.textContent = stage;
+  }
+  if (typeof percent === 'number' && Number.isFinite(percent)) {
+    const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+    if (barEl) barEl.style.width = `${Math.max(4, clamped)}%`;
+    if (pctEl) pctEl.textContent = `${clamped}%`;
+  }
+}
+
+export function hideExportProgressOverlay() {
+  if (typeof document === 'undefined') return;
+  const overlay = document.getElementById('export-progress-overlay');
+  if (overlay) {
+    overlay.classList.add('hidden');
+  }
+}
+
+/**
+ * الكشف عن صيغة الصورة الحقيقية من البصمة السحرية لبيانات Base64
+ */
+export function detectExportBase64Mime(b64Body) {
+  if (!b64Body || typeof b64Body !== 'string') return null;
+  const clean = b64Body.replace(/[\r\n\s]/g, '');
+  if (clean.startsWith('/9j/')) return 'image/jpeg';
+  if (clean.startsWith('iVBORw0KGgo')) return 'image/png';
+  if (clean.startsWith('R0lGOD')) return 'image/gif';
+  if (clean.startsWith('UklGR')) return 'image/webp';
+  if (clean.startsWith('Qk')) return 'image/bmp';
+  if (clean.startsWith('PHN2Zy') || clean.startsWith('PD94bWw')) return 'image/svg+xml';
+  return null;
+}
+
+/**
+ * توحيد ترويسة image/jpg إلى image/jpeg عند التحقق
+ */
+export function normalizeStrictExportImageDataUrl(dataUrl) {
+  if (!dataUrl || typeof dataUrl !== 'string') return null;
+  const trimmed = dataUrl.trim();
+  const m = trimmed.match(/^data:image\/(jpeg|jpg|png);base64,([\s\S]+)$/i);
+  if (!m) return null;
+  const mime = m[1].toLowerCase() === 'png' ? 'image/png' : 'image/jpeg';
+  const body = m[2].replace(/[\r\n\s]/g, '');
+  const normalized = `data:${mime};base64,${body}`;
+  return isStrictPptxImageDataUrl(normalized) ? normalized : null;
+}
+
+/**
+ * تحقق صارم بأن السلسلة Data URL صالحة من نوع image/jpeg أو image/png فقط ببيانات Base64 غير فارغة ومطابقة للبصمة السحرية
+ * (يرفض تماماً WebP أو SVG أو GIF أو الروابط الخام أو السلاسل التالفة)
+ */
+export function isStrictPptxImageDataUrl(dataUrl) {
+  if (!dataUrl || typeof dataUrl !== 'string') return false;
+  const trimmed = dataUrl.trim();
+  const match = trimmed.match(/^data:image\/(jpeg|png);base64,([\s\S]+)$/i);
+  if (!match) return false;
+  const declaredType = match[1].toLowerCase();
+  const body = match[2].replace(/[\r\n\s]/g, '');
+  if (body.length < 32) return false;
+  if (!/^[A-Za-z0-9+/=]+$/.test(body)) return false;
+  const detectedMime = detectExportBase64Mime(body);
+  if (declaredType === 'jpeg' && detectedMime !== 'image/jpeg') return false;
+  if (declaredType === 'png' && detectedMime !== 'image/png') return false;
+  return true;
+}
+
+/**
+ * توليد صورة بديلة نظيفة ومحايدة عند تعذّر تحميل صورة بعينها، لضمان عدم توقف التصدير أو تلف الملف
+ */
+export function createFailedImagePlaceholderDataUrl(label = 'تعذر تحميل الصورة', options = {}) {
+  const format = options.format === 'png' ? 'png' : 'jpeg';
+  const width = options.width || 800;
+  const height = options.height || 500;
+
+  if (typeof document === 'undefined') {
+    return format === 'png' ? FALLBACK_1X1_PNG_DATA_URL : FALLBACK_1X1_JPEG_DATA_URL;
+  }
+
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return format === 'png' ? FALLBACK_1X1_PNG_DATA_URL : FALLBACK_1X1_JPEG_DATA_URL;
+    }
+
+    // خلفية محايدة فاتحة ونظيفة
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(0, 0, width, height);
+
+    // إطار متقطع هادئ
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 4;
+    ctx.setLineDash([12, 8]);
+    ctx.strokeRect(18, 18, width - 36, height - 36);
+    ctx.setLineDash([]);
+
+    // أيقونة إطار صورة محايدة في المنتصف
+    const cx = width / 2;
+    const cy = height / 2 - 26;
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(cx - 38, cy - 28, 76, 56);
+    ctx.beginPath();
+    ctx.moveTo(cx - 26, cy + 16);
+    ctx.lineTo(cx - 8, cy - 4);
+    ctx.lineTo(cx + 8, cy + 10);
+    ctx.lineTo(cx + 24, cy - 8);
+    ctx.lineTo(cx + 32, cy + 16);
+    ctx.stroke();
+
+    // خط مائل خفيف يدل على تعذّر التحميل
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(cx - 44, cy - 34);
+    ctx.lineTo(cx + 44, cy + 34);
+    ctx.stroke();
+
+    // النص العربي النظيف
+    ctx.fillStyle = '#64748b';
+    ctx.font = '700 24px "Cairo", "Tajawal", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.direction = 'rtl';
+    ctx.fillText(label || 'تعذر تحميل الصورة', cx, cy + 58);
+
+    const out = format === 'png'
+      ? canvas.toDataURL('image/png')
+      : canvas.toDataURL('image/jpeg', EXPORT_JPEG_QUALITY);
+
+    if (isStrictPptxImageDataUrl(out)) return out;
+  } catch (_) {}
+
+  return format === 'png' ? FALLBACK_1X1_PNG_DATA_URL : FALLBACK_1X1_JPEG_DATA_URL;
+}
+
+/**
+ * قراءة وتحويل Blob عبر Canvas خارج الشاشة إلى JPEG (بجودة 0.88 وخلفية بيضاء) أو PNG (للشعار)
+ */
+async function convertBlobViaOffscreenCanvas(blob, { isLogo = false } = {}) {
+  if (!blob || typeof document === 'undefined') return null;
+  let bitmap = null;
+  let objectUrl = null;
+
+  try {
+    const canvas = document.createElement('canvas');
+
+    if (typeof createImageBitmap === 'function') {
+      try {
+        bitmap = await createImageBitmap(blob);
+        if (bitmap && bitmap.width > 0 && bitmap.height > 0) {
+          canvas.width = bitmap.width;
+          canvas.height = bitmap.height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return null;
+          if (!isLogo) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+          }
+          ctx.drawImage(bitmap, 0, 0);
+          const dataUrl = isLogo
+            ? canvas.toDataURL('image/png')
+            : canvas.toDataURL('image/jpeg', EXPORT_JPEG_QUALITY);
+          if (isStrictPptxImageDataUrl(dataUrl)) {
+            return { dataUrl, width: canvas.width, height: canvas.height };
+          }
+        }
+      } catch (_) {
+        // التراجع إلى مسار Image
+      }
+    }
+
+    if (typeof Image === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+      return null;
+    }
+
+    objectUrl = URL.createObjectURL(blob);
+    return await decodeImageElementToCanvas(objectUrl, { isLogo, timeoutMs: EXPORT_ASSET_FETCH_TIMEOUT_MS, useCrossOrigin: false });
+  } catch (_) {
+    return null;
+  } finally {
+    if (bitmap && typeof bitmap.close === 'function') {
+      try { bitmap.close(); } catch (_) {}
+    }
+    if (objectUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      try { URL.revokeObjectURL(objectUrl); } catch (_) {}
+    }
+  }
+}
+
+/**
+ * تحميل عنصر Image مع crossOrigin='anonymous' وتحويله عبر Canvas خارج الشاشة
+ */
+function decodeImageElementToCanvas(src, { isLogo = false, timeoutMs = EXPORT_ASSET_FETCH_TIMEOUT_MS, useCrossOrigin = true } = {}) {
+  if (!src || typeof document === 'undefined' || typeof Image === 'undefined') {
+    return Promise.resolve(null);
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+
+    try {
+      const img = new Image();
+      if (useCrossOrigin && !src.startsWith('data:') && !src.startsWith('blob:')) {
+        img.crossOrigin = 'anonymous';
+      }
+      const timer = setTimeout(() => finish(null), timeoutMs);
+
+      img.onload = () => {
+        clearTimeout(timer);
+        try {
+          const w = img.naturalWidth || img.width || 0;
+          const h = img.naturalHeight || img.height || 0;
+          if (w <= 0 || h <= 0) return finish(null);
+
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return finish(null);
+
+          if (!isLogo) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, w, h);
+          }
+          ctx.drawImage(img, 0, 0, w, h);
+          const dataUrl = isLogo
+            ? canvas.toDataURL('image/png')
+            : canvas.toDataURL('image/jpeg', EXPORT_JPEG_QUALITY);
+
+          if (isStrictPptxImageDataUrl(dataUrl)) {
+            return finish({ dataUrl, width: w, height: h });
+          }
+          finish(null);
+        } catch (_) {
+          // حماية ضد Tainted Canvas أو خطأ ترميز
+          finish(null);
+        }
+      };
+
+      img.onerror = () => {
+        clearTimeout(timer);
+        finish(null);
+      };
+
+      img.src = src;
+    } catch (_) {
+      finish(null);
+    }
+  });
+}
+
+/**
+ * جلب رابط سحابي (مثل /api/images/... في Cloudflare R2) بمهلة 12 ثانية وإعادة محاولة واحدة عند الفشل المؤقت
+ * يرفض فوراً استجابات HTML/JSON (مثل صفحات الخطأ أو SPA fallback) ولا يعيد المحاولة على 404/403 الدائمة
+ */
+async function fetchRemoteAssetBlobWithRetry(url, { timeoutMs = EXPORT_ASSET_FETCH_TIMEOUT_MS, retries = 1 } = {}) {
+  if (typeof fetch !== 'function') return { blob: null, permanentFailure: false };
+
+  const isSameOriginRelative = url.startsWith('/') && !url.startsWith('//');
+  const totalAttempts = Math.max(1, 1 + retries);
+
+  for (let attempt = 0; attempt < totalAttempts; attempt++) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      const fetchOpts = isSameOriginRelative
+        ? { credentials: 'same-origin', cache: 'no-store' }
+        : { mode: 'cors', credentials: 'omit', cache: 'no-store' };
+      if (controller) fetchOpts.signal = controller.signal;
+
+      const resp = await fetch(url, fetchOpts);
+      if (resp) {
+        if (resp.status === 404 || resp.status === 403 || resp.status === 401 || resp.status === 410) {
+          return { blob: null, permanentFailure: true };
+        }
+        if (resp.ok) {
+          const contentType = (resp.headers && typeof resp.headers.get === 'function'
+            ? (resp.headers.get('content-type') || '')
+            : '').toLowerCase();
+          if (contentType && (contentType.includes('text/html') || contentType.includes('application/json') || contentType.includes('text/plain'))) {
+            return { blob: null, permanentFailure: true };
+          }
+          const blob = await resp.blob();
+          const blobType = (blob?.type || '').toLowerCase();
+          if (blobType.includes('text/html') || blobType.includes('application/json')) {
+            return { blob: null, permanentFailure: true };
+          }
+          if (blob && blob.size >= 16) {
+            return { blob, permanentFailure: false };
+          }
+        }
+      }
+    } catch (_) {
+      // إعادة محاولة واحدة عند فشل الشبكة أو انتهاء المهلة المؤقت
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+
+    if (attempt < totalAttempts - 1) {
+      await new Promise((res) => setTimeout(res, 350));
+    }
+  }
+  return { blob: null, permanentFailure: false };
+}
+
+/**
+ * التحضير الموحّد لصورة واحدة قبل التصدير (PDF أو PowerPoint):
+ * - يحوّل WebP وأي صيغة غير قياسية عبر Canvas إلى JPEG (0.88 بخلفية بيضاء) لصور المعرض، وإلى PNG للشعار
+ * - يجلب روابط Cloudflare R2 بمهلة 12000ms مع crossOrigin='anonymous' وإعادة محاولة واحدة
+ * - يولّد صورة بديلة محايدة عند الفشل النهائي لحماية الملف من التلف
+ */
+export async function prepareExportImageAsset(src, options = {}) {
+  const isLogo = Boolean(options.isLogo);
+  const timeoutMs = options.timeoutMs || EXPORT_ASSET_FETCH_TIMEOUT_MS;
+  const retries = typeof options.retries === 'number' ? options.retries : 1;
+  const generatePlaceholder = options.generatePlaceholder !== false;
+
+  if (!src || typeof src !== 'string') {
+    return { ok: false, empty: true, failed: false, dataUrl: null, width: 0, height: 0 };
+  }
+  const trimmed = src.trim();
+  if (!trimmed || trimmed === 'null' || trimmed === 'undefined' || trimmed.includes('placehold.co')) {
+    return { ok: false, empty: true, failed: false, dataUrl: null, width: 0, height: 0 };
+  }
+
+  // 1. مسار Data URL
+  if (/^data:/i.test(trimmed)) {
+    const markerIdx = trimmed.toLowerCase().indexOf('base64,');
+    if (markerIdx !== -1) {
+      const body = trimmed.slice(markerIdx + 7).replace(/[\r\n\s]/g, '');
+      const realMime = detectExportBase64Mime(body);
+
+      // بيئة غير متصفح (اختبارات Node): قبول JPEG/PNG الصالحة مباشرة فقط
+      if (typeof document === 'undefined') {
+        const targetMime = realMime === 'image/png' ? 'image/png' : (realMime === 'image/jpeg' ? 'image/jpeg' : null);
+        if (targetMime) {
+          const normalized = `data:${targetMime};base64,${body}`;
+          if (isStrictPptxImageDataUrl(normalized)) {
+            return { ok: true, empty: false, failed: false, dataUrl: normalized, width: 0, height: 0 };
+          }
+        }
+        return {
+          ok: false,
+          empty: false,
+          failed: true,
+          dataUrl: (!isLogo && generatePlaceholder) ? createFailedImagePlaceholderDataUrl('تعذر تحميل الصورة', { format: 'jpeg' }) : null,
+          width: 800,
+          height: 500
+        };
+      }
+
+      // في المتصفح: فك التحويل عبر Canvas لضمان عدم تسريب WebP/SVG/GIF وتوحيد الشفافية والخلفية البيضاء والتحقق من عدم تلف البايتات
+      const safeDeclared = realMime ? `data:${realMime};base64,${body}` : trimmed;
+      const decoded = await decodeImageElementToCanvas(safeDeclared, { isLogo, timeoutMs, useCrossOrigin: false });
+      if (decoded && isStrictPptxImageDataUrl(decoded.dataUrl)) {
+        // إذا كانت الصورة الأصلية JPEG سليمة بالفعل وليست شعاراً (ولا تحتاج تحويل WebP/PNG)، احتفظ بالأصل لتجنب ضغط مزدوج
+        if (!isLogo && realMime === 'image/jpeg') {
+          const origNormalized = `data:image/jpeg;base64,${body}`;
+          if (isStrictPptxImageDataUrl(origNormalized)) {
+            return { ok: true, empty: false, failed: false, dataUrl: origNormalized, width: decoded.width, height: decoded.height };
+          }
+        }
+        if (isLogo && realMime === 'image/png') {
+          const origPng = `data:image/png;base64,${body}`;
+          if (isStrictPptxImageDataUrl(origPng)) {
+            return { ok: true, empty: false, failed: false, dataUrl: origPng, width: decoded.width, height: decoded.height };
+          }
+        }
+        return { ok: true, empty: false, failed: false, dataUrl: decoded.dataUrl, width: decoded.width, height: decoded.height };
+      }
+
+      // محاولة إضافية عبر fetch(dataUrl) -> Blob -> createImageBitmap (مفيدة لبعض صيغ WebP)
+      if (typeof fetch === 'function') {
+        try {
+          const resp = await fetch(safeDeclared);
+          if (resp && resp.ok) {
+            const blob = await resp.blob();
+            const conv = await convertBlobViaOffscreenCanvas(blob, { isLogo });
+            if (conv && isStrictPptxImageDataUrl(conv.dataUrl)) {
+              return { ok: true, empty: false, failed: false, dataUrl: conv.dataUrl, width: conv.width, height: conv.height };
+            }
+          }
+        } catch (_) {}
+      }
+
+      return {
+        ok: false,
+        empty: false,
+        failed: true,
+        dataUrl: (!isLogo && generatePlaceholder) ? createFailedImagePlaceholderDataUrl('تعذر تحميل الصورة', { format: 'jpeg' }) : null,
+        width: 800,
+        height: 500
+      };
+    }
+  }
+
+  // 2. مسار الروابط السحابية (Cloudflare R2 /api/images/... أو http(s):// أو blob:)
+  const cleanUrl = safeImgSrc(trimmed, '');
+  if (cleanUrl && (cleanUrl.startsWith('/') || cleanUrl.startsWith('http://') || cleanUrl.startsWith('https://') || cleanUrl.startsWith('blob:'))) {
+    if (typeof document !== 'undefined') {
+      const fetchRes = await fetchRemoteAssetBlobWithRetry(cleanUrl, { timeoutMs, retries });
+      if (fetchRes.blob) {
+        const conv = await convertBlobViaOffscreenCanvas(fetchRes.blob, { isLogo });
+        if (conv && isStrictPptxImageDataUrl(conv.dataUrl)) {
+          return { ok: true, empty: false, failed: false, dataUrl: conv.dataUrl, width: conv.width, height: conv.height };
+        }
+      }
+
+      // مسار احتياطي عبر Image + crossOrigin='anonymous' فقط إذا لم يكن الفشل دائماً (مثل 404 أو استجابة HTML)
+      if (!fetchRes.permanentFailure) {
+        for (let attempt = 0; attempt <= retries; attempt++) {
+          const decoded = await decodeImageElementToCanvas(cleanUrl, { isLogo, timeoutMs, useCrossOrigin: true });
+          if (decoded && isStrictPptxImageDataUrl(decoded.dataUrl)) {
+            return { ok: true, empty: false, failed: false, dataUrl: decoded.dataUrl, width: decoded.width, height: decoded.height };
+          }
+          if (attempt < retries) {
+            await new Promise((res) => setTimeout(res, 300));
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    ok: false,
+    empty: false,
+    failed: true,
+    dataUrl: (!isLogo && generatePlaceholder) ? createFailedImagePlaceholderDataUrl('تعذر تحميل الصورة', { format: 'jpeg' }) : null,
+    width: 800,
+    height: 500
+  };
+}
+
+/**
+ * خطوة التحضير المسبق والتحقق الموحّد من جميع الصور والشعار قبل تصدير PDF أو PowerPoint
+ */
+export async function preflightExportAssets(auditsOrAudit, brandingInput = null, options = {}) {
+  const audits = Array.isArray(auditsOrAudit) ? auditsOrAudit : [auditsOrAudit].filter(Boolean);
+  const branding = brandingInput || getBrandingSettings();
+  const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
+  const generatePlaceholder = options.generatePlaceholder !== false;
+
+  const uniqueJobs = [];
+  const seenKeys = new Set();
+
+  const rawLogoSrc = (branding?.logoData && branding.logoData !== '/assets/alshiak_logo_2x.png')
+    ? branding.logoData
+    : ALSHIAK_LOGO_BASE64;
+
+  if (rawLogoSrc) {
+    uniqueJobs.push({ key: `__logo__:${rawLogoSrc}`, rawSrc: rawLogoSrc, isLogo: true });
+  }
+
+  audits.forEach((aud) => {
+    (aud?.sections || []).forEach((sec) => {
+      const candidates = [
+        sec?.beforeImg || sec?.imgBefore,
+        sec?.afterImg || sec?.imgAfter
+      ];
+      candidates.forEach((rawSrc) => {
+        if (!rawSrc || typeof rawSrc !== 'string') return;
+        const trimmed = rawSrc.trim();
+        if (!trimmed || trimmed === 'null' || trimmed === 'undefined' || trimmed.includes('placehold.co')) return;
+        if (!seenKeys.has(trimmed)) {
+          seenKeys.add(trimmed);
+          uniqueJobs.push({ key: trimmed, rawSrc: trimmed, isLogo: false });
+        }
+      });
+    });
+  });
+
+  const totalImages = uniqueJobs.length;
+  const imageMap = new Map();
+  const dimsMap = new Map();
+  let completed = 0;
+  let failedCount = 0;
+  let logoDataUrl = ALSHIAK_LOGO_BASE64;
+  let logoWidth = 0;
+  let logoHeight = 0;
+
+  if (onProgress) {
+    onProgress(0, totalImages);
+  }
+
+  for (const job of uniqueJobs) {
+    const res = await prepareExportImageAsset(job.rawSrc, {
+      isLogo: job.isLogo,
+      timeoutMs: options.timeoutMs || EXPORT_ASSET_FETCH_TIMEOUT_MS,
+      retries: typeof options.retries === 'number' ? options.retries : 1,
+      generatePlaceholder
+    });
+
+    if (job.isLogo) {
+      if (res.ok && res.dataUrl && isStrictPptxImageDataUrl(res.dataUrl)) {
+        logoDataUrl = res.dataUrl;
+        logoWidth = res.width || 0;
+        logoHeight = res.height || 0;
+      } else {
+        // عند فشل الشعار المخصص نعود بأمان إلى الشعار الافتراضي الصالح
+        const fallbackLogo = await prepareExportImageAsset(ALSHIAK_LOGO_BASE64, { isLogo: true, generatePlaceholder: false });
+        logoDataUrl = (fallbackLogo.ok && fallbackLogo.dataUrl) ? fallbackLogo.dataUrl : ALSHIAK_LOGO_BASE64;
+        logoWidth = fallbackLogo.width || 0;
+        logoHeight = fallbackLogo.height || 0;
+        if (job.rawSrc !== ALSHIAK_LOGO_BASE64 && res.failed) {
+          failedCount++;
+        }
+      }
+    } else {
+      if (res.failed) failedCount++;
+      imageMap.set(job.rawSrc, res);
+      if (res.dataUrl && res.width > 0 && res.height > 0) {
+        const dim = { w: res.width, h: res.height };
+        dimsMap.set(res.dataUrl, dim);
+        dimsMap.set(job.rawSrc, dim);
+      }
+    }
+
+    completed++;
+    if (onProgress) {
+      onProgress(completed, totalImages);
+    }
+    if (completed % 2 === 0) {
+      await yieldToBrowserFrame();
+    }
+  }
+
+  return {
+    logoDataUrl,
+    logoWidth,
+    logoHeight,
+    imageMap,
+    dimsMap,
+    totalImages,
+    failedCount
+  };
+}
+
+/**
+ * استنساخ سطحي للأقسام مع حقن الصور المحضّرة من خطوة Preflight دون تعديل الحالة الحية (currentAudit)
+ */
+export function applyPreflightToSections(sections = [], imageMap = null) {
+  if (!Array.isArray(sections)) return [];
+  return sections.map((sec) => {
+    const rawBefore = sec?.beforeImg || sec?.imgBefore || null;
+    const rawAfter = sec?.afterImg || sec?.imgAfter || null;
+    const resolvedBefore = rawBefore && imageMap && imageMap.has(rawBefore.trim())
+      ? imageMap.get(rawBefore.trim()).dataUrl
+      : rawBefore;
+    const resolvedAfter = rawAfter && imageMap && imageMap.has(rawAfter.trim())
+      ? imageMap.get(rawAfter.trim()).dataUrl
+      : rawAfter;
+    return {
+      ...sec,
+      beforeImg: resolvedBefore,
+      afterImg: resolvedAfter
+    };
+  });
+}
+
+/**
+ * التأكد من تحميل خطوط Cairo العربية بالكامل قبل التقاط الصفحات بـ html2canvas
  */
 export async function ensureCairoFontsLoaded() {
   try {
@@ -52,58 +657,14 @@ export async function ensureCairoFontsLoaded() {
           document.fonts.load('900 12px "Cairo"')
         ]);
       }
-      await Promise.race([
-        document.fonts.ready,
-        new Promise((res) => setTimeout(res, 1500))
-      ]);
+      if (document.fonts.ready) {
+        await Promise.race([
+          document.fonts.ready,
+          new Promise((res) => setTimeout(res, 2500))
+        ]);
+      }
     }
   } catch (_) {}
-}
-
-/**
- * قراءة الأبعاد الطبيعية لصورة (naturalWidth, naturalHeight) لاستخدامها في تحجيم الإطار بدقة
- */
-function loadPdfImageDimension(src) {
-  return new Promise((resolve) => {
-    if (!src || typeof src !== 'string' || typeof Image === 'undefined') {
-      return resolve(null);
-    }
-    const clean = safeImgSrc(src, '');
-    if (!clean) return resolve(null);
-    try {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => {
-        const w = img.naturalWidth || img.width || 0;
-        const h = img.naturalHeight || img.height || 0;
-        resolve(w > 0 && h > 0 ? { w, h } : null);
-      };
-      img.onerror = () => resolve(null);
-      setTimeout(() => resolve(null), 2000);
-      img.src = clean;
-    } catch (_) {
-      resolve(null);
-    }
-  });
-}
-
-async function preloadPdfImageDimensions(sections = []) {
-  const map = new Map();
-  const tasks = [];
-  sections.forEach((sec) => {
-    [sec?.beforeImg, sec?.afterImg].forEach((src) => {
-      if (src && typeof src === 'string' && !map.has(src)) {
-        map.set(src, null);
-        tasks.push(
-          loadPdfImageDimension(src).then((dim) => {
-            if (dim) map.set(src, dim);
-          })
-        );
-      }
-    });
-  });
-  await Promise.allSettled(tasks);
-  return map;
 }
 
 /**
@@ -957,20 +1518,24 @@ export function renderPdfSectionCardHtml(sec, globalIndex, {
 }
 
 /**
- * تصدير التقرير التنفيذي كملف PDF رقمي جاهز للتحميل (صفحة ملخص واحدة + M2 واحدة + صفحة واحدة لكل قسم)
+ * تصدير التقرير التنفيذي كملف PDF رقمي جاهز للتحميل أو المشاركة الأصلية عبر returnBlob
+ * (صفحة ملخص واحدة + M2 واحدة + صفحة واحدة لكل قسم)
  */
-export async function exportAuditToPdf() {
+export async function exportAuditToPdf(options = {}) {
+  const returnBlob = Boolean(options && options.returnBlob);
   const sections = currentAudit.sections || [];
   if (sections.length === 0) {
     showToast('⚠️ لا توجد أقسام مسجلة في هذا التقرير لتصديرها كـ PDF!', 'error');
-    return;
+    return null;
   }
 
-  const btn = document.getElementById('btn-export-pdf');
+  const btn = returnBlob
+    ? document.getElementById('btn-share-pdf')
+    : document.getElementById('btn-export-pdf');
   const originalHtml = btn ? btn.innerHTML : '';
   if (btn) {
     btn.disabled = true;
-    btn.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 animate-spin text-slate-900"></i><span>جارٍ تجهيز PDF...</span>`;
+    btn.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i><span>${returnBlob ? 'جارٍ تجهيز المشاركة...' : 'جارٍ تجهيز PDF...'}</span>`;
     if (window.lucide && typeof lucide.createIcons === 'function') {
       try { lucide.createIcons(); } catch (e) {}
     }
@@ -979,13 +1544,17 @@ export async function exportAuditToPdf() {
   let renderRoot = null;
 
   try {
-    showToast('📄 جارٍ بناء صفحات الـ PDF مع معايرة الأبعاد وخط Cairo...', 'info');
+    showExportProgressOverlay(
+      returnBlob ? 'تجهيز التقرير للمشاركة (PDF)' : 'تصدير التقرير التنفيذي (PDF)',
+      'جارٍ التحقق من تحميل الخطوط العربية...',
+      4
+    );
+    await yieldToBrowserFrame();
     await ensureCairoFontsLoaded();
 
     const branding = getBrandingSettings();
     const companyName = branding.companyName || 'SAMX-VM';
     const companySubtitle = branding.companySubtitle || 'العرض المرئي والتنسيق التجاري';
-    const officialLogo = branding.logoData || ALSHIAK_LOGO_BASE64;
     const footerDisclaimer = (branding.footerDisclaimer && branding.footerDisclaimer.trim()) || 'تقرير تدقيق معتمد صادر من منصة العرض المرئي الميداني SAMX-VM • سري وخاص بإدارة المعارض';
     const showFooterCompliance = branding.showFooterCompliance !== false && footerDisclaimer.length > 0;
 
@@ -1015,31 +1584,53 @@ export async function exportAuditToPdf() {
     }
     const visitSummaryPoints = getEffectiveVisitSummary(currentAudit);
 
-    // تحميل الأبعاد الحقيقية لكافة الصور مسبقاً
-    const dimsMap = await preloadPdfImageDimensions(sections);
+    // التحضير المسبق الموحّد للصور والشعار (تحويل WebP/R2 + الحماية ضد التلف)
+    const preflight = await preflightExportAssets(currentAudit, branding, {
+      onProgress: (done, total) => {
+        const pct = total > 0 ? 6 + Math.round((done / total) * 29) : 35;
+        updateExportProgressOverlay(
+          total > 0 ? `جارٍ تجهيز الصور (${done}/${total})...` : 'جارٍ إعداد هيكل الصفحات...',
+          pct
+        );
+      }
+    });
+
+    const officialLogo = preflight.logoDataUrl || ALSHIAK_LOGO_BASE64;
+    const resolvedSections = applyPreflightToSections(sections, preflight.imageMap);
+    const dimsMap = preflight.dimsMap;
 
     // بناء جدول الصفحات الصارم: الصفحة 1 ملخص + الصفحة 2 مصفوفة M2 (إن فُعّلت) + صفحة واحدة لكل قسم
     const pageDescriptors = [{ type: 'summary' }];
     if (showMatrixPage) {
       pageDescriptors.push({ type: 'matrix' });
     }
-    sections.forEach((sec, secIdx) => {
+    resolvedSections.forEach((sec, secIdx) => {
       pageDescriptors.push({ type: 'section', sec, secIndex: secIdx });
     });
 
     const totalPages = pageDescriptors.length;
+    updateExportProgressOverlay(`جارٍ تجهيز ${totalPages} صفحات للالتقاط...`, 36);
+    await yieldToBrowserFrame();
 
     renderRoot = document.createElement('div');
     renderRoot.id = 'single-pdf-render-root';
+    renderRoot.setAttribute('dir', 'rtl');
     renderRoot.style.cssText = `
-      position: absolute;
-      left: -9999px;
+      position: fixed;
+      left: -12000px;
       top: 0;
       width: ${A4_PDF_WIDTH_PX}px;
-      background: #ffffff;
-      color: #0f172a;
+      min-width: ${A4_PDF_WIDTH_PX}px;
+      max-width: ${A4_PDF_WIDTH_PX}px;
+      transform: none !important;
+      zoom: 1 !important;
+      background: #ffffff !important;
+      color: #0f172a !important;
+      color-scheme: light !important;
       direction: rtl;
       font-family: 'Cairo', 'Tajawal', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      z-index: -1;
+      pointer-events: none;
     `;
     document.body.appendChild(renderRoot);
 
@@ -1050,12 +1641,19 @@ export async function exportAuditToPdf() {
 
       const pageEl = document.createElement('div');
       pageEl.className = 'single-pdf-page';
+      pageEl.setAttribute('dir', 'rtl');
       pageEl.style.cssText = `
         width: ${A4_PDF_WIDTH_PX}px;
         height: ${A4_PDF_HEIGHT_PX}px;
+        min-width: ${A4_PDF_WIDTH_PX}px;
+        max-width: ${A4_PDF_WIDTH_PX}px;
         box-sizing: border-box;
         padding: 14px 22px;
-        background: #ffffff;
+        background: #ffffff !important;
+        color: #0f172a !important;
+        direction: rtl;
+        transform: none !important;
+        zoom: 1 !important;
         display: flex;
         flex-direction: column;
         justify-content: space-between;
@@ -1126,7 +1724,7 @@ export async function exportAuditToPdf() {
           ? renderPdfSignaturesBlockHtml({ auditorName: cleanAuditor, branchName: cleanBranch, auditDate: cleanDate, compact: true })
           : '';
         for (let level = 0; level <= 3; level++) {
-          assemblePageHtml(renderPdfExecutiveMatrixPageHtml(currentAudit, sections, { compactLevel: level }), sigBlock);
+          assemblePageHtml(renderPdfExecutiveMatrixPageHtml(currentAudit, resolvedSections, { compactLevel: level }), sigBlock);
           if (pageEl.scrollHeight <= A4_PDF_HEIGHT_PX) break;
         }
       } else {
@@ -1178,15 +1776,25 @@ export async function exportAuditToPdf() {
 
     for (let i = 0; i < renderedPages.length; i++) {
       const pageNode = renderedPages[i];
+      const pagePct = 38 + Math.round(((i + 1) / renderedPages.length) * 54);
+      updateExportProgressOverlay(`جارٍ تصدير الصفحة ${i + 1} من ${renderedPages.length}...`, pagePct);
+      await yieldToBrowserFrame();
+
       const canvas = await html2canvas(pageNode, {
         scale: 2,
         useCORS: true,
-        allowTaint: true,
+        allowTaint: false,
         backgroundColor: '#ffffff',
+        width: A4_PDF_WIDTH_PX,
+        height: A4_PDF_HEIGHT_PX,
+        windowWidth: A4_PDF_WIDTH_PX,
+        windowHeight: A4_PDF_HEIGHT_PX,
+        scrollX: 0,
+        scrollY: 0,
         logging: false
       });
 
-      const imgData = canvas.toDataURL('image/jpeg', 0.95);
+      const imgData = canvas.toDataURL('image/jpeg', 0.94);
       pdf.addImage(imgData, 'JPEG', 0, 0, pdfPageWidth, pdfPageHeight, undefined, 'FAST');
 
       if (i < renderedPages.length - 1) {
@@ -1194,17 +1802,43 @@ export async function exportAuditToPdf() {
       }
     }
 
+    updateExportProgressOverlay('جارٍ حفظ الملف...', 97);
+    await yieldToBrowserFrame();
+
     const cleanCompany = (companyName || 'SAMX_VM').replace(/[\\/:*?"<>|]/g, '_').trim();
     const fileBranch = (cleanBranch || 'Store').replace(/[\\/:*?"<>|]/g, '_').trim();
     const fileDate = (cleanDate || '').replace(/[\\/:*?"<>|]/g, '_').trim();
     const fileName = `تقرير_تدقيق_${cleanCompany}_${fileBranch}_${fileDate}.pdf`;
 
+    if (preflight.failedCount > 0) {
+      showToast(`⚠️ تعذر تحميل ${preflight.failedCount} صورة أثناء التجهيز وتم استبدالها ببطاقة بديلة آمنة`, 'warning');
+    }
+
+    if (returnBlob) {
+      const blob = pdf.output('blob');
+      updateExportProgressOverlay('تم تجهيز ملف PDF بنجاح', 100);
+      return {
+        blob,
+        fileName,
+        failedCount: preflight.failedCount,
+        pageCount: renderedPages.length
+      };
+    }
+
     pdf.save(fileName);
+    updateExportProgressOverlay('تم حفظ ملف PDF بنجاح', 100);
     showToast(`✅ تم تحميل تقرير الـ PDF بنجاح: ${fileName}`, 'success');
+    return {
+      fileName,
+      failedCount: preflight.failedCount,
+      pageCount: renderedPages.length
+    };
   } catch (err) {
     console.error('exportAuditToPdf error:', err);
-    showToast('حدث خطأ أثناء معالجة PDF، يمكنك استخدام زر "طباعة / نافذة PDF" المباشر.', 'error');
+    showToast('حدث خطأ أثناء معالجة PDF، يمكنك استخدام زر "طباعة" المباشر.', 'error');
+    return null;
   } finally {
+    hideExportProgressOverlay();
     if (renderRoot && renderRoot.parentNode) {
       renderRoot.parentNode.removeChild(renderRoot);
     }
@@ -1251,11 +1885,15 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
     btn.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i><span>جارٍ تجهيز التقرير الشهري المجمع (${selectedAudits.length} جولات)...</span>`;
   }
 
-  showToast(`⏳ جارٍ تجميع ${selectedAudits.length} جولات تدقيق وبناء التقرير الشهري الشامل...`, 'info');
-
   let renderRoot = null;
 
   try {
+    showExportProgressOverlay(
+      `تصدير التقرير الشهري المجمع (${selectedAudits.length} جولات)`,
+      'جارٍ التحقق من تحميل الخطوط العربية...',
+      4
+    );
+    await yieldToBrowserFrame();
     await ensureCairoFontsLoaded();
 
     const branding = getBrandingSettings();
@@ -1270,15 +1908,13 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
     let followupCount = 0;
     let actionCount = 0;
     const branchesSet = new Set();
-    const allSectionsFlat = [];
 
     selectedAudits.forEach(aud => {
       if (aud.branchName) branchesSet.add(aud.branchName);
       (aud.sections || []).forEach(sec => {
         totalSections++;
-        allSectionsFlat.push(sec);
-        if (sec.beforeImg) totalPhotos++;
-        if (sec.afterImg) totalPhotos++;
+        if (sec.beforeImg || sec.imgBefore) totalPhotos++;
+        if (sec.afterImg || sec.imgAfter) totalPhotos++;
         const secStatuses = getSectionStatuses(sec);
         if (secStatuses.includes('store_followup')) followupCount++;
         if (secStatuses.includes('management_action')) actionCount++;
@@ -1286,7 +1922,16 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
       });
     });
 
-    const dimsMap = await preloadPdfImageDimensions(allSectionsFlat);
+    const preflight = await preflightExportAssets(selectedAudits, branding, {
+      onProgress: (done, total) => {
+        const pct = total > 0 ? 6 + Math.round((done / total) * 32) : 38;
+        updateExportProgressOverlay(
+          total > 0 ? `جارٍ تجهيز الصور (${done}/${total})...` : 'جارٍ إعداد صفحات التقرير المجمع...',
+          pct
+        );
+      }
+    });
+    const dimsMap = preflight.dimsMap;
 
     const complianceRate = totalSections > 0 ? Math.round((resolvedCount / totalSections) * 100) : 100;
     const earliestDate = selectedAudits[0].auditDate || '';
@@ -1298,19 +1943,27 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
     const escCompanySubtitle = wrapEnglishBidiHtml(companySubtitle);
     const escPeriodTitle = wrapEnglishBidiHtml(periodTitle);
     const escBranchesSummary = wrapEnglishBidiHtml(Array.from(branchesSet).slice(0, 4).join('، '));
-    const safeBulkLogo = escapeHtml(safeImgSrc(branding.logoData, ALSHIAK_LOGO_BASE64));
+    const safeBulkLogo = escapeHtml(safeImgSrc(preflight.logoDataUrl, ALSHIAK_LOGO_BASE64));
 
     renderRoot = document.createElement('div');
     renderRoot.id = 'bulk-monthly-pdf-render-root';
+    renderRoot.setAttribute('dir', 'rtl');
     renderRoot.style.cssText = `
-      position: absolute;
-      left: -9999px;
+      position: fixed;
+      left: -12000px;
       top: 0;
       width: ${A4_PDF_WIDTH_PX}px;
-      background: #ffffff;
-      color: #0f172a;
+      min-width: ${A4_PDF_WIDTH_PX}px;
+      max-width: ${A4_PDF_WIDTH_PX}px;
+      transform: none !important;
+      zoom: 1 !important;
+      background: #ffffff !important;
+      color: #0f172a !important;
+      color-scheme: light !important;
       direction: rtl;
       font-family: 'Cairo', 'Tajawal', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      z-index: -1;
+      pointer-events: none;
     `;
     document.body.appendChild(renderRoot);
 
@@ -1515,7 +2168,7 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
 
     for (let audIdx = 0; audIdx < selectedAudits.length; audIdx++) {
       const aud = selectedAudits[audIdx];
-      const sections = aud.sections || [];
+      const sections = applyPreflightToSections(aud.sections || [], preflight.imageMap);
       if (sections.length === 0) continue;
 
       const audBranch = sanitizeCorporateText(aud.branchName, 'معرض تجزئة معتمد');
@@ -1678,15 +2331,25 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
 
     for (let i = 0; i < pages.length; i++) {
       const pageEl = pages[i];
+      const pct = 40 + Math.round(((i + 1) / pages.length) * 54);
+      updateExportProgressOverlay(`جارٍ تصدير الصفحة ${i + 1} من ${pages.length}...`, pct);
+      await yieldToBrowserFrame();
+
       const canvas = await html2canvas(pageEl, {
         scale: 2,
         useCORS: true,
-        allowTaint: true,
+        allowTaint: false,
         backgroundColor: '#ffffff',
+        width: A4_PDF_WIDTH_PX,
+        height: A4_PDF_HEIGHT_PX,
+        windowWidth: A4_PDF_WIDTH_PX,
+        windowHeight: A4_PDF_HEIGHT_PX,
+        scrollX: 0,
+        scrollY: 0,
         logging: false
       });
 
-      const imgData = canvas.toDataURL('image/jpeg', 0.95);
+      const imgData = canvas.toDataURL('image/jpeg', 0.94);
       pdf.addImage(imgData, 'JPEG', 0, 0, pdfPageWidth, pdfPageHeight, undefined, 'FAST');
 
       if (i < pages.length - 1) {
@@ -1694,16 +2357,25 @@ export async function exportBulkMonthlyAuditPdf(selectedAuditIds = null) {
       }
     }
 
+    updateExportProgressOverlay('جارٍ حفظ الملف...', 97);
+    await yieldToBrowserFrame();
+
     const cleanCompany = (companyName || 'SAMX_VM').replace(/[\\/:*?"<>|]/g, '_').trim();
     const cleanPeriod = (periodTitle || 'الدورة_الشهرية').replace(/[\\/:*?"<>|]/g, '_').slice(0, 30).trim();
     const fileName = `تقرير_الدورة_الشهرية_المجمعة_${cleanCompany}_${cleanPeriod}.pdf`;
 
+    if (preflight.failedCount > 0) {
+      showToast(`⚠️ تعذر تحميل ${preflight.failedCount} صورة وتم استبدالها ببطاقة بديلة آمنة`, 'warning');
+    }
+
     pdf.save(fileName);
+    updateExportProgressOverlay('تم حفظ التقرير الشهري المجمع بنجاح', 100);
     showToast(`🎉 تم تحميل تقرير الدورة الشهرية المجمع بنجاح: ${fileName}`, 'success');
   } catch (err) {
     console.error('exportBulkMonthlyAuditPdf error:', err);
     showToast(`حدث خطأ أثناء تصدير التقرير الشهري المجمع: ${err.message}`, 'error');
   } finally {
+    hideExportProgressOverlay();
     if (renderRoot && renderRoot.parentNode) {
       renderRoot.parentNode.removeChild(renderRoot);
     }
@@ -1758,4 +2430,6 @@ if (typeof window !== 'undefined') {
   window.exportAuditToPdf = exportAuditToPdf;
   window.exportBulkMonthlyAuditPdf = exportBulkMonthlyAuditPdf;
   window.exportBulkSelectedJson = exportBulkSelectedJson;
+  window.preflightExportAssets = preflightExportAssets;
+  window.isStrictPptxImageDataUrl = isStrictPptxImageDataUrl;
 }

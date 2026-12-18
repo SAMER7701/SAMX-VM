@@ -1,10 +1,10 @@
 /**
  * SAMX-VM Core Data & State Store
- * Version: 1.8.4
+ * Version: 1.8.5
  * Architecture: IndexedDB-First + Memory Cache + User-Scoped Offline Cache + R2 Cloud Sync
  */
 
-export const APP_VERSION = '1.8.4';
+export const APP_VERSION = '1.8.5';
 
 import { ALSHIAK_LOGO_BASE64 } from './logo.js';
 export { ALSHIAK_LOGO_BASE64 };
@@ -1962,6 +1962,93 @@ export function extractOpenActions(activeAuditObj = null, archivedList = null) {
   return results;
 }
 
+/**
+ * بناء نص الملخص التنفيذي المنسّق باللغة العربية للمشاركة الفورية عبر واتساب
+ * دالة نقية قابلة للاختبار تشمل: اسم المنشأة، الفرع، التاريخ والأسبوع، الأخصائي،
+ * مؤشر الجاهزية ومؤشر التطوّر التاريخي (إن وُجد)، الإحصاءات السريعة، وقائمة المتابعات المفتوحة بمسؤوليها.
+ */
+export function buildExecutiveWhatsAppSummaryText(auditInput = currentAudit, brandingInput = null, archivedList = null) {
+  const audit = auditInput || {};
+  const branding = brandingInput || getBrandingSettings();
+  const companyName = String(branding?.companyName || DEFAULT_BRANDING.companyName || 'SAMX-VM').trim();
+  const branch = String(audit.branchName || 'فرع المعرض العام').trim();
+  const auditor = String(audit.auditorName || 'أخصائي العرض المرئي').trim();
+  const auditDate = String(audit.auditDate || new Date().toISOString().split('T')[0]).trim();
+  const weekNum = audit.weekNumber || calculateCurrentWeek(auditDate);
+  const sections = Array.isArray(audit.sections) ? audit.sections : [];
+
+  const totalSections = sections.length;
+  let resolvedCount = 0;
+  let followupCount = 0;
+  let actionCount = 0;
+  const openTasks = [];
+
+  sections.forEach((sec, idx) => {
+    const statuses = getSectionStatuses(sec);
+    const hasFollowup = statuses.includes('store_followup');
+    const hasAction = statuses.includes('management_action');
+    if (hasFollowup) followupCount++;
+    if (hasAction) actionCount++;
+    if (!hasFollowup && !hasAction) {
+      resolvedCount++;
+    } else {
+      const title = String(sec?.title || `القسم ${idx + 1}`).trim();
+      const statusLabel = (hasFollowup && hasAction)
+        ? 'متابعة + تدخل إداري'
+        : (hasAction ? 'تدخل إداري / صيانة' : 'متابعة للمتجر');
+      const assignee = String(sec?.actionAssignee || 'مدير المعرض').trim();
+      const dueDate = String(sec?.actionDueDate || '').trim();
+      openTasks.push({ title, statusLabel, assignee, dueDate });
+    }
+  });
+
+  const scoreObj = calculateReadinessScore(audit);
+  const scoreDisplay = totalSections > 0
+    ? (scoreObj?.text || `${Math.round(Number(scoreObj?.percent || 0))}%`)
+    : '—';
+
+  const progressDelta = computeBranchProgressDelta(audit, archivedList);
+  let deltaLine = '';
+  if (progressDelta) {
+    const sign = progressDelta.delta > 0 ? `+${progressDelta.delta}%` : `${progressDelta.delta}%`;
+    const arrow = progressDelta.direction === 'up' ? '▲' : (progressDelta.direction === 'down' ? '▼' : '•');
+    const prevDateSuffix = progressDelta.previousDate ? ` (${progressDelta.previousDate})` : '';
+    deltaLine = `📈 *التطوّر عن الزيارة السابقة${prevDateSuffix}:* ${arrow} ${sign} (${progressDelta.previousScore}% ← ${progressDelta.currentScore}%)`;
+  }
+
+  const lines = [
+    `*تقرير تدقيق العرض المرئي — ${companyName}*`,
+    `🏪 *المعرض:* ${branch}`,
+    `📅 *التاريخ:* ${auditDate}  |  *الأسبوع:* ${weekNum}`,
+    `👤 *أخصائي الـ VM:* ${auditor}`,
+    `📊 *مؤشر الجاهزية البصرية:* ${scoreDisplay}`
+  ];
+
+  if (deltaLine) {
+    lines.push(deltaLine);
+  }
+
+  lines.push(
+    '',
+    `📋 *الإحصاءات السريعة (${totalSections} أقسام):*`,
+    `✅ مكتمل ومعالج: ${resolvedCount}`,
+    `⏳ متابعة للمتجر: ${followupCount}`,
+    `🔧 تدخل إداري / صيانة: ${actionCount}`
+  );
+
+  if (openTasks.length > 0) {
+    lines.push('', `📌 *المتابعات المفتوحة (${openTasks.length}):*`);
+    openTasks.forEach((task, i) => {
+      const dueSuffix = task.dueDate ? ` — الموعد: ${task.dueDate}` : '';
+      lines.push(`${i + 1}. ${task.title} (${task.statusLabel}) | المسؤول: ${task.assignee}${dueSuffix}`);
+    });
+  } else {
+    lines.push('', '✨ *اكتمال الجاهزية:* جميع الأقسام مكتملة ومعتمدة دون مهام مفتوحة.');
+  }
+
+  return lines.join('\n');
+}
+
 // تصدير الحالة لدوال النطاق العام (Global Scope Protection)
 if (typeof window !== 'undefined') {
   window.APP_VERSION = APP_VERSION;
@@ -2033,6 +2120,7 @@ if (typeof window !== 'undefined') {
   window.getPendingSyncAudits = getPendingSyncAudits;
   window.computeBranchProgressDelta = computeBranchProgressDelta;
   window.extractOpenActions = extractOpenActions;
+  window.buildExecutiveWhatsAppSummaryText = buildExecutiveWhatsAppSummaryText;
   window.initStorageEngine = initStorageEngine;
   window.getStorageQuotaInfo = getStorageQuotaInfo;
   window.STORAGE_KEY_SAVED_TOURS = STORAGE_KEY_SAVED_TOURS;

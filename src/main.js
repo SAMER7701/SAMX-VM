@@ -1,6 +1,6 @@
 /**
  * SAMX-VM Main Controller & Boot Layer
- * Version: 1.8.4
+ * Version: 1.8.5
  * Architecture: ES Modules Coordinator
  */
 
@@ -15,6 +15,7 @@ import {
   calculateReadinessScore,
   computeBranchProgressDelta,
   extractOpenActions,
+  buildExecutiveWhatsAppSummaryText,
   markArchivedAuditCloudSynced,
   getPendingSyncAudits,
   loadMetadata,
@@ -5852,22 +5853,122 @@ export async function exportPptxA4Report() {
   }
 }
 
-export async function shareWhatsAppSummary() {
-  const branch = currentAudit.branchName || 'فرع المعرض العام';
-  const date = currentAudit.auditDate || new Date().toISOString().split('T')[0];
-  const auditor = currentAudit.auditorName || 'أخصائي الـ VM';
-  const secCount = (currentAudit.sections || []).length;
-  const score = calculateReadinessScore(currentAudit);
-  const scoreLine = (secCount > 0) ? `\n📊 *مؤشر الجاهزية البصرية:* ${score.text}` : '';
-  
-  const msg = `*تقرير الزيارة الميدانية للعرض المرئي (SAMX-VM)*\n🏠 *المعرض:* ${branch}\n📅 *تاريخ التدقيق:* ${date}\n👤 *أخصائي الـ VM:* ${auditor}\n📋 *إجمالي الأقسام:* ${secCount} أقسام${scoreLine}\n\n📄 التقرير التنفيذي الرسمي المعتمد جاهز ومحفوظ بصيغة PDF.`;
-  
-  const waUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`;
-  try {
-    window.open(waUrl, '_blank');
-  } catch (e) {
-    window.location.href = waUrl;
+/**
+ * تنزيل Blob محلياً كبديل تلقائي عند عدم دعم Web Share API للملفات (مثلاً على متصفحات سطح المكتب)
+ */
+function triggerBlobDownload(blob, fileName) {
+  const url = window.URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.style.display = 'none';
+  anchor.href = url;
+  anchor.download = fileName;
+  document.body.appendChild(anchor);
+  anchor.click();
+  setTimeout(() => {
+    try { window.URL.revokeObjectURL(url); } catch (_) {}
+    if (anchor.parentNode) anchor.parentNode.removeChild(anchor);
+  }, 5000);
+}
+
+/**
+ * نسخ نص إلى الحافظة مع بديل textarea آمن للمتصفحات المقيدة أو داخل iframe
+ */
+async function copyTextToClipboardSafe(text) {
+  if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {
+      // المتابعة إلى بديل textarea
+    }
   }
+  if (typeof document !== 'undefined') {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const copied = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return Boolean(copied);
+    } catch (_) {}
+  }
+  return false;
+}
+
+/**
+ * مشاركة ملف PDF التنفيذي مباشرة عبر نظام المشاركة الأصلي في الجوال (Web Share API)
+ * مع تنزيل تلقائي وتنبيه واضح على متصفحات سطح المكتب غير الداعمة لمشاركة الملفات
+ */
+export async function shareExecutivePdf() {
+  if (!modalState.isBypassingValidation) {
+    const passed = validateAuditQuality(() => {
+      shareExecutivePdf();
+    });
+    if (!passed) return;
+  }
+
+  syncBrandingUI();
+  renderPrintSections();
+  syncPreviewContextBar();
+  toggleReportFooter();
+  toggleReadinessScore();
+  relocatePrintFooterDisclaimer();
+  fitMatrixToSinglePage();
+
+  const result = await exportAuditToPdf({ returnBlob: true });
+  if (!result || !result.blob) return;
+
+  const { blob, fileName } = result;
+  const branding = getBrandingSettings();
+  const companyName = branding?.companyName || 'SAMX-VM';
+  const branch = currentAudit.branchName || 'فرع المعرض العام';
+  const shareTitle = `تقرير تدقيق ${companyName} — ${branch}`;
+  const shareText = buildExecutiveWhatsAppSummaryText(currentAudit, branding, getArchivedAudits());
+
+  try {
+    if (typeof File === 'function' && typeof navigator !== 'undefined' && typeof navigator.canShare === 'function' && typeof navigator.share === 'function') {
+      const pdfFile = new File([blob], fileName, { type: 'application/pdf' });
+      if (navigator.canShare({ files: [pdfFile] })) {
+        await navigator.share({
+          title: shareTitle,
+          text: shareText,
+          files: [pdfFile]
+        });
+        showToast('✅ تمت مشاركة ملف التقرير بنجاح', 'success');
+        return;
+      }
+    }
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      return;
+    }
+    console.warn('Web Share API fallback to download:', err);
+  }
+
+  triggerBlobDownload(blob, fileName);
+  showToast('تم تنزيل ملف PDF — يمكنك إرفاقه مباشرة', 'success');
+}
+
+/**
+ * نسخ الملخص التنفيذي المنسّق باللغة العربية إلى الحافظة للصقه مباشرة في واتساب
+ */
+export async function copyExecutiveWhatsAppSummary() {
+  const summaryText = buildExecutiveWhatsAppSummaryText(currentAudit, getBrandingSettings(), getArchivedAudits());
+  const copied = await copyTextToClipboardSafe(summaryText);
+  if (copied) {
+    showToast('تم نسخ الملخص التنفيذي — جاهز للصق في واتساب', 'success');
+  } else {
+    showToast('⚠️ تعذر النسخ التلقائي للحافظة في هذا المتصفح', 'error');
+  }
+  return summaryText;
+}
+
+export async function shareWhatsAppSummary() {
+  return copyExecutiveWhatsAppSummary();
 }
 
 export function setupNetworkStatusListener() {
@@ -6532,6 +6633,9 @@ if (typeof window !== 'undefined') {
   window.exportPptxReport = exportPptxReport;
   window.exportAuditToPptxA4 = exportAuditToPptxA4;
   window.exportPptxA4Report = exportPptxA4Report;
+  window.shareExecutivePdf = shareExecutivePdf;
+  window.copyExecutiveWhatsAppSummary = copyExecutiveWhatsAppSummary;
+  window.buildExecutiveWhatsAppSummaryText = buildExecutiveWhatsAppSummaryText;
   window.shareWhatsAppSummary = shareWhatsAppSummary;
   window.setupNetworkStatusListener = setupNetworkStatusListener;
   window.openSectionManagerModal = openSectionManagerModal;

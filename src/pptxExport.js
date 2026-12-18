@@ -1,10 +1,11 @@
 /**
  * SAMX-VM PowerPoint Export Engine (.pptx)
- * Version: 1.7.10
+ * Version: 1.8.5
  * Architecture: Client-Side Native Presentation Generator
  * Generates fully editable A4 Landscape and 16:9 widescreen executive slides matching PDF layout,
- * Cairo BiDi typography, tight adaptive image frames, M2 Executive Matrix, 1-slide Summary,
- * 1-slide-per-Section (zero continuation overflow), and bottom-anchored compliance footer.
+ * wired to unified Pre-Export Asset Preflight, live progress overlay, strict JPEG/PNG payload validation,
+ * hardened OpenXML/DOMParser verification, Cairo BiDi typography, tight adaptive image frames,
+ * M2 Executive Matrix, 1-slide Summary, 1-slide-per-Section, and bottom-anchored compliance footer.
  */
 
 import pptxgen from 'pptxgenjs';
@@ -12,6 +13,16 @@ import JSZip from 'jszip';
 import { currentAudit, getBrandingSettings, getSectionStatuses, calculateReadinessScore, DEFAULT_BRANDING, getSectionSubOptions } from './store.js';
 import { showToast, getDynamicJustifications, getEffectiveVisitSummary, cleanSummaryPointText, isNegativeOrUnappliedFinding, formatNegativeChecklistLabel, analyzeSectionSemantics, sanitizeCorporateText, sanitizeSectionTitle, fixBrokenBidiText } from './renderers.js';
 import { ALSHIAK_LOGO_BASE64 } from './logo.js';
+import {
+  preflightExportAssets,
+  prepareExportImageAsset,
+  isStrictPptxImageDataUrl,
+  normalizeStrictExportImageDataUrl,
+  showExportProgressOverlay,
+  updateExportProgressOverlay,
+  hideExportProgressOverlay,
+  yieldToBrowserFrame
+} from './pdfExport.js';
 
 /**
  * استخراج بيانات شارة الحالة الموحدة من مصفوفة الحالات المتعددة
@@ -346,73 +357,74 @@ async function fetchImageAsBase64(url) {
 
 /**
  * تجهيز كائن الصورة المتوافق تماماً مع مكتبة pptxgenjs ومع معايير OOXML في Microsoft PowerPoint:
- * - يتحقق من البصمة السحرية الفعلية للصورة (PNG/JPEG/GIF/WebP)
- * - يحوّل WebP وSVG وروابط R2/API إلى JPEG/PNG ولا يسمح أبداً بتمرير WebP أو SVG خام إلى pptxgenjs
+ * - يسمح حصراً بـ data:image/jpeg;base64,... أو data:image/png;base64,... ببيانات Base64 سليمة ومطابقة للبصمة السحرية
+ * - يرفض تماماً WebP أو SVG أو GIF أو الروابط الخام غير المحوّلة
  */
-async function preparePptxImage(src) {
+async function preparePptxImage(src, options = {}) {
   if (!src || typeof src !== 'string') return null;
   const trimmed = src.trim();
   if (!trimmed || trimmed === 'null' || trimmed === 'undefined' || trimmed.includes('placehold.co')) {
     return null;
   }
 
-  if (trimmed.toLowerCase().includes('base64,')) {
-    const b64MarkerIdx = trimmed.toLowerCase().indexOf('base64,');
-    const b64Body = trimmed.slice(b64MarkerIdx + 7).replace(/[\r\n\s]/g, '');
-    if (b64Body.length < 16) return null;
-
-    const detectedMime = detectBase64ImageMime(b64Body);
-    const headerMatch = trimmed.match(/^data:(image\/[a-z0-9.+\-]+);/i);
-    const declaredMime = headerMatch ? headerMatch[1].toLowerCase() : null;
-    const effectiveMime = detectedMime || declaredMime || 'image/jpeg';
-    const normalizedDataUrl = `data:${effectiveMime};base64,${b64Body}`;
-
-    const isSafePowerPointMime = /^image\/(?:jpeg|jpg|png|gif)$/i.test(effectiveMime);
-    if (!isSafePowerPointMime) {
-      if (typeof document !== 'undefined') {
-        const converted = await fetchImageAsBase64(normalizedDataUrl);
-        if (converted && /^data:image\/(?:jpeg|jpg|png|gif);base64,/i.test(converted)) {
-          return { data: converted };
-        }
-      }
-      // عدم تسريب WebP أو SVG خام إلى pptxgenjs لأن PowerPoint المكتبي يرفض حزمة OPC بدون ContentType مطابق
-      return null;
-    }
-    return { data: normalizedDataUrl };
+  // استغلال مسار التحضير الموحّد (Pre-Export Asset Preflight)
+  const asset = await prepareExportImageAsset(trimmed, {
+    isLogo: Boolean(options.isLogo),
+    generatePlaceholder: options.generatePlaceholder !== false
+  });
+  const strictData = normalizeStrictExportImageDataUrl(asset?.dataUrl);
+  if (strictData && isStrictPptxImageDataUrl(strictData)) {
+    return {
+      data: strictData,
+      naturalW: asset.width || 0,
+      naturalH: asset.height || 0,
+      failed: Boolean(asset.failed)
+    };
   }
 
+  // مسار احتياطي مباشر للبيانات الخام Base64 (في بيئة Node) إذا كانت JPEG أو PNG سليمة
   if (trimmed.length > 100 && /^[A-Za-z0-9+/=_\-\r\n\s]+$/.test(trimmed)) {
     const raw = trimmed.replace(/[\r\n\s]/g, '');
-    const mime = detectBase64ImageMime(raw) || 'image/jpeg';
-    const dataUrl = `data:${mime};base64,${raw}`;
-    if (!/^image\/(?:jpeg|jpg|png|gif)$/i.test(mime)) {
-      if (typeof document !== 'undefined') {
-        const converted = await fetchImageAsBase64(dataUrl);
-        if (converted && /^data:image\/(?:jpeg|jpg|png|gif);base64,/i.test(converted)) {
-          return { data: converted };
-        }
+    const mime = detectBase64ImageMime(raw);
+    if (mime === 'image/jpeg' || mime === 'image/png') {
+      const candidate = `data:${mime};base64,${raw}`;
+      if (isStrictPptxImageDataUrl(candidate)) {
+        return { data: candidate, naturalW: 0, naturalH: 0, failed: false };
       }
-      return null;
-    }
-    return { data: dataUrl };
-  }
-
-  if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('blob:') || trimmed.startsWith('/')) {
-    const base64Data = await fetchImageAsBase64(trimmed);
-    if (base64Data && /^data:image\/(?:jpeg|jpg|png|gif);base64,/i.test(base64Data)) {
-      return { data: base64Data };
-    }
-    // خارج المتصفح فقط يمكن تمرير روابط HTTPS ذات امتداد صورة صريح متوافق
-    if (
-      typeof document === 'undefined' &&
-      (trimmed.startsWith('http://') || trimmed.startsWith('https://')) &&
-      /\.(?:jpe?g|png|gif)(\?|#|$)/i.test(trimmed)
-    ) {
-      return { path: trimmed };
     }
   }
 
   return null;
+}
+
+/**
+ * استخراج كائن الصورة الصارم من نتيجة Preflight المسبقة مع ضمان عدم تسرب أي صيغة غير JPEG/PNG
+ */
+async function resolvePptxImageFromPreflight(rawSrc, preflightMap, options = {}) {
+  if (!rawSrc || typeof rawSrc !== 'string') return null;
+  const trimmed = rawSrc.trim();
+  if (!trimmed || trimmed === 'null' || trimmed === 'undefined' || trimmed.includes('placehold.co')) {
+    return null;
+  }
+
+  if (preflightMap && preflightMap.has(trimmed)) {
+    const entry = preflightMap.get(trimmed);
+    const strictData = normalizeStrictExportImageDataUrl(entry?.dataUrl);
+    if (strictData && isStrictPptxImageDataUrl(strictData)) {
+      const dims = (entry.width > 0 && entry.height > 0)
+        ? { width: entry.width, height: entry.height }
+        : extractBase64ImageDimensions(strictData);
+      return {
+        data: strictData,
+        naturalW: dims?.width || 0,
+        naturalH: dims?.height || 0,
+        failed: Boolean(entry.failed)
+      };
+    }
+    return null;
+  }
+
+  return await preparePptxImageWithMeta(trimmed, options);
 }
 
 /**
@@ -458,12 +470,22 @@ export async function buildAuditPptx16x9Presentation(auditData = currentAudit, b
   const scoreColors = getReadinessBadgeColors(scoreResult, sections.length > 0);
   const scoreTextDisplay = sections.length === 0 ? '—' : (scoreResult.text || `${scoreResult.percent}%`);
 
-  const primaryLogoSrc = (branding.logoData && branding.logoData !== '/assets/alshiak_logo_2x.png')
-    ? branding.logoData
-    : ALSHIAK_LOGO_BASE64;
-  let logoObj = await preparePptxImageWithMeta(primaryLogoSrc);
-  if (!logoObj && primaryLogoSrc !== ALSHIAK_LOGO_BASE64) {
-    logoObj = await preparePptxImageWithMeta(ALSHIAK_LOGO_BASE64);
+  const preflight = options.preflight || await preflightExportAssets(audit, branding, {
+    onProgress: options.onPreflightProgress
+  });
+
+  const strictLogoData = normalizeStrictExportImageDataUrl(preflight.logoDataUrl)
+    || normalizeStrictExportImageDataUrl(ALSHIAK_LOGO_BASE64);
+  let logoObj = null;
+  if (strictLogoData && isStrictPptxImageDataUrl(strictLogoData)) {
+    const lDims = (preflight.logoWidth > 0 && preflight.logoHeight > 0)
+      ? { width: preflight.logoWidth, height: preflight.logoHeight }
+      : extractBase64ImageDimensions(strictLogoData);
+    logoObj = {
+      data: strictLogoData,
+      naturalW: lDims?.width || 0,
+      naturalH: lDims?.height || 0
+    };
   }
 
   const visitSummaryPoints = getEffectiveVisitSummary(audit)
@@ -483,10 +505,22 @@ export async function buildAuditPptx16x9Presentation(auditData = currentAudit, b
   for (let i = 0; i < sections.length; i++) {
     const sec = sections[i];
     const plan = prepareSectionPlanA4(sec, i, { maxPanelH: 2.18, minPanelH: 1.18 });
-    const beforeImgObj = await preparePptxImageWithMeta(sec.beforeImg);
-    const afterImgObj = await preparePptxImageWithMeta(sec.afterImg);
+    const beforeImgObj = await resolvePptxImageFromPreflight(sec.beforeImg || sec.imgBefore, preflight.imageMap);
+    const afterImgObj = await resolvePptxImageFromPreflight(sec.afterImg || sec.imgAfter, preflight.imageMap);
     sectionPlans.push({ ...plan, beforeImgObj, afterImgObj });
   }
+
+  const totalExpectedSlides = 1 + (showMatrixPage ? 1 : 0) + sectionPlans.length;
+  let builtSlideNo = 0;
+  const notifySlideProgress = async () => {
+    builtSlideNo++;
+    if (typeof options.onSlideProgress === 'function') {
+      options.onSlideProgress(builtSlideNo, totalExpectedSlides);
+    }
+    if (builtSlideNo % 2 === 0 || builtSlideNo === 1) {
+      await yieldToBrowserFrame();
+    }
+  };
 
   const lastSlideTag = sectionPlans.length > 0
     ? `sec:${sectionPlans.length - 1}`
@@ -525,6 +559,7 @@ export async function buildAuditPptx16x9Presentation(auditData = currentAudit, b
   };
 
   // 1. الشريحة الأولى (Summary): الهيدر المؤسسي + ملخص الزيارة كاملاً في شريحة واحدة
+  await notifySlideProgress();
   const s1 = pres.addSlide();
   s1.background = { color: C_A4.WHITE };
   const s1IsLast = (lastSlideTag === 'summary:0');
@@ -579,10 +614,11 @@ export async function buildAuditPptx16x9Presentation(auditData = currentAudit, b
     rtlMode: true
   });
 
-  if (logoObj) {
+  const validLogo16 = normalizeStrictExportImageDataUrl(logoObj?.data);
+  if (logoObj && validLogo16 && isStrictPptxImageDataUrl(validLogo16)) {
     const lBox = fitContainBox(3.85, TOP + 0.06, 2.30, 0.80, logoObj.naturalW, logoObj.naturalH);
     try {
-      s1.addImage({ ...(logoObj.data ? { data: logoObj.data } : { path: logoObj.path }), x: lBox.x, y: lBox.y, w: lBox.w, h: lBox.h });
+      s1.addImage({ data: validLogo16, x: lBox.x, y: lBox.y, w: lBox.w, h: lBox.h });
     } catch (_) {}
   }
 
@@ -705,6 +741,7 @@ export async function buildAuditPptx16x9Presentation(auditData = currentAudit, b
 
   // 2. الشريحة الثانية (M2 Executive Matrix): شريحة واحدة متوازنة إن كانت مفعّلة
   if (showMatrixPage) {
+    await notifySlideProgress();
     const ms = pres.addSlide();
     ms.background = { color: C_A4.WHITE };
     const mLast = (lastSlideTag === 'matrix:0');
@@ -817,6 +854,7 @@ export async function buildAuditPptx16x9Presentation(auditData = currentAudit, b
     const sCardY = TOP;
     const sCardH = cardBottomY - sCardY;
 
+    await notifySlideProgress();
     const slide = pres.addSlide();
     slide.background = { color: C_A4.WHITE };
     slide.addShape(pres.ShapeType.roundRect, { x: MX, y: sCardY, w: CW, h: sCardH, rectRadius: 0.07, fill: { color: C_A4.WHITE }, line: { color: C_A4.SLATE_300, width: 0.95 } });
@@ -951,7 +989,8 @@ export async function buildAuditPptx16x9Presentation(auditData = currentAudit, b
     companyName,
     branchName,
     weekNumber: audit.weekNumber || 43,
-    slideCount: pres.slides ? pres.slides.length : 0
+    slideCount: pres.slides ? pres.slides.length : 0,
+    failedImagesCount: preflight.failedCount || 0
   };
 }
 
@@ -966,13 +1005,39 @@ export async function exportAuditToPptx() {
     return;
   }
 
-  showToast('⏳ جارٍ إعداد وتوليد عرض PowerPoint (16:9) بخط Cairo والتنسيق الموحد...', 'info');
-
   try {
+    showExportProgressOverlay(
+      'تصدير عرض PowerPoint (16:9)',
+      'جارٍ تجهيز الصور وفحص الأصول...',
+      5
+    );
+    await yieldToBrowserFrame();
+
+    const branding = getBrandingSettings();
+    const preflight = await preflightExportAssets(currentAudit, branding, {
+      onProgress: (done, total) => {
+        const pct = total > 0 ? 6 + Math.round((done / total) * 29) : 35;
+        updateExportProgressOverlay(
+          total > 0 ? `جارٍ تجهيز الصور (${done}/${total})...` : 'جارٍ إعداد الشرائح...',
+          pct
+        );
+      }
+    });
+
     const { pres, companyName, branchName, weekNumber } = await buildAuditPptx16x9Presentation(
       currentAudit,
-      getBrandingSettings()
+      branding,
+      {
+        preflight,
+        onSlideProgress: (idx, total) => {
+          const pct = 36 + Math.round((idx / Math.max(1, total)) * 46);
+          updateExportProgressOverlay(`جارٍ تجهيز الشريحة ${idx} من ${total}...`, pct);
+        }
+      }
     );
+
+    updateExportProgressOverlay('جارٍ فحص وحفظ حزمة PowerPoint...', 88);
+    await yieldToBrowserFrame();
 
     const rawBytes = await pres.write({ outputType: 'uint8array' });
     const { buffer: sanitizedBytes } = await sanitizeA4PptxZipBuffer(rawBytes);
@@ -981,16 +1046,24 @@ export async function exportAuditToPptx() {
     const cleanBranch = branchName.replace(/[\\/:*?"<>|]/g, '_').trim() || 'فرع';
     const fileName = `تقرير_تدقيق_${cleanCompany}_${cleanBranch}_أسبوع_${weekNumber}_16x9.pptx`;
 
+    if (preflight.failedCount > 0) {
+      showToast(`⚠️ تعذر تحميل ${preflight.failedCount} صورة وتم استبدالها ببطاقة بديلة آمنة`, 'warning');
+    }
+
+    updateExportProgressOverlay('جارٍ حفظ الملف...', 97);
     if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       downloadPptxUint8ArrayBrowser(sanitizedBytes, fileName);
     } else {
       await pres.writeFile({ fileName });
     }
 
+    updateExportProgressOverlay('تم حفظ عرض PowerPoint بنجاح', 100);
     showToast(`🎉 تم تحميل عرض PowerPoint بنجاح: ${fileName}`, 'success');
   } catch (err) {
     console.error('exportAuditToPptx error:', err);
     showToast(`فشل تصدير ملف PowerPoint: ${err.message}`, 'error');
+  } finally {
+    hideExportProgressOverlay();
   }
 }
 
@@ -1181,14 +1254,35 @@ export function buildBidiRunsA4(rawStr, baseOpts = {}) {
  * 2) توحيد خط Theme العربي ليكون Cairo بدلاً من Times New Roman / Arial
  * 3) ضمان خلو كافة الشرائح من محارف U+2066..U+2069 و↳ وضبط endParaRPr للفقرات العربية
  */
-function isValidXmlText(xmlText) {
-  if (typeof DOMParser === 'undefined') return true;
-  try {
-    const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
-    return doc.getElementsByTagName('parsererror').length === 0;
-  } catch (e) {
-    return true;
+/**
+ * فحص صارم لسلامة نص XML عبر DOMParser في المتصفح وفحص بنيوي آمن في بيئة Node
+ * يُرجع false فوراً عند أي خطأ parsererror أو استثناء لضمان التراجع الفوري للنسخة الأصلية
+ */
+export function isValidXmlText(xmlText) {
+  if (!xmlText || typeof xmlText !== 'string') return false;
+  const trimmed = xmlText.trim();
+  if (!trimmed || !trimmed.startsWith('<')) return false;
+  if (/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(trimmed)) return false;
+
+  if (typeof DOMParser !== 'undefined') {
+    try {
+      const doc = new DOMParser().parseFromString(trimmed, 'application/xml');
+      if (!doc || !doc.documentElement) return false;
+      return doc.getElementsByTagName('parsererror').length === 0;
+    } catch (_) {
+      return false;
+    }
   }
+
+  // فحص بنيوي صارم عند التشغيل بدون DOMParser (اختبارات Node)
+  if (/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/.test(trimmed)) return false;
+  const withoutDecl = trimmed.replace(/^<\?xml[\s\S]*?\?>\s*/, '');
+  const rootOpen = withoutDecl.match(/^<([A-Za-z_][\w:.-]*)\b/);
+  if (!rootOpen) return false;
+  const rootTag = rootOpen[1];
+  const isSelfClosing = new RegExp(`^<${rootTag}\\b[^>]*/>$`).test(withoutDecl);
+  const hasClosingRoot = new RegExp(`</${rootTag}\\s*>$`).test(withoutDecl);
+  return isSelfClosing || hasClosingRoot;
 }
 
 function escapeXmlTextSafe(val) {
@@ -1221,6 +1315,18 @@ function detectImageExtensionFromBytes(bytes) {
 
 export async function sanitizeA4PptxZipBuffer(rawBuffer) {
   const zip = await JSZip.loadAsync(rawBuffer);
+  const rolledBackFiles = [];
+
+  const commitValidatedXml = (filePath, origXml, updatedXml) => {
+    if (isValidXmlText(updatedXml)) {
+      zip.file(filePath, updatedXml);
+      return true;
+    }
+    console.warn(`sanitizeA4PptxZipBuffer: rolled back unsafe XML transform on ${filePath}`);
+    rolledBackFiles.push(filePath);
+    zip.file(filePath, origXml);
+    return false;
+  };
 
   // 1. تحديث خط العرض العربي في القالب theme1.xml ليتطابق مع Cairo
   const themeFile = zip.file('ppt/theme/theme1.xml');
@@ -1231,9 +1337,7 @@ export async function sanitizeA4PptxZipBuffer(rawBuffer) {
       .replace(/<a:font script="Arab" typeface="(?:Times New Roman|Arial)"\s*\/>/g, '<a:font script="Arab" typeface="Cairo"/>')
       .replace(/(<a:majorFont>[\s\S]*?)<a:cs typeface=""\s*\/>/g, '$1<a:cs typeface="Cairo"/>')
       .replace(/(<a:minorFont>[\s\S]*?)<a:cs typeface=""\s*\/>/g, '$1<a:cs typeface="Cairo"/>');
-    if (isValidXmlText(updatedThemeXml)) {
-      zip.file('ppt/theme/theme1.xml', updatedThemeXml);
-    }
+    commitValidatedXml('ppt/theme/theme1.xml', origThemeXml, updatedThemeXml);
   }
 
   // 2. ترميز حقول <Company> وغيرها في docProps/app.xml وdocProps/core.xml لمنع كسر XML عند وجود & أو < أو >
@@ -1243,18 +1347,14 @@ export async function sanitizeA4PptxZipBuffer(rawBuffer) {
     const safeAppXml = origAppXml
       .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '')
       .replace(/<Company>([\s\S]*?)<\/Company>/g, (_, inner) => `<Company>${escapeXmlTextSafe(inner)}</Company>`);
-    if (isValidXmlText(safeAppXml)) {
-      zip.file('docProps/app.xml', safeAppXml);
-    }
+    commitValidatedXml('docProps/app.xml', origAppXml, safeAppXml);
   }
 
   const corePropsFile = zip.file('docProps/core.xml');
   if (corePropsFile) {
     const origCoreXml = await corePropsFile.async('string');
     const safeCoreXml = origCoreXml.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '');
-    if (isValidXmlText(safeCoreXml)) {
-      zip.file('docProps/core.xml', safeCoreXml);
-    }
+    commitValidatedXml('docProps/core.xml', origCoreXml, safeCoreXml);
   }
 
   // 3. إصلاح كل شريحة من الشرائح داخل ppt/slides/slide*.xml:
@@ -1317,12 +1417,7 @@ export async function sanitizeA4PptxZipBuffer(rawBuffer) {
       return `<p:cNvPr${fixedAttrs}${slash}>`;
     });
 
-    if (isValidXmlText(xml)) {
-      zip.file(slidePath, xml);
-    } else {
-      console.warn(`sanitizeA4PptxZipBuffer: skipped unsafe XML transform on ${slidePath}`);
-      zip.file(slidePath, origXml);
-    }
+    commitValidatedXml(slidePath, origXml, xml);
   }
 
   // 4. فحص ملفات الوسائط والتأكد من وجود إعلانات OPC Default وOverride سليمة في [Content_Types].xml
@@ -1359,9 +1454,7 @@ export async function sanitizeA4PptxZipBuffer(rawBuffer) {
       }
     }
 
-    if (isValidXmlText(updatedCt)) {
-      zip.file('[Content_Types].xml', updatedCt);
-    }
+    commitValidatedXml('[Content_Types].xml', origCt, updatedCt);
   }
 
   const sanitized = await zip.generateAsync({
@@ -1372,7 +1465,8 @@ export async function sanitizeA4PptxZipBuffer(rawBuffer) {
 
   return {
     buffer: sanitized,
-    slideCount: slidePaths.length
+    slideCount: slidePaths.length,
+    rolledBackFiles
   };
 }
 
@@ -1484,17 +1578,20 @@ function getBrowserImageDimensions(src) {
   });
 }
 
-async function preparePptxImageWithMeta(src) {
-  const baseObj = await preparePptxImage(src);
-  if (!baseObj) return null;
-  let dims = baseObj.data ? extractBase64ImageDimensions(baseObj.data) : null;
+async function preparePptxImageWithMeta(src, options = {}) {
+  const baseObj = await preparePptxImage(src, options);
+  if (!baseObj || !baseObj.data || !isStrictPptxImageDataUrl(baseObj.data)) return null;
+  let dims = (baseObj.naturalW > 0 && baseObj.naturalH > 0)
+    ? { width: baseObj.naturalW, height: baseObj.naturalH }
+    : extractBase64ImageDimensions(baseObj.data);
   if (!dims && typeof Image !== 'undefined') {
-    dims = await getBrowserImageDimensions(baseObj.data || baseObj.path || src);
+    dims = await getBrowserImageDimensions(baseObj.data);
   }
   return {
-    ...baseObj,
+    data: baseObj.data,
     naturalW: dims?.width || 0,
-    naturalH: dims?.height || 0
+    naturalH: dims?.height || 0,
+    failed: Boolean(baseObj.failed)
   };
 }
 
@@ -2004,7 +2101,10 @@ function drawFittedImageWithSlotA4(slide, pres, imgObj, slot, emptyText, badgeSp
   const innerW = Math.max(0.2, slot.w - pad * 2);
   const innerH = Math.max(0.2, slot.h - pad * 2);
 
-  if (imgObj) {
+  const strictImgData = normalizeStrictExportImageDataUrl(imgObj?.data);
+  const canRenderStrictImage = Boolean(imgObj && strictImgData && isStrictPptxImageDataUrl(strictImgData));
+
+  if (canRenderStrictImage) {
     const hasDims = imgObj.naturalW > 0 && imgObj.naturalH > 0;
     const fittedBox = hasDims
       ? fitContainBox(innerX, innerY, innerW, innerH, imgObj.naturalW, imgObj.naturalH)
@@ -2022,11 +2122,8 @@ function drawFittedImageWithSlotA4(slide, pres, imgObj, slot, emptyText, badgeSp
     });
 
     try {
-      const addPayload = imgObj.data
-        ? { data: imgObj.data }
-        : { path: imgObj.path };
       slide.addImage({
-        ...addPayload,
+        data: strictImgData,
         x: fittedBox.x,
         y: fittedBox.y,
         w: fittedBox.w,
@@ -2118,12 +2215,22 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
   const scoreColors = getReadinessBadgeColors(scoreResult, sections.length > 0);
   const scoreTextDisplay = sections.length === 0 ? '—' : (scoreResult.text || `${scoreResult.percent}%`);
 
-  const primaryLogoSrc = (branding.logoData && branding.logoData !== '/assets/alshiak_logo_2x.png')
-    ? branding.logoData
-    : ALSHIAK_LOGO_BASE64;
-  let logoObj = await preparePptxImageWithMeta(primaryLogoSrc);
-  if (!logoObj && primaryLogoSrc !== ALSHIAK_LOGO_BASE64) {
-    logoObj = await preparePptxImageWithMeta(ALSHIAK_LOGO_BASE64);
+  const preflight = options.preflight || await preflightExportAssets(audit, branding, {
+    onProgress: options.onPreflightProgress
+  });
+
+  const strictLogoDataA4 = normalizeStrictExportImageDataUrl(preflight.logoDataUrl)
+    || normalizeStrictExportImageDataUrl(ALSHIAK_LOGO_BASE64);
+  let logoObj = null;
+  if (strictLogoDataA4 && isStrictPptxImageDataUrl(strictLogoDataA4)) {
+    const lDims = (preflight.logoWidth > 0 && preflight.logoHeight > 0)
+      ? { width: preflight.logoWidth, height: preflight.logoHeight }
+      : extractBase64ImageDimensions(strictLogoDataA4);
+    logoObj = {
+      data: strictLogoDataA4,
+      naturalW: lDims?.width || 0,
+      naturalH: lDims?.height || 0
+    };
   }
 
   const visitSummaryPoints = getEffectiveVisitSummary(audit)
@@ -2143,10 +2250,22 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
   for (let i = 0; i < sections.length; i++) {
     const sec = sections[i];
     const plan = prepareSectionPlanA4(sec, i);
-    const beforeImgObj = await preparePptxImageWithMeta(sec.beforeImg);
-    const afterImgObj = await preparePptxImageWithMeta(sec.afterImg);
+    const beforeImgObj = await resolvePptxImageFromPreflight(sec.beforeImg || sec.imgBefore, preflight.imageMap);
+    const afterImgObj = await resolvePptxImageFromPreflight(sec.afterImg || sec.imgAfter, preflight.imageMap);
     sectionPlans.push({ ...plan, beforeImgObj, afterImgObj });
   }
+
+  const totalExpectedSlides = 1 + (showMatrixPage ? 1 : 0) + sectionPlans.length;
+  let builtSlideNo = 0;
+  const notifySlideProgressA4 = async () => {
+    builtSlideNo++;
+    if (typeof options.onSlideProgress === 'function') {
+      options.onSlideProgress(builtSlideNo, totalExpectedSlides);
+    }
+    if (builtSlideNo % 2 === 0 || builtSlideNo === 1) {
+      await yieldToBrowserFrame();
+    }
+  };
 
   const lastSlideTag = sectionPlans.length > 0
     ? `sec:${sectionPlans.length - 1}`
@@ -2166,6 +2285,7 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
   // =========================================================================
   // 1. الشريحة الأولى (Slide 1 فقط): ترويسة التقرير + ملخص الزيارة التنفيذي كاملاً
   // =========================================================================
+  await notifySlideProgressA4();
   const s1 = pres.addSlide();
   s1.background = { color: C_A4.WHITE };
   const s1IsLast = (lastSlideTag === 'summary:0');
@@ -2239,12 +2359,12 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
   });
 
   // الوسط: الشعار الرسمي للشركة مع الحفاظ الكامل على نسبة الأبعاد
-  if (logoObj) {
+  const validLogoA4 = normalizeStrictExportImageDataUrl(logoObj?.data);
+  if (logoObj && validLogoA4 && isStrictPptxImageDataUrl(validLogoA4)) {
     const logoBox = fitContainBox(4.32, A4_TOP + 0.14, 2.92, 0.94, logoObj.naturalW, logoObj.naturalH);
     try {
-      const addLogo = logoObj.data ? { data: logoObj.data } : { path: logoObj.path };
       s1.addImage({
-        ...addLogo,
+        data: validLogoA4,
         x: logoBox.x,
         y: logoBox.y,
         w: logoBox.w,
@@ -2613,6 +2733,7 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
   // 2. الشريحة الثانية (Slide 2 فقط): مصفوفة التدقيق التنفيذي المزدوجة
   // =========================================================================
   if (showMatrixPage) {
+    await notifySlideProgressA4();
     const ms = pres.addSlide();
     ms.background = { color: C_A4.WHITE };
     const isLast = (lastSlideTag === 'matrix:0');
@@ -3046,6 +3167,7 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
     const sCardY = A4_TOP;
     const sCardH = cardBottomY - sCardY;
 
+    await notifySlideProgressA4();
     const slide = pres.addSlide();
     slide.background = { color: C_A4.WHITE };
 
@@ -3486,7 +3608,8 @@ export async function buildAuditPptxA4Presentation(auditData = currentAudit, bra
     companyName,
     branchName,
     weekNumber: audit.weekNumber || 43,
-    slideCount: pres.slides ? pres.slides.length : 0
+    slideCount: pres.slides ? pres.slides.length : 0,
+    failedImagesCount: preflight.failedCount || 0
   };
 }
 
@@ -3522,13 +3645,39 @@ export async function exportAuditToPptxA4() {
     return;
   }
 
-  showToast('⏳ جارٍ إعداد وتوليد عرض PowerPoint بمقاس A4 أفقي (11.69 × 8.27 بوصة)...', 'info');
-
   try {
+    showExportProgressOverlay(
+      'تصدير عرض PowerPoint (A4 أفقي)',
+      'جارٍ تجهيز الصور وفحص الأصول...',
+      5
+    );
+    await yieldToBrowserFrame();
+
+    const branding = getBrandingSettings();
+    const preflight = await preflightExportAssets(currentAudit, branding, {
+      onProgress: (done, total) => {
+        const pct = total > 0 ? 6 + Math.round((done / total) * 29) : 35;
+        updateExportProgressOverlay(
+          total > 0 ? `جارٍ تجهيز الصور (${done}/${total})...` : 'جارٍ إعداد الشرائح...',
+          pct
+        );
+      }
+    });
+
     const { pres, companyName, branchName, weekNumber } = await buildAuditPptxA4Presentation(
       currentAudit,
-      getBrandingSettings()
+      branding,
+      {
+        preflight,
+        onSlideProgress: (idx, total) => {
+          const pct = 36 + Math.round((idx / Math.max(1, total)) * 46);
+          updateExportProgressOverlay(`جارٍ تجهيز الشريحة ${idx} من ${total}...`, pct);
+        }
+      }
     );
+
+    updateExportProgressOverlay('جارٍ فحص وحفظ حزمة PowerPoint...', 88);
+    await yieldToBrowserFrame();
 
     const rawBytes = await pres.write({ outputType: 'uint8array' });
     const { buffer: sanitizedBytes } = await sanitizeA4PptxZipBuffer(rawBytes);
@@ -3537,16 +3686,24 @@ export async function exportAuditToPptxA4() {
     const cleanBranch = branchName.replace(/[\\/:*?"<>|]/g, '_').trim() || 'فرع';
     const fileName = `تقرير_تدقيق_${cleanCompany}_A4_${cleanBranch}_أسبوع_${weekNumber}.pptx`;
 
+    if (preflight.failedCount > 0) {
+      showToast(`⚠️ تعذر تحميل ${preflight.failedCount} صورة وتم استبدالها ببطاقة بديلة آمنة`, 'warning');
+    }
+
+    updateExportProgressOverlay('جارٍ حفظ الملف...', 97);
     if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       downloadPptxUint8ArrayBrowser(sanitizedBytes, fileName);
     } else {
       await pres.writeFile({ fileName });
     }
 
+    updateExportProgressOverlay('تم حفظ عرض PowerPoint بنجاح', 100);
     showToast(`🎉 تم تحميل عرض PowerPoint مقاس A4 أفقي بنجاح: ${fileName}`, 'success');
   } catch (err) {
     console.error('exportAuditToPptxA4 error:', err);
     showToast(`فشل تصدير ملف PowerPoint مقاس A4 أفقي: ${err.message}`, 'error');
+  } finally {
+    hideExportProgressOverlay();
   }
 }
 
@@ -3555,6 +3712,8 @@ if (typeof window !== 'undefined') {
   window.exportAuditToPptx = exportAuditToPptx;
   window.exportPptxReport = exportAuditToPptx;
   window.exportAuditToPptxA4 = exportAuditToPptxA4;
+  window.buildAuditPptxA4Presentation = buildAuditPptxA4Presentation;
+  window.sanitizeA4PptxZipBuffer = sanitizeA4PptxZipBuffer;
 }
 
 
