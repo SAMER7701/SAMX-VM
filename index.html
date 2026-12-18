@@ -425,6 +425,171 @@
       border-color: var(--brand-accent) !important;
     }
 
+    /* ==================== الألواح التكيّفية: Slide-Over Drawers للكمبيوتر و Bottom Sheets للجوال (v1.8.2) ==================== */
+    body.samx-modal-open {
+      overflow: hidden !important;
+      overscroll-behavior: none;
+    }
+
+    @keyframes samxSheetSlideUp {
+      from { transform: translateY(36px); opacity: 0.92; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+    @keyframes samxDrawerSlideInRtl {
+      from { transform: translateX(-100%); opacity: 0.95; }
+      to { transform: translateX(0); opacity: 1; }
+    }
+
+    .samx-adaptive-sheet {
+      position: fixed;
+      inset: 0;
+      background-color: var(--surface-overlay);
+      backdrop-filter: blur(5px);
+      overscroll-behavior: contain;
+    }
+
+    .samx-sheet-panel {
+      background-color: var(--surface-card);
+      border-color: var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      will-change: transform;
+      transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .samx-drag-handle {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding-block: 10px 6px;
+      cursor: grab;
+      touch-action: none;
+      flex-shrink: 0;
+    }
+    .samx-drag-handle:active {
+      cursor: grabbing;
+    }
+    .samx-drag-handle-pill {
+      width: 44px;
+      height: 5px;
+      border-radius: 9999px;
+      background-color: var(--border-strong);
+      opacity: 0.7;
+    }
+
+    .samx-sheet-header {
+      flex-shrink: 0;
+      touch-action: pan-x;
+    }
+
+    .samx-sheet-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .samx-sheet-footer {
+      flex-shrink: 0;
+      padding-block-end: calc(0.875rem + var(--safe-bottom));
+    }
+
+    /* الجوال (< 768px): تحويل جميع النوافذ إلى ألواح سفلية (Bottom Sheets) متكيفة مع لوحة المفاتيح */
+    @media (max-width: 767.98px) {
+      .samx-adaptive-sheet {
+        align-items: flex-end !important;
+        justify-content: center !important;
+        padding: 0 !important;
+      }
+      .samx-adaptive-sheet .samx-sheet-panel {
+        width: 100% !important;
+        max-width: 100% !important;
+        max-height: 92dvh !important;
+        border-radius: 1rem 1rem 0 0 !important;
+        border-bottom: none !important;
+        border-inline: none !important;
+        animation: samxSheetSlideUp 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      /* تثبيت حجم خط 16px داخل حقول الإدخال لمنع التكبير التلقائي في Safari/iOS */
+      :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea) {
+        font-size: 16px !important;
+      }
+
+      /* ضمان مساحة لمس لا تقل عن 44px للأزرار والحقول التفاعلية داخل الألواح */
+      .samx-sheet-panel :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]), select, summary),
+      .samx-sheet-panel .samx-touch-btn {
+        min-height: var(--touch-min);
+      }
+    }
+
+    /* الكمبيوتر والتابلت (>= 768px): ألواح جانبية منزلقة من اليسار (RTL Slide-Over Drawers) مقابل نوافذ مركزية */
+    @media (min-width: 768px) {
+      .samx-drag-handle {
+        display: none !important;
+      }
+      .samx-drawer-modal {
+        align-items: stretch !important;
+        justify-content: flex-end !important;
+        padding: 0 !important;
+      }
+      .samx-drawer-modal .samx-sheet-panel {
+        width: clamp(540px, 46vw, 600px) !important;
+        max-width: min(600px, 92vw) !important;
+        height: 100dvh !important;
+        max-height: 100dvh !important;
+        border-radius: 0 !important;
+        border-block: none !important;
+        border-inline-end: none !important;
+        border-inline-start: 1px solid var(--border-subtle) !important;
+        animation: samxDrawerSlideInRtl 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .samx-centered-modal {
+        align-items: center !important;
+        justify-content: center !important;
+        padding: 1rem !important;
+      }
+      .samx-centered-modal .samx-sheet-panel {
+        max-height: 90dvh !important;
+      }
+    }
+
+    /* لوحات التدرّج الذكي القابلة للطي داخل نموذج توثيق القسم */
+    .samx-disclosure {
+      background-color: var(--surface-elevated);
+      border: 1px solid var(--border-subtle);
+      border-radius: 1rem;
+      overflow: hidden;
+    }
+    .samx-disclosure > summary {
+      list-style: none;
+      min-height: var(--touch-min);
+      padding-inline: 0.875rem;
+      padding-block: 0.5rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      cursor: pointer;
+      user-select: none;
+      transition: background-color 0.15s ease;
+    }
+    .samx-disclosure > summary::-webkit-details-marker {
+      display: none;
+    }
+    .samx-disclosure > summary:hover {
+      background-color: var(--surface-subtle);
+    }
+    .samx-disclosure[open] .samx-disclosure-chevron {
+      transform: rotate(180deg);
+    }
+    .samx-disclosure-body {
+      padding: 0.75rem 0.875rem 0.875rem;
+      border-top: 1px solid var(--border-subtle);
+    }
+
     /* دعم الوضع الفاتح الكامل على البطاقات والنوافذ والمدخلات دون المساس بالتقرير المطبوع أو شاشة الترحيب */
     html.light body {
       background-color: var(--surface-base) !important;
@@ -1273,7 +1438,7 @@
             <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
             <span class="text-xs font-black text-amber-300">بوابة الدخول الموحد</span>
           </div>
-          <span class="text-[10px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">v1.8.1</span>
+          <span class="text-[10px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">v1.8.2</span>
         </div>
 
         <form id="login-form" onsubmit="event.preventDefault(); handleLoginSubmit();" class="space-y-3">
@@ -1346,7 +1511,7 @@
             <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
             <span class="text-xs font-black text-emerald-300">إعداد حساب المدير الأول</span>
           </div>
-          <span class="text-[10px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">v1.8.1</span>
+          <span class="text-[10px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">v1.8.2</span>
         </div>
 
         <p class="text-[11px] text-slate-300 leading-relaxed mb-3">
@@ -1402,7 +1567,7 @@
           <div class="samx-sidebar-brand-text min-w-0">
             <div class="flex items-center gap-1.5 whitespace-nowrap">
               <span id="sidebar-brand-title" class="text-sm font-black text-white tracking-wide truncate">SAMX-VM</span>
-              <span class="bg-corp-800 border border-corp-700 text-gold-400 text-[10px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap tabular-nums">v1.8.1</span>
+              <span class="bg-corp-800 border border-corp-700 text-gold-400 text-[10px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap tabular-nums">v1.8.2</span>
             </div>
             <p id="sidebar-brand-subtitle" class="text-[10px] text-slate-400 truncate">العرض المرئي والتنسيق التجاري</p>
           </div>
@@ -2340,42 +2505,62 @@
     </div>
   </nav>
 
-  <!-- ==================== النافذة المنبثقة لتوثيق القسم (MODAL / DIALOG) ==================== -->
-  <div id="section-modal" style="display: none; position: fixed; inset: 0; z-index: var(--z-modal); align-items: center; justify-content: center; background-color: var(--surface-overlay); backdrop-filter: blur(4px);" class="modal-backdrop p-0 md:p-4">
-    <div class="bg-corp-900 border border-corp-800 w-full max-w-2xl max-h-[92vh] rounded-t-3xl md:rounded-3xl flex flex-col overflow-hidden shadow-2xl animate-in fade-in zoom-in-95 duration-200">
-      
-      <!-- رأس النافذة -->
-      <div class="p-4 bg-corp-950 border-b border-corp-800 flex items-center justify-between">
-        <div class="flex items-center gap-2.5">
-          <div class="w-8 h-8 rounded-lg bg-gold-500/10 text-gold-500 flex items-center justify-center">
-            <i data-lucide="camera" class="w-4 h-4"></i>
+  <!-- ==================== اللوح التكيّفي لتوثيق القسم (RTL SLIDE-OVER DRAWER / MOBILE BOTTOM SHEET - v1.8.2) ==================== -->
+  <div id="section-modal" style="display: none; z-index: var(--z-sheet);" onclick="if(event.target === this) closeEntryModal();" class="modal-backdrop samx-adaptive-sheet samx-drawer-modal">
+    <div class="samx-sheet-panel bg-corp-900 border border-corp-800 w-full shadow-2xl" onclick="event.stopPropagation();">
+
+      <!-- رأس ثابت + مقبض سحب للجوال (Sticky Header) -->
+      <div class="samx-sheet-header bg-corp-950 border-b border-corp-800">
+        <div class="samx-drag-handle" aria-hidden="true">
+          <div class="samx-drag-handle-pill"></div>
+        </div>
+        <div class="px-4 pb-3 pt-1 md:py-3.5 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-9 h-9 rounded-xl bg-gold-500/10 text-gold-500 flex items-center justify-center shrink-0 border border-gold-500/20">
+              <i data-lucide="camera" class="w-4 h-4"></i>
+            </div>
+            <div class="min-w-0">
+              <h3 id="modal-heading" class="font-black text-sm md:text-base text-white truncate">توثيق قسم بالمعرض (قبل / بعد)</h3>
+              <p class="text-[11px] text-slate-400 truncate">تدفق ميداني سريع — التقاط، تقييم، وحفظ مستمر</p>
+            </div>
           </div>
-          <div>
-            <h3 id="modal-heading" class="font-bold text-sm md:text-base text-white">توثيق قسم بالمعرض (قبل / بعد)</h3>
-            <p class="text-[11px] text-slate-400">التقط الصور وسجل وسوم المعالجة الميدانية</p>
+          <button type="button" onclick="closeEntryModal()" class="samx-touch-btn text-slate-400 hover:text-white w-11 h-11 rounded-xl hover:bg-corp-850 flex items-center justify-center transition shrink-0 cursor-pointer" aria-label="إغلاق النافذة" title="إغلاق">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
+        </div>
+
+        <!-- شريط حارس التغييرات غير المحفوظة المدمج (Dirty-State Guard Banner) -->
+        <div id="section-dirty-guard-banner" class="hidden mx-4 mb-3 p-3 rounded-xl bg-amber-950/80 border border-amber-500/60 flex flex-wrap items-center justify-between gap-2 shadow-md">
+          <div class="flex items-center gap-2 text-xs font-bold text-amber-300">
+            <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-400 shrink-0"></i>
+            <span>لديك تعديلات غير محفوظة — هل تريد المتابعة أم الإغلاق؟</span>
+          </div>
+          <div class="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+            <button type="button" onclick="dismissSectionDirtyGuard()" class="samx-touch-btn flex-1 sm:flex-initial px-3 py-2 rounded-lg bg-corp-850 hover:bg-corp-800 border border-corp-700 text-slate-100 text-xs font-bold transition cursor-pointer">
+              متابعة التعديل
+            </button>
+            <button type="button" onclick="forceCloseEntryModal()" class="samx-touch-btn flex-1 sm:flex-initial px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-black transition cursor-pointer">
+              تجاهل وإغلاق
+            </button>
           </div>
         </div>
-        <button onclick="closeEntryModal()" class="text-slate-400 hover:text-white p-1 rounded-full hover:bg-corp-850">
-          <i data-lucide="x" class="w-5 h-5"></i>
-        </button>
       </div>
 
-      <!-- محتوى الاستمارة (Scrollable Body) -->
-      <div class="p-4 md:p-5 overflow-y-auto space-y-4 flex-1">
-        
-        <!-- 1. اختيار تصنيف القسم -->
-        <!-- 1. اختيار وتخصيص تصنيف القسم -->
-        <div class="space-y-1.5">
+      <!-- محتوى الاستمارة القابل للتمرير (Scrollable Body — الأولويات الميدانية في الصدارة) -->
+      <div id="section-modal-body" class="samx-sheet-body p-4 md:p-5 space-y-4">
+
+        <!-- 0. اختيار وتخصيص تصنيف القسم المستهدف -->
+        <div class="space-y-2">
           <div class="flex items-center justify-between flex-wrap gap-1.5">
-            <label class="block text-xs font-bold text-slate-200">حدد قسم المعرض المستهدف:</label>
+            <label for="modal-section-type" class="block text-xs font-bold text-slate-200">القسم المستهدف بالمعرض:</label>
             <div class="flex items-center gap-1.5">
-              <button type="button" onclick="toggleInlineAddSection()" class="text-[11px] text-emerald-400 hover:text-emerald-300 font-bold flex items-center gap-1 px-2 py-0.5 rounded-lg bg-corp-850 border border-emerald-500/30 hover:border-emerald-500/60 transition" title="إضافة قسم جديد فورياً">
+              <button type="button" onclick="toggleInlineAddSection()" class="text-[11px] text-emerald-400 hover:text-emerald-300 font-bold flex items-center gap-1 px-2.5 py-1 rounded-lg bg-corp-850 border border-emerald-500/30 hover:border-emerald-500/60 transition cursor-pointer" title="إضافة قسم جديد فورياً">
                 <i data-lucide="plus" class="w-3.5 h-3.5"></i>
                 <span>+ قسم جديد</span>
               </button>
-              <button type="button" onclick="openSectionManagerModal()" class="text-[11px] text-gold-400 hover:text-gold-300 font-bold flex items-center gap-1 px-2 py-0.5 rounded-lg bg-corp-850 border border-gold-500/30 hover:border-gold-500/60 transition" title="إدارة وتخصيص كافة الأقسام والمعايير">
+              <button type="button" onclick="openSectionManagerModal()" class="text-[11px] text-gold-400 hover:text-gold-300 font-bold flex items-center gap-1 px-2.5 py-1 rounded-lg bg-corp-850 border border-gold-500/30 hover:border-gold-500/60 transition cursor-pointer" title="إدارة وتخصيص كافة الأقسام والمعايير">
                 <i data-lucide="settings-2" class="w-3.5 h-3.5"></i>
-                <span>⚙️ إدارة الأقسام</span>
+                <span>إدارة الأقسام</span>
               </button>
             </div>
           </div>
@@ -2387,426 +2572,432 @@
                 <i data-lucide="folder-plus" class="w-3.5 h-3.5"></i>
                 <span>إضافة قسم معرض جديد:</span>
               </span>
-              <button type="button" onclick="toggleInlineAddSection(false)" class="text-slate-400 hover:text-white">
+              <button type="button" onclick="toggleInlineAddSection(false)" class="text-slate-400 hover:text-white p-1">
                 <i data-lucide="x" class="w-3.5 h-3.5"></i>
               </button>
             </div>
             <div class="flex gap-1.5">
-              <input type="text" id="inline-add-section-input" placeholder="اكتب اسم القسم الجديد (مثال: قسم الإكسسوارات الفاخرة)..." class="flex-1 bg-corp-950 border border-corp-700 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-emerald-500">
-              <button type="button" onclick="submitAddStoreSection('inline')" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs px-3 py-1.5 rounded-lg transition active:scale-95">
+              <input type="text" id="inline-add-section-input" placeholder="اكتب اسم القسم الجديد (مثال: قسم الإكسسوارات الفاخرة)..." class="flex-1 bg-corp-950 border border-corp-700 rounded-lg px-2.5 py-2 text-xs text-white outline-none focus:border-emerald-500">
+              <button type="button" onclick="submitAddStoreSection('inline')" class="samx-touch-btn bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs px-3.5 py-2 rounded-lg transition active:scale-95 cursor-pointer">
                 إضافة +
               </button>
             </div>
           </div>
 
-          <select id="modal-section-type" onchange="handleSectionTypeChange(this.value)" class="w-full bg-corp-950 border border-corp-700 rounded-xl p-2.5 text-xs md:text-sm text-slate-100 font-semibold focus:border-gold-500 focus:ring-1 focus:ring-gold-500 outline-none">
+          <select id="modal-section-type" onchange="handleSectionTypeChange(this.value)" class="w-full min-h-[44px] bg-corp-950 border border-corp-700 rounded-xl px-3 py-2 text-xs md:text-sm text-slate-100 font-semibold focus:border-gold-500 focus:ring-1 focus:ring-gold-500 outline-none">
             <!-- يُملأ ديناميكياً بواسطة populateSectionTypeSelect() -->
           </select>
           <div id="custom-section-wrapper" class="hidden mt-2">
-            <input type="text" id="modal-custom-title" placeholder="اكتب اسم القسم أو الزاوية بالتفصيل..." class="w-full bg-corp-950 border border-gold-500/70 rounded-xl px-3 py-2 text-xs md:text-sm text-white outline-none">
+            <input type="text" id="modal-custom-title" placeholder="اكتب اسم القسم أو الزاوية بالتفصيل..." class="w-full min-h-[44px] bg-corp-950 border border-gold-500/70 rounded-xl px-3 py-2 text-xs md:text-sm text-white outline-none">
           </div>
         </div>
 
-        <!-- قائمة معايير الـ VM التفاعلية الخاصة بالقسم (Dynamic Category Checklist) -->
-        <div class="space-y-2 bg-corp-950/80 border border-corp-800 rounded-2xl p-3.5">
-          <div class="flex items-center justify-between flex-wrap gap-2">
-            <label class="block text-xs font-bold text-slate-200 flex items-center gap-1.5">
-              <i data-lucide="list-checks" class="w-4 h-4 text-gold-400"></i>
-              <span>معايير العرض المرئي (VM Standards) المعتمدة للقسم:</span>
-            </label>
-            <div class="flex items-center gap-1.5">
-              <button type="button" onclick="openInlineAddStandard()" class="text-[11px] text-emerald-400 hover:text-emerald-300 font-bold flex items-center gap-1 px-2 py-1 rounded-lg bg-corp-900 border border-emerald-500/30 hover:border-emerald-500/60 transition" title="إضافة معيار جديد لهذا القسم">
-                <i data-lucide="plus" class="w-3.5 h-3.5"></i>
-                <span>+ معيار جديد</span>
-              </button>
-              <button type="button" onclick="insertChecklistToNotes()" class="text-[11px] text-gold-400 hover:text-gold-300 font-bold flex items-center gap-1 px-2 py-1 rounded-lg bg-corp-900 border border-gold-500/30 hover:border-gold-500/60 transition" title="إدراج المعايير المؤكدة في حقل الملاحظات">
-                <i data-lucide="file-plus-2" class="w-3.5 h-3.5"></i>
-                <span>إدراج بالملاحظات 📝</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- حاوية إضافة معيار جديد داخل الاستمارة -->
-          <div id="inline-add-standard-container" class="hidden p-2.5 rounded-xl bg-corp-900 border border-emerald-500/40 space-y-2 mt-1">
-            <div class="flex items-center justify-between">
-              <span class="text-[11px] font-bold text-emerald-300 flex items-center gap-1">
-                <i data-lucide="check-square" class="w-3.5 h-3.5"></i>
-                <span>إضافة معيار جديد للقسم الحالي:</span>
-              </span>
-              <button type="button" onclick="closeInlineAddStandard()" class="text-slate-400 hover:text-white">
-                <i data-lucide="x" class="w-3.5 h-3.5"></i>
-              </button>
-            </div>
-            <div class="flex gap-1.5">
-              <input type="text" id="inline-add-standard-input" placeholder="اكتب معيار العرض المرئي بالتفصيل..." class="flex-1 bg-corp-950 border border-corp-700 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-emerald-500">
-              <button type="button" onclick="submitAddStandard('form')" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs px-3 py-1.5 rounded-lg transition active:scale-95">
-                حفظ المعيار
-              </button>
-            </div>
-          </div>
-
-          <div id="category-checklist-container" class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-            <!-- يُملأ ديناميكياً بناءً على تصنيف القسم المختار -->
-          </div>
-          <p class="text-[10px] text-slate-400">انقر لتأكيد الالتزام بالمعيار الميداني (تُحفظ كبنود جودة موثقة في التقرير التنفيذي). يمكنك تعديل أو حذف أي معيار مباشرة بالأزرار الجانبية.</p>
-        </div>
-
-        <!-- نمط تخطيط وتوثيق القسم (Section Layout & Panorama Type) -->
-        <div class="space-y-2 bg-corp-950/70 border border-corp-800 p-3 rounded-2xl">
-          <div class="flex items-center justify-between">
-            <label class="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-              <i data-lucide="layout" class="w-4 h-4 text-gold-400"></i>
-              <span>نمط التخطيط والبانوراما (Layout & Panorama):</span>
-            </label>
-            <span class="text-[10px] text-slate-400">يدعم العرض البانورامي المزدوج والعريض</span>
-          </div>
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2" id="layout-type-buttons">
-            <button type="button" onclick="setModalLayoutType('comparison')" id="layout-btn-comparison" class="px-2 py-2 rounded-xl text-xs font-bold border flex flex-col items-center justify-center gap-0.5 transition bg-gold-500 text-slate-950 border-gold-400 shadow">
-              <i data-lucide="columns" class="w-4 h-4"></i>
-              <span>مقارنة (Before/After)</span>
-              <span class="text-[9px] opacity-80 font-normal">قبل وبعد جنباً إلى جنب</span>
-            </button>
-            <button type="button" onclick="setModalLayoutType('dual_panorama')" id="layout-btn-dual_panorama" class="px-2 py-2 rounded-xl text-xs font-bold border flex flex-col items-center justify-center gap-0.5 transition bg-corp-950 text-slate-300 border-corp-700 hover:text-white">
-              <i data-lucide="split-square-horizontal" class="w-4 h-4"></i>
-              <span>بانوراما مزدوجة (Dual)</span>
-              <span class="text-[9px] opacity-80 font-normal">صورتان عريضتان بدون تقييد</span>
-            </button>
-            <button type="button" onclick="setModalLayoutType('single_panorama')" id="layout-btn-single_panorama" class="px-2 py-2 rounded-xl text-xs font-bold border flex flex-col items-center justify-center gap-0.5 transition bg-corp-950 text-slate-300 border-corp-700 hover:text-white">
-              <i data-lucide="maximize" class="w-4 h-4"></i>
-              <span>بانوراما عريضة منفردة</span>
-              <span class="text-[9px] opacity-80 font-normal">عرض كامل للواجهات والمخازن</span>
-            </button>
-            <button type="button" onclick="setModalLayoutType('stacked_panorama')" id="layout-btn-stacked_panorama" class="px-2 py-2 rounded-xl text-xs font-bold border flex flex-col items-center justify-center gap-0.5 transition bg-corp-950 text-slate-300 border-corp-700 hover:text-white">
-              <i data-lucide="rows" class="w-4 h-4"></i>
-              <span>بانوراما مكدسة رأسياً</span>
-              <span class="text-[9px] opacity-80 font-normal">قبل فوق وبعد تحت مكدسة</span>
-            </button>
-          </div>
-          <input type="hidden" id="modal-layout-type" value="comparison">
-
-          <!-- حقل تخصيص نص الشارة البانورامية (Customizable Panorama Badge / Title) -->
-          <div id="wrapper-custom-panorama-title" class="hidden pt-2 border-t border-corp-850">
-            <label class="block text-xs font-bold text-slate-200 mb-1 flex items-center justify-between">
-              <span class="flex items-center gap-1.5">
-                <i data-lucide="tag" class="w-3.5 h-3.5 text-amber-400"></i>
-                <span>نص الشارة البانورامية المخصصة (Custom Panorama Badge):</span>
-              </span>
-              <span class="text-[10px] text-slate-400">يظهر كشارة أنيقة موسطة أعلى الصور</span>
-            </label>
-            <input type="text" id="modal-custom-panorama-title" placeholder="مثال: نظرة شاملة للواجهة بعد التحديث / زاوية العرض الشرقية والغربية" class="w-full bg-corp-900 border border-corp-700 rounded-xl px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-gold-500 outline-none" />
-          </div>
-
-          <!-- خيارات اتجاه وعرض الصور البانورامية المزدوجة (Dual Panorama Orientation) -->
-          <div id="wrapper-dual-panorama-orientation" class="hidden pt-2 border-t border-corp-850">
-            <div class="flex items-center justify-between mb-1.5">
-              <label class="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-                <i data-lucide="compass" class="w-3.5 h-3.5 text-amber-400"></i>
-                <span>اتجاه وتنسيق عرض الصورتين (Panorama Orientation):</span>
-              </label>
-              <span class="text-[10px] text-slate-400">متجانبتان أو فوق بعضهما</span>
-            </div>
-            <div class="grid grid-cols-2 gap-2" id="dual-panorama-orientation-buttons">
-              <button type="button" onclick="setModalPanoramaOrientation('side_by_side')" id="btn-orient-side_by_side" class="px-3 py-2 rounded-xl text-xs font-bold border flex items-center justify-center gap-2 transition bg-gold-500 text-slate-950 border-gold-400 shadow cursor-pointer">
-                <i data-lucide="split-square-horizontal" class="w-4 h-4"></i>
-                <span>متجانبتان أفقياً (Side-by-Side)</span>
-              </button>
-              <button type="button" onclick="setModalPanoramaOrientation('stacked_vertical')" id="btn-orient-stacked_vertical" class="px-3 py-2 rounded-xl text-xs font-bold border flex items-center justify-center gap-2 transition bg-corp-900 text-slate-300 border-corp-700 hover:text-white cursor-pointer">
-                <i data-lucide="rows" class="w-4 h-4"></i>
-                <span>فوق بعضهما عمودياً (Stacked)</span>
-              </button>
-            </div>
-            <input type="hidden" id="modal-panorama-orientation" value="side_by_side">
-          </div>
-        </div>
-
-        <!-- 2. رفع صور التوثيق مع ضغط Canvas التلقائي ودعم المعرض والكاميرا في الجوال -->
+        <!-- 1. الأولوية الأولى (مفتوحة دائماً): بطاقتا قبل وبعد متجاورتان بمساحة لمس كبيرة وأداة التأشير المباشرة -->
         <div id="modal-images-container" class="grid grid-cols-2 gap-3">
           
           <!-- عمود صورة قبل (Before Column) -->
           <div id="col-wrapper-before" class="flex flex-col space-y-1.5">
-            <!-- الشارة الخارجية فوق إطار الصورة تماماً بدون نقاط -->
             <div class="flex justify-center w-full">
               <div id="badge-label-before" class="inline-flex items-center justify-center px-3.5 py-0.5 rounded-full bg-[#881337] text-white border border-[#ef4444] shadow-sm text-[10px] font-bold tracking-wide select-none" dir="ltr">
                 <span id="badge-text-before">Before</span>
               </div>
             </div>
 
-            <div id="box-wrapper-before" class="border-2 border-dashed border-rose-500/40 bg-rose-950/10 hover:bg-rose-950/20 rounded-2xl p-2 text-center relative flex flex-col items-center justify-center min-h-[170px] transition overflow-hidden">
-              <div id="box-preview-before" class="w-full h-32 hidden rounded-xl overflow-hidden relative mb-1 group bg-black/40">
+            <div id="box-wrapper-before" class="border-2 border-dashed border-rose-500/45 bg-rose-950/10 hover:bg-rose-950/20 rounded-2xl p-2 text-center relative flex flex-col items-center justify-center min-h-[176px] transition overflow-hidden">
+              <div id="box-preview-before" class="w-full h-36 hidden rounded-xl overflow-hidden relative group bg-black/40">
                 <img id="img-elem-before" src="" class="w-full h-full object-cover transition-transform duration-150">
-                <button type="button" onclick="clearModalImage('before')" class="absolute top-1.5 left-1.5 bg-rose-600/90 hover:bg-rose-700 text-white p-1 rounded-full shadow z-10" title="حذف الصورة">
+                <button type="button" onclick="clearModalImage('before')" class="absolute top-1.5 left-1.5 bg-rose-600/90 hover:bg-rose-700 text-white w-8 h-8 rounded-full shadow z-20 flex items-center justify-center cursor-pointer" title="حذف الصورة">
                   <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                 </button>
-                <button type="button" onclick="openAnnotatorFromModal()" class="absolute bottom-1.5 right-1.5 bg-slate-900/95 hover:bg-slate-950 text-gold-400 hover:text-gold-300 border border-gold-500/50 text-[10px] font-bold px-2 py-1 rounded-lg shadow-md flex items-center gap-1 z-10 transition active:scale-95">
-                  <i data-lucide="pen-tool" class="w-3 h-3 text-rose-400"></i>
-                  <span>أشر على الملاحظة</span>
-                </button>
+                <div class="absolute bottom-1.5 inset-x-1.5 flex items-center justify-between gap-1 z-20">
+                  <button type="button" onclick="openAnnotatorFromModal()" class="flex-1 bg-slate-900/95 hover:bg-slate-950 text-gold-400 hover:text-gold-300 border border-gold-500/50 text-[10px] font-bold px-2 py-1.5 rounded-lg shadow-md flex items-center justify-center gap-1 transition active:scale-95 cursor-pointer">
+                    <i data-lucide="pen-tool" class="w-3 h-3 text-rose-400 shrink-0"></i>
+                    <span>تأشير</span>
+                  </button>
+                  <button type="button" onclick="document.getElementById('file-input-before')?.click()" class="bg-slate-900/95 hover:bg-slate-950 text-slate-200 border border-slate-600/60 text-[10px] font-bold px-2 py-1.5 rounded-lg shadow-md flex items-center justify-center gap-1 transition active:scale-95 cursor-pointer" title="تحديث صورة قبل">
+                    <i data-lucide="refresh-cw" class="w-3 h-3 shrink-0"></i>
+                    <span>تحديث</span>
+                  </button>
+                </div>
               </div>
 
-              <div id="placeholder-before" class="flex flex-col items-center justify-center py-3">
-                <div class="w-10 h-10 rounded-full bg-rose-500/10 text-rose-400 flex items-center justify-center mb-1">
+              <div id="placeholder-before" class="flex flex-col items-center justify-center py-3 pointer-events-none">
+                <div class="w-11 h-11 rounded-2xl bg-rose-500/15 text-rose-400 flex items-center justify-center mb-1.5">
                   <i data-lucide="camera" class="w-5 h-5"></i>
                 </div>
                 <span class="text-xs font-bold text-rose-300">كاميرا أو من المعرض</span>
                 <span class="text-[10px] text-slate-400 mt-0.5">صورة قبل التعديل</span>
               </div>
 
-              <!-- تم إزالة capture="environment" لتمكين اختيار الصورة من معرض الجوال أو التقاطها بالكاميرا بحرية -->
-              <input type="file" id="file-input-before" accept="image/*" onchange="processImageFile(event, 'before')" class="absolute inset-0 opacity-0 cursor-pointer w-full h-full" title="رفع صورة من المعرض أو التقاطها بالكاميرا">
-            </div>
-
-            <!-- لوحة التحكم اليدوي بأبعاد وحجم صورة قبل -->
-            <div id="image-controls-before" class="p-2.5 bg-corp-950 border border-corp-800 rounded-xl space-y-2 text-xs hidden">
-              <div class="flex items-center justify-between text-[11px] font-bold pb-1 border-b border-corp-850">
-                <span class="flex items-center gap-1 text-rose-400">
-                  <i data-lucide="sliders" class="w-3 h-3"></i>
-                  <span>تحكم أبعاد وحجم صورة قبل</span>
-                </span>
-                <button type="button" onclick="resetImageConfig('before')" class="text-[10px] text-slate-400 hover:text-gold-400 transition" title="استعادة الوضع الافتراضي">إعادة ضبط</button>
-              </div>
-              
-              <div class="grid grid-cols-2 gap-2">
-                <!-- محدد نسبة العرض للارتفاع -->
-                <div>
-                  <label class="block text-[10px] text-slate-400 mb-0.5">النسبة (Aspect Ratio):</label>
-                  <select id="ctrl-before-aspect" onchange="updateImageConfigFromUI('before')" class="w-full bg-corp-900 border border-corp-700 text-slate-200 text-[11px] rounded-lg px-2 py-1 outline-none focus:border-gold-500">
-                    <option value="standard">قياسي (4:3 / 16:10)</option>
-                    <option value="wide">بانوراما عريضة (16:9)</option>
-                    <option value="square">مربع (1:1 Square)</option>
-                  </select>
-                </div>
-
-                <!-- التحكم بالمحاذاة والتركيز -->
-                <div>
-                  <label class="block text-[10px] text-slate-400 mb-0.5">المحاذاة (Alignment):</label>
-                  <div class="grid grid-cols-3 gap-1">
-                    <button type="button" onclick="setImageAlign('before', 'top')" id="btn-align-before-top" class="py-1 text-[10px] font-bold rounded bg-corp-900 text-slate-400 border border-corp-700 hover:text-white" title="أعلى">أعلى</button>
-                    <button type="button" onclick="setImageAlign('before', 'center')" id="btn-align-before-center" class="py-1 text-[10px] font-bold rounded bg-gold-500 text-slate-950 border border-gold-400 shadow" title="وسط">وسط</button>
-                    <button type="button" onclick="setImageAlign('before', 'bottom')" id="btn-align-before-bottom" class="py-1 text-[10px] font-bold rounded bg-corp-900 text-slate-400 border border-corp-700 hover:text-white" title="أسفل">أسفل</button>
-                  </div>
-                </div>
-              </div>
-
-              <!-- منزلق التكبير والتصغير -->
-              <div>
-                <div class="flex items-center justify-between text-[10px] text-slate-400 mb-0.5">
-                  <span>التحجيم والتكبير (Zoom / Scale):</span>
-                  <span id="ctrl-before-scale-val" class="font-bold text-gold-400">100%</span>
-                </div>
-                <input type="range" id="ctrl-before-scale" min="80" max="150" step="5" value="100" oninput="updateImageConfigFromUI('before')" class="w-full accent-gold-500 h-1.5 bg-corp-800 rounded-lg cursor-pointer">
-              </div>
+              <input type="file" id="file-input-before" accept="image/*" onchange="processImageFile(event, 'before')" class="absolute inset-0 opacity-0 cursor-pointer w-full h-full z-10" title="رفع صورة من المعرض أو التقاطها بالكاميرا">
             </div>
           </div>
 
           <!-- عمود صورة بعد / البانوراما (After Column) -->
           <div id="col-wrapper-after" class="flex flex-col space-y-1.5">
-            <!-- الشارة الخارجية فوق إطار الصورة تماماً بدون نقاط -->
             <div class="flex justify-center w-full">
               <div id="badge-label-after" class="inline-flex items-center justify-center px-3.5 py-0.5 rounded-full bg-[#064e3b] text-white border border-[#10b981] shadow-sm text-[10px] font-bold tracking-wide select-none" dir="ltr">
                 <span id="badge-text-after">After</span>
               </div>
             </div>
 
-            <div id="box-wrapper-after" class="border-2 border-dashed border-emerald-500/40 bg-emerald-950/10 hover:bg-emerald-950/20 rounded-2xl p-2 text-center relative flex flex-col items-center justify-center min-h-[170px] transition overflow-hidden">
-              <div id="box-preview-after" class="w-full h-32 hidden rounded-xl overflow-hidden relative mb-1 group bg-black/40">
+            <div id="box-wrapper-after" class="border-2 border-dashed border-emerald-500/45 bg-emerald-950/10 hover:bg-emerald-950/20 rounded-2xl p-2 text-center relative flex flex-col items-center justify-center min-h-[176px] transition overflow-hidden">
+              <div id="box-preview-after" class="w-full h-36 hidden rounded-xl overflow-hidden relative group bg-black/40">
                 <img id="img-elem-after" src="" class="w-full h-full object-cover transition-transform duration-150">
-                <button type="button" onclick="clearModalImage('after')" class="absolute top-1.5 left-1.5 bg-rose-600/90 hover:bg-rose-700 text-white p-1 rounded-full shadow z-10" title="حذف الصورة">
+                <button type="button" onclick="clearModalImage('after')" class="absolute top-1.5 left-1.5 bg-rose-600/90 hover:bg-rose-700 text-white w-8 h-8 rounded-full shadow z-20 flex items-center justify-center cursor-pointer" title="حذف الصورة">
                   <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                 </button>
+                <div class="absolute bottom-1.5 inset-x-1.5 flex items-center justify-end gap-1 z-20">
+                  <button type="button" onclick="document.getElementById('file-input-after')?.click()" class="bg-slate-900/95 hover:bg-slate-950 text-emerald-300 border border-emerald-500/50 text-[10px] font-bold px-2.5 py-1.5 rounded-lg shadow-md flex items-center justify-center gap-1 transition active:scale-95 cursor-pointer" title="تحديث صورة بعد">
+                    <i data-lucide="refresh-cw" class="w-3 h-3 shrink-0"></i>
+                    <span>تحديث الصورة</span>
+                  </button>
+                </div>
               </div>
 
-              <div id="placeholder-after" class="flex flex-col items-center justify-center py-3">
-                <div class="w-10 h-10 rounded-full bg-emerald-500/10 text-emerald-400 flex items-center justify-center mb-1">
+              <div id="placeholder-after" class="flex flex-col items-center justify-center py-3 pointer-events-none">
+                <div class="w-11 h-11 rounded-2xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center mb-1.5">
                   <i data-lucide="sparkles" class="w-5 h-5"></i>
                 </div>
                 <span id="placeholder-title-after" class="text-xs font-bold text-emerald-300">كاميرا أو من المعرض</span>
                 <span id="placeholder-sub-after" class="text-[10px] text-slate-400 mt-0.5">صورة بعد التعديل</span>
               </div>
 
-              <!-- تم إزالة capture="environment" لتمكين اختيار الصورة من معرض الجوال أو التقاطها بالكاميرا بحرية -->
-              <input type="file" id="file-input-after" accept="image/*" onchange="processImageFile(event, 'after')" class="absolute inset-0 opacity-0 cursor-pointer w-full h-full" title="رفع صورة من المعرض أو التقاطها بالكاميرا">
-            </div>
-
-            <!-- لوحة التحكم اليدوي بأبعاد وحجم صورة بعد أو البانوراما -->
-            <div id="image-controls-after" class="p-2.5 bg-corp-950 border border-corp-800 rounded-xl space-y-2 text-xs hidden">
-              <div class="flex items-center justify-between text-[11px] font-bold pb-1 border-b border-corp-850">
-                <span class="flex items-center gap-1 text-emerald-400">
-                  <i data-lucide="sliders" class="w-3 h-3"></i>
-                  <span id="ctrl-title-after">تحكم أبعاد وحجم صورة بعد</span>
-                </span>
-                <button type="button" onclick="resetImageConfig('after')" class="text-[10px] text-slate-400 hover:text-gold-400 transition" title="استعادة الوضع الافتراضي">إعادة ضبط</button>
-              </div>
-              
-              <div class="grid grid-cols-2 gap-2">
-                <!-- محدد نسبة العرض للارتفاع -->
-                <div>
-                  <label class="block text-[10px] text-slate-400 mb-0.5">النسبة (Aspect Ratio):</label>
-                  <select id="ctrl-after-aspect" onchange="updateImageConfigFromUI('after')" class="w-full bg-corp-900 border border-corp-700 text-slate-200 text-[11px] rounded-lg px-2 py-1 outline-none focus:border-gold-500">
-                    <option value="standard">قياسي (4:3 / 16:10)</option>
-                    <option value="wide">بانوراما عريضة (16:9)</option>
-                    <option value="square">مربع (1:1 Square)</option>
-                  </select>
-                </div>
-
-                <!-- التحكم بالمحاذاة والتركيز -->
-                <div>
-                  <label class="block text-[10px] text-slate-400 mb-0.5">المحاذاة (Alignment):</label>
-                  <div class="grid grid-cols-3 gap-1">
-                    <button type="button" onclick="setImageAlign('after', 'top')" id="btn-align-after-top" class="py-1 text-[10px] font-bold rounded bg-corp-900 text-slate-400 border border-corp-700 hover:text-white" title="أعلى">أعلى</button>
-                    <button type="button" onclick="setImageAlign('after', 'center')" id="btn-align-after-center" class="py-1 text-[10px] font-bold rounded bg-gold-500 text-slate-950 border border-gold-400 shadow" title="وسط">وسط</button>
-                    <button type="button" onclick="setImageAlign('after', 'bottom')" id="btn-align-after-bottom" class="py-1 text-[10px] font-bold rounded bg-corp-900 text-slate-400 border border-corp-700 hover:text-white" title="أسفل">أسفل</button>
-                  </div>
-                </div>
-              </div>
-
-              <!-- منزلق التكبير والتصغير -->
-              <div>
-                <div class="flex items-center justify-between text-[10px] text-slate-400 mb-0.5">
-                  <span>التحجيم والتكبير (Zoom / Scale):</span>
-                  <span id="ctrl-after-scale-val" class="font-bold text-gold-400">100%</span>
-                </div>
-                <input type="range" id="ctrl-after-scale" min="80" max="150" step="5" value="100" oninput="updateImageConfigFromUI('after')" class="w-full accent-gold-500 h-1.5 bg-corp-800 rounded-lg cursor-pointer">
-              </div>
+              <input type="file" id="file-input-after" accept="image/*" onchange="processImageFile(event, 'after')" class="absolute inset-0 opacity-0 cursor-pointer w-full h-full z-10" title="رفع صورة من المعرض أو التقاطها بالكاميرا">
             </div>
           </div>
 
         </div>
 
-        <!-- 3. حالة الإجراء والتنفيذ (Action Item Status) بنظام التحديد المتعدد والأشرطة الفرعية الذكية -->
+        <!-- 2. الأولوية الثانية (مفتوحة دائماً): صف الحالات اللمسية الثلاث مع الخيارات الفرعية الذكية -->
         <div class="space-y-2">
-          <div class="flex items-center justify-between">
-            <label class="block text-xs font-bold text-slate-200 flex items-center gap-1.5">
-              <span>حالة الإجراء والتنفيذ الميداني:</span>
-              <span class="text-[10px] text-gold-400 font-normal">(يمكن تحديد أكثر من حالة وتخصيص تفاصيلها)</span>
-            </label>
+          <div class="flex items-center justify-between gap-2">
+            <label class="block text-xs font-bold text-slate-200">حالة الإجراء والتنفيذ الميداني:</label>
+            <span class="text-[10px] text-gold-400 font-semibold">يدعم التحديد المتعدد</span>
           </div>
           
-          <!-- أزرار الحالات الرئيسية (Multi-Select Toggles) -->
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2" id="modal-status-selector">
-            <button type="button" onclick="toggleModalStatus('resolved')" id="status-opt-resolved" class="status-option px-3 py-2 rounded-xl text-xs font-bold border transition text-center flex items-center justify-center gap-1.5 bg-emerald-950/80 text-emerald-400 border-emerald-500 ring-1 ring-emerald-500 shadow cursor-pointer select-none">
+          <div class="grid grid-cols-3 gap-2" id="modal-status-selector">
+            <button type="button" onclick="toggleModalStatus('resolved')" id="status-opt-resolved" class="status-option samx-touch-btn min-h-[44px] px-2 py-2 rounded-xl text-[11px] sm:text-xs font-bold border transition text-center flex items-center justify-center gap-1 bg-emerald-950/80 text-emerald-400 border-emerald-500 ring-1 ring-emerald-500 shadow cursor-pointer select-none">
               <i data-lucide="check-circle-2" class="w-3.5 h-3.5 shrink-0"></i>
-              <span>تم المعالجة ميدانياً ✅</span>
+              <span class="truncate">تم المعالجة</span>
             </button>
-            <button type="button" onclick="toggleModalStatus('store_followup')" id="status-opt-store_followup" class="status-option px-3 py-2 rounded-xl text-xs font-bold border transition text-center flex items-center justify-center gap-1.5 bg-corp-950 text-slate-400 border-corp-700 hover:text-slate-200 cursor-pointer select-none">
+            <button type="button" onclick="toggleModalStatus('store_followup')" id="status-opt-store_followup" class="status-option samx-touch-btn min-h-[44px] px-2 py-2 rounded-xl text-[11px] sm:text-xs font-bold border transition text-center flex items-center justify-center gap-1 bg-corp-950 text-slate-400 border-corp-700 hover:text-slate-200 cursor-pointer select-none">
               <i data-lucide="clock" class="w-3.5 h-3.5 shrink-0"></i>
-              <span>تتطلب متابعة الفرع ⏳</span>
+              <span class="truncate">متابعة الفرع</span>
             </button>
-            <button type="button" onclick="toggleModalStatus('management_action')" id="status-opt-management_action" class="status-option px-3 py-2 rounded-xl text-xs font-bold border transition text-center flex items-center justify-center gap-1.5 bg-corp-950 text-slate-400 border-corp-700 hover:text-slate-200 cursor-pointer select-none">
+            <button type="button" onclick="toggleModalStatus('management_action')" id="status-opt-management_action" class="status-option samx-touch-btn min-h-[44px] px-2 py-2 rounded-xl text-[11px] sm:text-xs font-bold border transition text-center flex items-center justify-center gap-1 bg-corp-950 text-slate-400 border-corp-700 hover:text-slate-200 cursor-pointer select-none">
               <i data-lucide="alert-triangle" class="w-3.5 h-3.5 shrink-0"></i>
-              <span>تتطلب صيانة / إدارة ⚠️</span>
+              <span class="truncate">صيانة / إدارة</span>
             </button>
           </div>
 
-          <!-- حاوية أشرطة الخيارات الفرعية الذكية الديناميكية (Dynamic Sub-Bars Container) -->
+          <!-- حاوية أشرطة الخيارات الفرعية الذكية الديناميكية -->
           <div id="status-sub-bars-container" class="space-y-2 mt-2">
             <!-- يتم توليد الأشرطة الفرعية ديناميكياً عبر renderStatusSubBars() -->
           </div>
         </div>
 
-        <!-- حقول متابعة وتكليف الإجراء (Follow-up & Commitment Fields) -->
+        <!-- التدرّج الذكي: جهة التكليف والمتابعة (تظهر تلقائياً فقط عند تحديد store_followup أو management_action) -->
         <div id="action-followup-container" class="hidden bg-corp-950 border border-amber-500/40 rounded-2xl p-3.5 space-y-3">
-          <div class="flex items-center justify-between">
+          <div class="flex items-center justify-between gap-2">
             <label id="followup-action-label" class="block text-xs font-bold text-amber-400 flex items-center gap-1.5">
               <i data-lucide="calendar-clock" class="w-4 h-4"></i>
               <span>بيانات التكليف والمتابعة الإلزامية:</span>
             </label>
-            <span class="text-[10px] bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded-full font-bold">مطلوب للمتابعة</span>
+            <span class="text-[10px] bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded-full font-bold shrink-0">مطلوب للمتابعة</span>
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div class="space-y-1.5">
               <div class="flex items-center justify-between">
-                <label class="block text-[11px] font-bold text-slate-300">المسؤول عن التنفيذ (Assignee):</label>
+                <label for="modal-action-assignee" class="block text-[11px] font-bold text-slate-300">جهة التكليف (Assignee):</label>
                 <div class="flex items-center gap-1.5">
-                  <button type="button" onclick="toggleInlineAddAssignee()" class="text-[10px] text-gold-400 hover:text-gold-300 font-bold flex items-center gap-0.5" title="إضافة جهة تكليف جديدة">
+                  <button type="button" onclick="toggleInlineAddAssignee()" class="text-[10px] text-gold-400 hover:text-gold-300 font-bold flex items-center gap-0.5 cursor-pointer" title="إضافة جهة تكليف جديدة">
                     <span>+ إضافة جهة</span>
                   </button>
                   <span class="text-slate-600 text-[10px]">|</span>
-                  <button type="button" onclick="confirmResetQuickAssignees()" class="text-[10px] text-slate-500 hover:text-slate-300 transition" title="استعادة الجهات الافتراضية">استعادة</button>
+                  <button type="button" onclick="confirmResetQuickAssignees()" class="text-[10px] text-slate-500 hover:text-slate-300 transition cursor-pointer" title="استعادة الجهات الافتراضية">استعادة</button>
                 </div>
               </div>
-              <input type="text" id="modal-action-assignee" oninput="renderQuickAssigneesList()" placeholder="مثال: مدير المعرض، مشرف القسم، مسؤول الصيانة..." class="w-full bg-corp-900 border border-corp-700 rounded-xl px-3 py-2 text-xs text-white focus:border-gold-500 focus:ring-1 outline-none">
+              <input type="text" id="modal-action-assignee" oninput="renderQuickAssigneesList()" placeholder="مثال: مدير المعرض، مشرف القسم، فريق الصيانة..." class="w-full min-h-[44px] bg-corp-900 border border-corp-700 rounded-xl px-3 py-2 text-xs text-white focus:border-gold-500 focus:ring-1 outline-none">
               
-              <!-- صندوق إضافة جهة تكليف جديدة مضمن (Inline Add Assignee) -->
+              <!-- صندوق إضافة جهة تكليف جديدة مضمن -->
               <div id="inline-add-assignee-box" class="hidden p-2.5 rounded-xl bg-corp-900 border border-gold-500/40 space-y-1.5">
                 <div class="flex items-center justify-between">
                   <span class="text-[11px] font-bold text-gold-400">إضافة جهة تكليف سريعة جديدة:</span>
                   <button type="button" onclick="toggleInlineAddAssignee(false)" class="text-xs text-slate-400 hover:text-white px-1">✕</button>
                 </div>
                 <div class="flex items-center gap-1.5">
-                  <input type="text" id="inline-assignee-input" placeholder="اكتب المسمى (مثال: مشرف المستودع، مدير المنطقة)..." class="flex-1 bg-corp-950 border border-corp-700 rounded-lg px-2.5 py-1 text-xs text-white outline-none focus:border-gold-500" onkeydown="if(event.key==='Enter'){event.preventDefault(); submitAddQuickAssignee();}">
-                  <button type="button" onclick="submitAddQuickAssignee()" class="px-3 py-1 bg-gold-500 hover:bg-gold-400 text-slate-950 text-xs font-bold rounded-lg shrink-0 transition">حفظ</button>
+                  <input type="text" id="inline-assignee-input" placeholder="اكتب المسمى (مثال: مشرف المستودع، مدير المنطقة)..." class="flex-1 bg-corp-950 border border-corp-700 rounded-lg px-2.5 py-2 text-xs text-white outline-none focus:border-gold-500" onkeydown="if(event.key==='Enter'){event.preventDefault(); submitAddQuickAssignee();}">
+                  <button type="button" onclick="submitAddQuickAssignee()" class="samx-touch-btn px-3 py-2 bg-gold-500 hover:bg-gold-400 text-slate-950 text-xs font-bold rounded-lg shrink-0 transition cursor-pointer">حفظ</button>
                 </div>
               </div>
 
               <!-- أزرار جهات التكليف السريعة الديناميكية -->
-              <div class="flex flex-wrap gap-1 mt-1" id="quick-assignees-container">
+              <div class="flex flex-wrap gap-1.5 mt-1" id="quick-assignees-container">
                 <!-- يتم توليدها ديناميكياً عبر renderQuickAssigneesList() -->
               </div>
             </div>
-            <div class="space-y-1">
-              <label class="block text-[11px] font-bold text-slate-300">تاريخ الإنجاز المطلوب (Target Due Date):</label>
-              <input type="date" id="modal-action-duedate" class="w-full bg-corp-900 border border-corp-700 rounded-xl px-3 py-2 text-xs text-white focus:border-gold-500 focus:ring-1 outline-none">
-              <div class="flex gap-1 mt-1">
-                <button type="button" onclick="setQuickDueDate(2)" class="text-[10px] px-2 py-0.5 bg-corp-850 hover:bg-corp-800 text-slate-300 rounded border border-corp-700">خلال 48 ساعة</button>
-                <button type="button" onclick="setQuickDueDate(7)" class="text-[10px] px-2 py-0.5 bg-corp-850 hover:bg-corp-800 text-slate-300 rounded border border-corp-700">خلال أسبوع</button>
-                <button type="button" onclick="setQuickDueDate(14)" class="text-[10px] px-2 py-0.5 bg-corp-850 hover:bg-corp-800 text-slate-300 rounded border border-corp-700">خلال أسبوعين</button>
+            <div class="space-y-1.5">
+              <label for="modal-action-duedate" class="block text-[11px] font-bold text-slate-300">تاريخ الإنجاز المطلوب:</label>
+              <input type="date" id="modal-action-duedate" class="w-full min-h-[44px] bg-corp-900 border border-corp-700 rounded-xl px-3 py-2 text-xs text-white focus:border-gold-500 focus:ring-1 outline-none">
+              <div class="flex flex-wrap gap-1.5 mt-1">
+                <button type="button" onclick="setQuickDueDate(2)" class="text-[11px] px-2.5 py-1.5 bg-corp-850 hover:bg-corp-800 text-slate-300 rounded-lg border border-corp-700 cursor-pointer">خلال 48 ساعة</button>
+                <button type="button" onclick="setQuickDueDate(7)" class="text-[11px] px-2.5 py-1.5 bg-corp-850 hover:bg-corp-800 text-slate-300 rounded-lg border border-corp-700 cursor-pointer">خلال أسبوع</button>
+                <button type="button" onclick="setQuickDueDate(14)" class="text-[11px] px-2.5 py-1.5 bg-corp-850 hover:bg-corp-800 text-slate-300 rounded-lg border border-corp-700 cursor-pointer">خلال أسبوعين</button>
               </div>
             </div>
           </div>
         </div>
 
-        <!-- 4. وسوم الإجراء السريع (Quick Action Tags) -->
-        <div class="space-y-1.5">
-          <div class="flex items-center justify-between">
-            <label class="block text-xs font-bold text-slate-200">وسوم المعالجة السريعة (انقر للتحديد):</label>
-            <div class="flex items-center gap-2">
-              <button type="button" onclick="toggleInlineAddTag()" class="text-[11px] text-gold-400 hover:text-gold-300 font-bold flex items-center gap-1">
-                <span>+ إضافة وسم</span>
-              </button>
-              <span class="text-slate-600 text-[10px]">|</span>
-              <button type="button" onclick="confirmResetQuickTags()" class="text-[10px] text-slate-500 hover:text-slate-300 transition" title="استعادة الوسوم الافتراضية">استعادة</button>
-            </div>
-          </div>
-
-          <!-- صندوق إضافة وسم جديد مضمن (Inline Add Tag) -->
-          <div id="inline-add-tag-box" class="hidden p-2.5 rounded-xl bg-corp-950 border border-gold-500/40 space-y-1.5">
-            <div class="flex items-center justify-between">
-              <span class="text-[11px] font-bold text-gold-400">إضافة وسم معالجة جديد:</span>
-              <button type="button" onclick="toggleInlineAddTag(false)" class="text-xs text-slate-400 hover:text-white px-1">✕</button>
-            </div>
-            <div class="flex items-center gap-1.5">
-              <input type="text" id="inline-tag-input" placeholder="اكتب اسم الوسم (مثال: ضبط فترينة العطور، تجديد إعلانات الصيف)..." class="flex-1 bg-corp-900 border border-corp-700 rounded-lg px-2.5 py-1 text-xs text-white outline-none focus:border-gold-500" onkeydown="if(event.key==='Enter'){event.preventDefault(); submitAddQuickTag();}">
-              <button type="button" onclick="submitAddQuickTag()" class="px-3 py-1 bg-gold-500 hover:bg-gold-400 text-slate-950 text-xs font-bold rounded-lg shrink-0 transition">إضافة وتحديد</button>
-            </div>
-          </div>
-
-          <!-- قائمة الوسوم التفاعلية الحية -->
-          <div class="flex flex-wrap gap-1.5" id="modal-tags-list">
-            <!-- يتم توليدها ديناميكياً عبر renderQuickTagsList() -->
-          </div>
-        </div>
-
-        <!-- 4. الملاحظات ومبررات التعديل الميداني مع دعم الإملاء الصوتي -->
-        <div class="space-y-1.5">
-          <div class="flex items-center justify-between">
-            <label class="block text-xs font-bold text-slate-200">الشرح الفني ومبررات التعديل:</label>
-            <!-- زر الإملاء الصوتي بالذكاء الميداني -->
-            <button type="button" id="voice-dictation-btn" onclick="toggleVoiceDictation()" class="text-xs text-gold-400 hover:text-gold-300 bg-corp-950 px-2 py-0.5 rounded-md border border-corp-700 flex items-center gap-1 transition">
-              <i data-lucide="mic" id="voice-icon" class="w-3.5 h-3.5"></i>
+        <!-- 3. الأولوية الثالثة (مفتوحة دائماً): الملاحظات والتوصيات مع زر إملاء صوتي بارز ونبض تسجيل واضح -->
+        <div class="space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <label for="modal-notes" class="block text-xs font-bold text-slate-200">الملاحظات والتوصيات الميدانية:</label>
+            <button type="button" id="voice-dictation-btn" onclick="toggleVoiceDictation()" class="samx-touch-btn min-h-[44px] text-xs font-bold text-gold-400 hover:text-gold-300 bg-corp-950 px-3 py-2 rounded-xl border border-gold-500/40 hover:border-gold-400 flex items-center gap-2 transition active:scale-95 cursor-pointer shrink-0">
+              <span id="voice-recording-dot" class="hidden w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping shrink-0"></span>
+              <i data-lucide="mic" id="voice-icon" class="w-4 h-4 shrink-0"></i>
               <span id="voice-text">إملاء صوتي</span>
             </button>
           </div>
-          <textarea id="modal-notes" rows="3" placeholder="اشرح بإيجاز: ما هو الخلل السابق وما الإجراء المتخذ؟ (مثال: تم توحيد تدرج ألوان القمصان الكاجوال وضبط إضاءة السبوت لايت بزاوية 45 لإبراز خامة التشكيلة الجديدة)..." class="w-full bg-corp-950 border border-corp-700 rounded-xl p-3 text-xs md:text-sm text-slate-100 focus:border-gold-500 focus:ring-1 focus:ring-gold-500 outline-none leading-relaxed"></textarea>
+          <textarea id="modal-notes" rows="3" placeholder="اشرح بإيجاز: ما هو الخلل السابق وما الإجراء المتخذ؟ (مثال: تم توحيد تدرج الألوان وضبط إضاءة السبوت لايت لإبراز التشكيلة)..." class="w-full bg-corp-950 border border-corp-700 rounded-xl p-3 text-xs md:text-sm text-slate-100 focus:border-gold-500 focus:ring-1 focus:ring-gold-500 outline-none leading-relaxed"></textarea>
+        </div>
+
+        <!-- 4. التدرّج الذكي (لوحات قابلة للطي مع عدادات حية لتقليل التمرير على الجوال) -->
+        <div class="space-y-2.5 pt-1">
+
+          <!-- أ) معايير الـ VM (المعايير X/Y) -->
+          <details id="disclosure-checklist" class="samx-disclosure">
+            <summary>
+              <div class="flex items-center gap-2 min-w-0">
+                <i data-lucide="list-checks" class="w-4 h-4 text-gold-400 shrink-0"></i>
+                <span class="text-xs font-bold text-white truncate">معايير العرض المرئي (VM)</span>
+                <span id="disclosure-checklist-counter" class="px-2 py-0.5 rounded-full bg-corp-950 border border-corp-700 text-[10px] font-black text-gold-400 tabular-nums whitespace-nowrap">المعايير 0/0</span>
+              </div>
+              <i data-lucide="chevron-down" class="samx-disclosure-chevron w-4 h-4 text-slate-400 transition-transform duration-200 shrink-0"></i>
+            </summary>
+            <div class="samx-disclosure-body space-y-2.5">
+              <div class="flex items-center justify-between flex-wrap gap-1.5">
+                <button type="button" onclick="openInlineAddStandard()" class="text-[11px] text-emerald-400 hover:text-emerald-300 font-bold flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-corp-900 border border-emerald-500/30 hover:border-emerald-500/60 transition cursor-pointer" title="إضافة معيار جديد لهذا القسم">
+                  <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+                  <span>+ معيار جديد</span>
+                </button>
+                <button type="button" onclick="insertChecklistToNotes()" class="text-[11px] text-gold-400 hover:text-gold-300 font-bold flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-corp-900 border border-gold-500/30 hover:border-gold-500/60 transition cursor-pointer" title="إدراج المعايير المؤكدة في حقل الملاحظات">
+                  <i data-lucide="file-plus-2" class="w-3.5 h-3.5"></i>
+                  <span>إدراج بالملاحظات 📝</span>
+                </button>
+              </div>
+
+              <!-- حاوية إضافة معيار جديد داخل الاستمارة -->
+              <div id="inline-add-standard-container" class="hidden p-2.5 rounded-xl bg-corp-900 border border-emerald-500/40 space-y-2">
+                <div class="flex items-center justify-between">
+                  <span class="text-[11px] font-bold text-emerald-300 flex items-center gap-1">
+                    <i data-lucide="check-square" class="w-3.5 h-3.5"></i>
+                    <span>إضافة معيار جديد للقسم الحالي:</span>
+                  </span>
+                  <button type="button" onclick="closeInlineAddStandard()" class="text-slate-400 hover:text-white p-1">
+                    <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                  </button>
+                </div>
+                <div class="flex gap-1.5">
+                  <input type="text" id="inline-add-standard-input" placeholder="اكتب معيار العرض المرئي بالتفصيل..." class="flex-1 bg-corp-950 border border-corp-700 rounded-lg px-2.5 py-2 text-xs text-white outline-none focus:border-emerald-500">
+                  <button type="button" onclick="submitAddStandard('form')" class="samx-touch-btn bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs px-3 py-2 rounded-lg transition active:scale-95 cursor-pointer">
+                    حفظ المعيار
+                  </button>
+                </div>
+              </div>
+
+              <div id="category-checklist-container" class="grid grid-cols-1 gap-1.5">
+                <!-- يُملأ ديناميكياً بناءً على تصنيف القسم المختار -->
+              </div>
+              <p class="text-[10px] text-slate-400">انقر لتأكيد الالتزام بالمعيار الميداني لتضمينه في التقرير التنفيذي.</p>
+            </div>
+          </details>
+
+          <!-- ب) وسوم المعالجة السريعة (الوسوم X) -->
+          <details id="disclosure-tags" class="samx-disclosure">
+            <summary>
+              <div class="flex items-center gap-2 min-w-0">
+                <i data-lucide="tags" class="w-4 h-4 text-gold-400 shrink-0"></i>
+                <span class="text-xs font-bold text-white truncate">وسوم المعالجة السريعة</span>
+                <span id="disclosure-tags-counter" class="px-2 py-0.5 rounded-full bg-corp-950 border border-corp-700 text-[10px] font-black text-gold-400 tabular-nums whitespace-nowrap">الوسوم 0</span>
+              </div>
+              <i data-lucide="chevron-down" class="samx-disclosure-chevron w-4 h-4 text-slate-400 transition-transform duration-200 shrink-0"></i>
+            </summary>
+            <div class="samx-disclosure-body space-y-2.5">
+              <div class="flex items-center justify-between">
+                <span class="text-[11px] text-slate-400">انقر للتحديد الفوري:</span>
+                <div class="flex items-center gap-2">
+                  <button type="button" onclick="toggleInlineAddTag()" class="text-[11px] text-gold-400 hover:text-gold-300 font-bold flex items-center gap-1 cursor-pointer">
+                    <span>+ إضافة وسم</span>
+                  </button>
+                  <span class="text-slate-600 text-[10px]">|</span>
+                  <button type="button" onclick="confirmResetQuickTags()" class="text-[10px] text-slate-500 hover:text-slate-300 transition cursor-pointer" title="استعادة الوسوم الافتراضية">استعادة</button>
+                </div>
+              </div>
+
+              <div id="inline-add-tag-box" class="hidden p-2.5 rounded-xl bg-corp-950 border border-gold-500/40 space-y-1.5">
+                <div class="flex items-center justify-between">
+                  <span class="text-[11px] font-bold text-gold-400">إضافة وسم معالجة جديد:</span>
+                  <button type="button" onclick="toggleInlineAddTag(false)" class="text-xs text-slate-400 hover:text-white px-1">✕</button>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <input type="text" id="inline-tag-input" placeholder="اكتب اسم الوسم..." class="flex-1 bg-corp-900 border border-corp-700 rounded-lg px-2.5 py-2 text-xs text-white outline-none focus:border-gold-500" onkeydown="if(event.key==='Enter'){event.preventDefault(); submitAddQuickTag();}">
+                  <button type="button" onclick="submitAddQuickTag()" class="samx-touch-btn px-3 py-2 bg-gold-500 hover:bg-gold-400 text-slate-950 text-xs font-bold rounded-lg shrink-0 transition cursor-pointer">إضافة وتحديد</button>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap gap-1.5" id="modal-tags-list">
+                <!-- يتم توليدها ديناميكياً عبر renderQuickTagsList() -->
+              </div>
+            </div>
+          </details>
+
+          <!-- ج) تأطير الصور ونمط العرض البانورامي -->
+          <details id="disclosure-image-framing" class="samx-disclosure">
+            <summary>
+              <div class="flex items-center gap-2 min-w-0">
+                <i data-lucide="sliders-horizontal" class="w-4 h-4 text-gold-400 shrink-0"></i>
+                <span class="text-xs font-bold text-white truncate">تأطير الصور ونمط العرض</span>
+                <span id="disclosure-framing-badge" class="px-2 py-0.5 rounded-full bg-corp-950 border border-corp-700 text-[10px] font-bold text-slate-300 whitespace-nowrap">مقارنة قياسية</span>
+              </div>
+              <i data-lucide="chevron-down" class="samx-disclosure-chevron w-4 h-4 text-slate-400 transition-transform duration-200 shrink-0"></i>
+            </summary>
+            <div class="samx-disclosure-body space-y-3">
+              <!-- نمط تخطيط وتوثيق القسم -->
+              <div class="space-y-2">
+                <div class="grid grid-cols-2 gap-2" id="layout-type-buttons">
+                  <button type="button" onclick="setModalLayoutType('comparison')" id="layout-btn-comparison" class="px-2 py-2 rounded-xl text-xs font-bold border flex flex-col items-center justify-center gap-0.5 transition bg-gold-500 text-slate-950 border-gold-400 shadow cursor-pointer">
+                    <i data-lucide="columns" class="w-4 h-4"></i>
+                    <span>مقارنة (Before/After)</span>
+                    <span class="text-[9px] opacity-80 font-normal">قبل وبعد جنباً إلى جنب</span>
+                  </button>
+                  <button type="button" onclick="setModalLayoutType('dual_panorama')" id="layout-btn-dual_panorama" class="px-2 py-2 rounded-xl text-xs font-bold border flex flex-col items-center justify-center gap-0.5 transition bg-corp-950 text-slate-300 border-corp-700 hover:text-white cursor-pointer">
+                    <i data-lucide="split-square-horizontal" class="w-4 h-4"></i>
+                    <span>بانوراما مزدوجة (Dual)</span>
+                    <span class="text-[9px] opacity-80 font-normal">صورتان عريضتان بدون تقييد</span>
+                  </button>
+                  <button type="button" onclick="setModalLayoutType('single_panorama')" id="layout-btn-single_panorama" class="px-2 py-2 rounded-xl text-xs font-bold border flex flex-col items-center justify-center gap-0.5 transition bg-corp-950 text-slate-300 border-corp-700 hover:text-white cursor-pointer">
+                    <i data-lucide="maximize" class="w-4 h-4"></i>
+                    <span>بانوراما عريضة منفردة</span>
+                    <span class="text-[9px] opacity-80 font-normal">عرض كامل للواجهات والمخازن</span>
+                  </button>
+                  <button type="button" onclick="setModalLayoutType('stacked_panorama')" id="layout-btn-stacked_panorama" class="px-2 py-2 rounded-xl text-xs font-bold border flex flex-col items-center justify-center gap-0.5 transition bg-corp-950 text-slate-300 border-corp-700 hover:text-white cursor-pointer">
+                    <i data-lucide="rows" class="w-4 h-4"></i>
+                    <span>بانوراما مكدسة رأسياً</span>
+                    <span class="text-[9px] opacity-80 font-normal">قبل فوق وبعد تحت مكدسة</span>
+                  </button>
+                </div>
+                <input type="hidden" id="modal-layout-type" value="comparison">
+
+                <!-- حقل تخصيص نص الشارة البانورامية -->
+                <div id="wrapper-custom-panorama-title" class="hidden pt-2 border-t border-corp-850">
+                  <label class="block text-xs font-bold text-slate-200 mb-1">نص الشارة البانورامية المخصصة:</label>
+                  <input type="text" id="modal-custom-panorama-title" placeholder="مثال: نظرة شاملة للواجهة بعد التحديث" class="w-full bg-corp-900 border border-corp-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-gold-500 outline-none" />
+                </div>
+
+                <!-- خيارات اتجاه وعرض الصور البانورامية المزدوجة -->
+                <div id="wrapper-dual-panorama-orientation" class="hidden pt-2 border-t border-corp-850">
+                  <label class="block text-xs font-bold text-slate-200 mb-1.5">اتجاه عرض الصورتين:</label>
+                  <div class="grid grid-cols-2 gap-2" id="dual-panorama-orientation-buttons">
+                    <button type="button" onclick="setModalPanoramaOrientation('side_by_side')" id="btn-orient-side_by_side" class="px-3 py-2 rounded-xl text-xs font-bold border flex items-center justify-center gap-2 transition bg-gold-500 text-slate-950 border-gold-400 shadow cursor-pointer">
+                      <i data-lucide="split-square-horizontal" class="w-4 h-4"></i>
+                      <span>متجانبتان أفقياً</span>
+                    </button>
+                    <button type="button" onclick="setModalPanoramaOrientation('stacked_vertical')" id="btn-orient-stacked_vertical" class="px-3 py-2 rounded-xl text-xs font-bold border flex items-center justify-center gap-2 transition bg-corp-900 text-slate-300 border-corp-700 hover:text-white cursor-pointer">
+                      <i data-lucide="rows" class="w-4 h-4"></i>
+                      <span>عمودياً (Stacked)</span>
+                    </button>
+                  </div>
+                  <input type="hidden" id="modal-panorama-orientation" value="side_by_side">
+                </div>
+              </div>
+
+              <!-- لوحة التحكم اليدوي بأبعاد وحجم صورة قبل -->
+              <div id="image-controls-before" class="p-2.5 bg-corp-950 border border-corp-800 rounded-xl space-y-2 text-xs hidden">
+                <div class="flex items-center justify-between text-[11px] font-bold pb-1 border-b border-corp-850">
+                  <span class="flex items-center gap-1 text-rose-400">
+                    <i data-lucide="sliders" class="w-3 h-3"></i>
+                    <span>تأطير صورة قبل</span>
+                  </span>
+                  <button type="button" onclick="resetImageConfig('before')" class="text-[10px] text-slate-400 hover:text-gold-400 transition cursor-pointer">إعادة ضبط</button>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                  <div>
+                    <label class="block text-[10px] text-slate-400 mb-0.5">النسبة:</label>
+                    <select id="ctrl-before-aspect" onchange="updateImageConfigFromUI('before')" class="w-full bg-corp-900 border border-corp-700 text-slate-200 text-[11px] rounded-lg px-2 py-1.5 outline-none focus:border-gold-500">
+                      <option value="standard">قياسي (4:3 / 16:10)</option>
+                      <option value="wide">بانوراما عريضة (16:9)</option>
+                      <option value="square">مربع (1:1 Square)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] text-slate-400 mb-0.5">المحاذاة:</label>
+                    <div class="grid grid-cols-3 gap-1">
+                      <button type="button" onclick="setImageAlign('before', 'top')" id="btn-align-before-top" class="py-1.5 text-[10px] font-bold rounded bg-corp-900 text-slate-400 border border-corp-700 hover:text-white cursor-pointer">أعلى</button>
+                      <button type="button" onclick="setImageAlign('before', 'center')" id="btn-align-before-center" class="py-1.5 text-[10px] font-bold rounded bg-gold-500 text-slate-950 border border-gold-400 shadow cursor-pointer">وسط</button>
+                      <button type="button" onclick="setImageAlign('before', 'bottom')" id="btn-align-before-bottom" class="py-1.5 text-[10px] font-bold rounded bg-corp-900 text-slate-400 border border-corp-700 hover:text-white cursor-pointer">أسفل</button>
+                    </div>
+                  </div>
+                </div>
+                <div>
+                  <div class="flex items-center justify-between text-[10px] text-slate-400 mb-0.5">
+                    <span>التحجيم والتكبير:</span>
+                    <span id="ctrl-before-scale-val" class="font-bold text-gold-400 tabular-nums">100%</span>
+                  </div>
+                  <input type="range" id="ctrl-before-scale" min="80" max="150" step="5" value="100" oninput="updateImageConfigFromUI('before')" class="w-full accent-gold-500 h-1.5 bg-corp-800 rounded-lg cursor-pointer">
+                </div>
+              </div>
+
+              <!-- لوحة التحكم اليدوي بأبعاد وحجم صورة بعد -->
+              <div id="image-controls-after" class="p-2.5 bg-corp-950 border border-corp-800 rounded-xl space-y-2 text-xs hidden">
+                <div class="flex items-center justify-between text-[11px] font-bold pb-1 border-b border-corp-850">
+                  <span class="flex items-center gap-1 text-emerald-400">
+                    <i data-lucide="sliders" class="w-3 h-3"></i>
+                    <span id="ctrl-title-after">تأطير صورة بعد</span>
+                  </span>
+                  <button type="button" onclick="resetImageConfig('after')" class="text-[10px] text-slate-400 hover:text-gold-400 transition cursor-pointer">إعادة ضبط</button>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                  <div>
+                    <label class="block text-[10px] text-slate-400 mb-0.5">النسبة:</label>
+                    <select id="ctrl-after-aspect" onchange="updateImageConfigFromUI('after')" class="w-full bg-corp-900 border border-corp-700 text-slate-200 text-[11px] rounded-lg px-2 py-1.5 outline-none focus:border-gold-500">
+                      <option value="standard">قياسي (4:3 / 16:10)</option>
+                      <option value="wide">بانوراما عريضة (16:9)</option>
+                      <option value="square">مربع (1:1 Square)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] text-slate-400 mb-0.5">المحاذاة:</label>
+                    <div class="grid grid-cols-3 gap-1">
+                      <button type="button" onclick="setImageAlign('after', 'top')" id="btn-align-after-top" class="py-1.5 text-[10px] font-bold rounded bg-corp-900 text-slate-400 border border-corp-700 hover:text-white cursor-pointer">أعلى</button>
+                      <button type="button" onclick="setImageAlign('after', 'center')" id="btn-align-after-center" class="py-1.5 text-[10px] font-bold rounded bg-gold-500 text-slate-950 border border-gold-400 shadow cursor-pointer">وسط</button>
+                      <button type="button" onclick="setImageAlign('after', 'bottom')" id="btn-align-after-bottom" class="py-1.5 text-[10px] font-bold rounded bg-corp-900 text-slate-400 border border-corp-700 hover:text-white cursor-pointer">أسفل</button>
+                    </div>
+                  </div>
+                </div>
+                <div>
+                  <div class="flex items-center justify-between text-[10px] text-slate-400 mb-0.5">
+                    <span>التحجيم والتكبير:</span>
+                    <span id="ctrl-after-scale-val" class="font-bold text-gold-400 tabular-nums">100%</span>
+                  </div>
+                  <input type="range" id="ctrl-after-scale" min="80" max="150" step="5" value="100" oninput="updateImageConfigFromUI('after')" class="w-full accent-gold-500 h-1.5 bg-corp-800 rounded-lg cursor-pointer">
+                </div>
+              </div>
+            </div>
+          </details>
+
         </div>
 
       </div>
 
-      <!-- أزرار الإجراء السفلية -->
-      <div class="p-4 bg-corp-950 border-t border-corp-800 flex items-center justify-end gap-2.5">
-        <button type="button" onclick="closeEntryModal()" class="px-4 py-2 text-xs font-bold text-slate-400 hover:text-white">إلغاء</button>
-        <button type="button" onclick="saveSectionEntry()" class="bg-gradient-to-r from-gold-500 to-amber-600 hover:from-gold-400 hover:to-amber-500 text-slate-950 px-6 py-2.5 rounded-xl font-black text-xs md:text-sm shadow-lg flex items-center gap-2 active:scale-95 transition">
-          <i data-lucide="check" class="w-4 h-4"></i>
+      <!-- الذيل الثابت في منطقة الإبهام (Sticky Footer — التدفق الميداني المستمر) -->
+      <div class="samx-sheet-footer px-4 pt-3 bg-corp-950 border-t border-corp-800 flex items-center gap-2.5">
+        <button type="button" onclick="saveSectionEntry()" class="samx-touch-btn flex-1 min-h-[48px] bg-gradient-to-r from-gold-500 to-amber-600 hover:from-gold-400 hover:to-amber-500 text-slate-950 px-4 py-2.5 rounded-xl font-black text-xs sm:text-sm shadow-lg flex items-center justify-center gap-1.5 active:scale-95 transition cursor-pointer whitespace-nowrap">
+          <i data-lucide="check" class="w-4 h-4 shrink-0"></i>
           <span>حفظ وتثبيت القسم</span>
+        </button>
+        <button type="button" id="btn-save-section-and-next" onclick="saveSectionAndNext()" class="samx-touch-btn flex-1 min-h-[48px] bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white px-4 py-2.5 rounded-xl font-black text-xs sm:text-sm shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-1.5 active:scale-95 transition cursor-pointer whitespace-nowrap" title="حفظ القسم الحالي والانتقال مباشرة لتوثيق القسم التالي">
+          <span>حفظ والتالي ←</span>
         </button>
       </div>
     </div>
@@ -2899,30 +3090,33 @@
 
 
   <!-- ==================== نافذة إدارة الهوية البصرية وشعار الشركة (BRAND IDENTITY MODAL) ==================== -->
-  <div id="branding-modal" style="display: none; position: fixed; inset: 0; z-index: var(--z-modal); align-items: center; justify-content: center; background-color: var(--surface-overlay); backdrop-filter: blur(6px);" onclick="if(event.target === this) closeBrandingModal();" class="p-2 sm:p-4">
-    <div class="bg-corp-900 border border-corp-700 w-full max-w-4xl rounded-2xl md:rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[94vh]" onclick="event.stopPropagation();">
+  <div id="branding-modal" style="display: none; z-index: var(--z-modal);" onclick="if(event.target === this) closeBrandingModal();" class="modal-backdrop samx-adaptive-sheet samx-centered-modal">
+    <div class="samx-sheet-panel bg-corp-900 border border-corp-700 w-full max-w-4xl rounded-2xl md:rounded-3xl shadow-2xl" onclick="event.stopPropagation();">
       
       <!-- رأس النافذة -->
-      <div class="p-4 bg-corp-950 border-b border-corp-800 flex items-center justify-between">
-        <div class="flex items-center gap-3">
-          <div class="w-10 h-10 rounded-xl bg-gold-500/10 text-gold-400 border border-gold-500/30 flex items-center justify-center shadow-inner">
-            <i data-lucide="palette" class="w-5 h-5"></i>
+      <div class="samx-sheet-header bg-corp-950 border-b border-corp-800">
+        <div class="samx-drag-handle" aria-hidden="true"><div class="samx-drag-handle-pill"></div></div>
+        <div class="px-4 pb-3 pt-1 md:py-4 flex items-center justify-between">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-gold-500/10 text-gold-400 border border-gold-500/30 flex items-center justify-center shadow-inner">
+              <i data-lucide="palette" class="w-5 h-5"></i>
+            </div>
+            <div>
+              <h3 class="font-black text-sm md:text-base text-white flex items-center gap-2">
+                <span>إدارة الهوية البصرية وشعار الشركة</span>
+                <span class="text-xs font-normal text-gold-400">(Company Branding)</span>
+              </h3>
+              <p class="text-[11px] text-slate-400 mt-0.5">تخصيص هوية التقارير لتلائم علامتك التجارية في مستندات PDF وعروض PowerPoint</p>
+            </div>
           </div>
-          <div>
-            <h3 class="font-black text-sm md:text-base text-white flex items-center gap-2">
-              <span>إدارة الهوية البصرية وشعار الشركة</span>
-              <span class="text-xs font-normal text-gold-400">(Company Branding)</span>
-            </h3>
-            <p class="text-[11px] text-slate-400 mt-0.5">تخصيص هوية التقارير لتلائم علامتك التجارية في مستندات PDF وعروض PowerPoint</p>
-          </div>
+          <button type="button" onclick="closeBrandingModal()" class="samx-touch-btn text-slate-400 hover:text-white w-11 h-11 rounded-xl hover:bg-corp-850 flex items-center justify-center transition cursor-pointer" title="إغلاق النافذة">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
         </div>
-        <button type="button" onclick="closeBrandingModal()" class="text-slate-400 hover:text-white p-1.5 rounded-full hover:bg-corp-850 transition" title="إغلاق النافذة">
-          <i data-lucide="x" class="w-5 h-5"></i>
-        </button>
       </div>
 
       <!-- محتوى النافذة المنقسم إلى جزأين: إدخال البيانات يميناً + معاينة حية فورية يساراً -->
-      <div class="grid grid-cols-1 md:grid-cols-12 flex-1 overflow-y-auto divide-y md:divide-y-0 md:divide-x md:divide-x-reverse divide-corp-800 p-4 md:p-6 gap-6">
+      <div class="samx-sheet-body grid grid-cols-1 md:grid-cols-12 flex-1 overflow-y-auto divide-y md:divide-y-0 md:divide-x md:divide-x-reverse divide-corp-800 p-4 md:p-6 gap-6">
         
         <!-- القسم الأيمن: حقول التخصيص (7 أعمدة) -->
         <div class="md:col-span-7 space-y-4">
@@ -3057,17 +3251,17 @@
       </div>
 
       <!-- تذييل النافذة والأزرار -->
-      <div class="p-4 bg-corp-950 border-t border-corp-800 flex flex-wrap items-center justify-between gap-2.5">
-        <button type="button" onclick="resetBrandingToDefault()" class="text-rose-400 hover:text-rose-300 text-xs font-bold px-3 py-2 rounded-xl border border-rose-500/30 hover:bg-rose-950/40 transition flex items-center gap-1.5">
+      <div class="samx-sheet-footer px-4 pt-3 bg-corp-950 border-t border-corp-800 flex flex-wrap items-center justify-between gap-2.5">
+        <button type="button" onclick="resetBrandingToDefault()" class="samx-touch-btn text-rose-400 hover:text-rose-300 text-xs font-bold px-3 py-2 rounded-xl border border-rose-500/30 hover:bg-rose-950/40 transition flex items-center gap-1.5">
           <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
           <span>استعادة الافتراضي (SAMX-VM)</span>
         </button>
 
         <div class="flex items-center gap-2">
-          <button type="button" onclick="closeBrandingModal()" class="bg-corp-800 hover:bg-corp-700 text-slate-300 font-semibold text-xs px-4 py-2 rounded-xl border border-corp-700 transition">
+          <button type="button" onclick="closeBrandingModal()" class="samx-touch-btn bg-corp-800 hover:bg-corp-700 text-slate-300 font-semibold text-xs px-4 py-2 rounded-xl border border-corp-700 transition">
             <span>إلغاء</span>
           </button>
-          <button type="button" onclick="saveBrandingFromModal()" class="bg-gradient-to-r from-gold-500 to-amber-600 hover:from-gold-400 hover:to-amber-500 text-slate-950 font-black text-xs px-6 py-2 rounded-xl shadow-lg shadow-gold-500/20 transition active:scale-95 flex items-center gap-1.5">
+          <button type="button" onclick="saveBrandingFromModal()" class="samx-touch-btn bg-gradient-to-r from-gold-500 to-amber-600 hover:from-gold-400 hover:to-amber-500 text-slate-950 font-black text-xs px-6 py-2 rounded-xl shadow-lg shadow-gold-500/20 transition active:scale-95 flex items-center gap-1.5">
             <i data-lucide="check" class="w-4 h-4"></i>
             <span>حفظ وتطبيق الهوية</span>
           </button>
@@ -3078,30 +3272,33 @@
   </div>
 
   <!-- ==================== نافذة تخصيص ملخص إنجازات وتعديلات الزيارة الميدانية (VISIT ACHIEVEMENTS MODAL) ==================== -->
-  <div id="visit-summary-modal" style="display: none; position: fixed; inset: 0; z-index: var(--z-modal); align-items: center; justify-content: center; background-color: var(--surface-overlay); backdrop-filter: blur(6px);" onclick="if(event.target === this) closeVisitSummaryModal();" class="p-2 sm:p-4">
-    <div class="bg-corp-900 border border-corp-700 w-full max-w-2xl rounded-2xl md:rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh]" onclick="event.stopPropagation();">
+  <div id="visit-summary-modal" style="display: none; z-index: var(--z-modal);" onclick="if(event.target === this) closeVisitSummaryModal();" class="modal-backdrop samx-adaptive-sheet samx-centered-modal">
+    <div class="samx-sheet-panel bg-corp-900 border border-corp-700 w-full max-w-2xl rounded-2xl md:rounded-3xl shadow-2xl" onclick="event.stopPropagation();">
       
       <!-- الرأس -->
-      <div class="p-4 bg-corp-950 border-b border-corp-800 flex items-center justify-between">
-        <div class="flex items-center gap-3">
-          <div class="w-10 h-10 rounded-xl bg-gold-500/10 text-gold-400 border border-gold-500/30 flex items-center justify-center shadow-inner">
-            <i data-lucide="list-checks" class="w-5 h-5"></i>
+      <div class="samx-sheet-header bg-corp-950 border-b border-corp-800">
+        <div class="samx-drag-handle" aria-hidden="true"><div class="samx-drag-handle-pill"></div></div>
+        <div class="px-4 pb-3 pt-1 md:py-4 flex items-center justify-between">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-gold-500/10 text-gold-400 border border-gold-500/30 flex items-center justify-center shadow-inner">
+              <i data-lucide="list-checks" class="w-5 h-5"></i>
+            </div>
+            <div>
+              <h3 class="font-black text-sm md:text-base text-white flex items-center gap-2">
+                <span>ملخص إنجازات وتعديلات الزيارة الميدانية</span>
+                <span class="text-xs font-normal text-gold-400">(Executive Summary)</span>
+              </h3>
+              <p class="text-[11px] text-slate-400 mt-0.5">تجميع ذكي لإنجازات كافة الأقسام مع إمكانية التعديل، الترتيب، والإضافة اليدوية</p>
+            </div>
           </div>
-          <div>
-            <h3 class="font-black text-sm md:text-base text-white flex items-center gap-2">
-              <span>ملخص إنجازات وتعديلات الزيارة الميدانية</span>
-              <span class="text-xs font-normal text-gold-400">(Executive Summary)</span>
-            </h3>
-            <p class="text-[11px] text-slate-400 mt-0.5">تجميع ذكي لإنجازات كافة الأقسام مع إمكانية التعديل، الترتيب، والإضافة اليدوية</p>
-          </div>
+          <button type="button" onclick="closeVisitSummaryModal()" class="samx-touch-btn text-slate-400 hover:text-white w-11 h-11 rounded-xl hover:bg-corp-850 flex items-center justify-center transition cursor-pointer" title="إغلاق النافذة">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
         </div>
-        <button type="button" onclick="closeVisitSummaryModal()" class="text-slate-400 hover:text-white p-1.5 rounded-full hover:bg-corp-850 transition" title="إغلاق النافذة">
-          <i data-lucide="x" class="w-5 h-5"></i>
-        </button>
       </div>
 
       <!-- محتوى النافذة -->
-      <div class="p-4 md:p-6 space-y-4 overflow-y-auto flex-1">
+      <div class="samx-sheet-body p-4 md:p-6 space-y-4">
         
         <div class="flex items-center justify-between flex-wrap gap-2">
           <span class="text-xs font-bold text-slate-200 flex items-center gap-1.5">
@@ -3145,17 +3342,17 @@
       </div>
 
       <!-- أزرار الحفظ والإغلاق -->
-      <div class="p-4 bg-corp-950 border-t border-corp-800 flex items-center justify-between gap-2.5">
-        <button type="button" onclick="clearVisitSummaryToDefault()" class="text-rose-400 hover:text-rose-300 text-xs font-bold px-3 py-2 rounded-xl border border-rose-500/30 hover:bg-rose-950/40 transition flex items-center gap-1.5">
+      <div class="samx-sheet-footer px-4 pt-3 bg-corp-950 border-t border-corp-800 flex items-center justify-between gap-2.5">
+        <button type="button" onclick="clearVisitSummaryToDefault()" class="samx-touch-btn text-rose-400 hover:text-rose-300 text-xs font-bold px-3 py-2 rounded-xl border border-rose-500/30 hover:bg-rose-950/40 transition flex items-center gap-1.5">
           <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
           <span>استعادة الملخص التلقائي</span>
         </button>
 
         <div class="flex items-center gap-2">
-          <button type="button" onclick="closeVisitSummaryModal()" class="bg-corp-800 hover:bg-corp-700 text-slate-300 font-semibold text-xs px-4 py-2 rounded-xl border border-corp-700 transition">
+          <button type="button" onclick="closeVisitSummaryModal()" class="samx-touch-btn bg-corp-800 hover:bg-corp-700 text-slate-300 font-semibold text-xs px-4 py-2 rounded-xl border border-corp-700 transition">
             <span>إلغاء</span>
           </button>
-          <button type="button" onclick="saveVisitSummaryFromModal()" class="bg-gradient-to-r from-gold-500 to-amber-600 hover:from-gold-400 hover:to-amber-500 text-slate-950 font-black text-xs px-6 py-2 rounded-xl shadow-lg shadow-gold-500/20 transition active:scale-95 flex items-center gap-1.5">
+          <button type="button" onclick="saveVisitSummaryFromModal()" class="samx-touch-btn bg-gradient-to-r from-gold-500 to-amber-600 hover:from-gold-400 hover:to-amber-500 text-slate-950 font-black text-xs px-6 py-2 rounded-xl shadow-lg shadow-gold-500/20 transition active:scale-95 flex items-center gap-1.5">
             <i data-lucide="check" class="w-4 h-4"></i>
             <span>حفظ واعتماد الملخص</span>
           </button>
@@ -3166,30 +3363,33 @@
   </div>
 
   <!-- ==================== نافذة المدقق الذكي ومحلل الجاهزية (SMART AI AUDITOR MODAL) ==================== -->
-  <div id="smart-auditor-modal" style="display: none; position: fixed; inset: 0; z-index: var(--z-modal); align-items: center; justify-content: center; background-color: var(--surface-overlay); backdrop-filter: blur(8px);" onclick="if(event.target === this) closeSmartAuditorModal(false);" class="p-2 sm:p-4">
-    <div class="bg-corp-900 border border-corp-700 w-full max-w-2xl rounded-2xl md:rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh]" onclick="event.stopPropagation();">
+  <div id="smart-auditor-modal" style="display: none; z-index: var(--z-modal);" onclick="if(event.target === this) closeSmartAuditorModal(false);" class="modal-backdrop samx-adaptive-sheet samx-centered-modal">
+    <div class="samx-sheet-panel bg-corp-900 border border-corp-700 w-full max-w-2xl rounded-2xl md:rounded-3xl shadow-2xl" onclick="event.stopPropagation();">
       
       <!-- الرأس -->
-      <div class="p-4 bg-corp-950 border-b border-corp-800 flex items-center justify-between">
-        <div class="flex items-center gap-3">
-          <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500/20 to-sky-500/20 text-sky-400 border border-sky-500/30 flex items-center justify-center shadow-inner">
-            <i data-lucide="sparkles" class="w-5 h-5 text-amber-300"></i>
+      <div class="samx-sheet-header bg-corp-950 border-b border-corp-800">
+        <div class="samx-drag-handle" aria-hidden="true"><div class="samx-drag-handle-pill"></div></div>
+        <div class="px-4 pb-3 pt-1 md:py-4 flex items-center justify-between">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500/20 to-sky-500/20 text-sky-400 border border-sky-500/30 flex items-center justify-center shadow-inner">
+              <i data-lucide="sparkles" class="w-5 h-5 text-amber-300"></i>
+            </div>
+            <div>
+              <h3 class="font-black text-sm md:text-base text-white flex items-center gap-2">
+                <span>المدقق الذكي ومحلل الجاهزية البصرية</span>
+                <span class="text-xs font-bold text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/30">AI Auditor</span>
+              </h3>
+              <p class="text-[11px] text-slate-400 mt-0.5">تدقيق لغوي تنفيذي، رصد نقاط القوة والمعلقات، وضبط دقيق لمؤشر الجاهزية</p>
+            </div>
           </div>
-          <div>
-            <h3 class="font-black text-sm md:text-base text-white flex items-center gap-2">
-              <span>المدقق الذكي ومحلل الجاهزية البصرية</span>
-              <span class="text-xs font-bold text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/30">AI Auditor</span>
-            </h3>
-            <p class="text-[11px] text-slate-400 mt-0.5">تدقيق لغوي تنفيذي، رصد نقاط القوة والمعلقات، وضبط دقيق لمؤشر الجاهزية</p>
-          </div>
+          <button type="button" onclick="closeSmartAuditorModal(true)" class="samx-touch-btn text-slate-400 hover:text-white w-11 h-11 rounded-xl hover:bg-corp-850 flex items-center justify-center transition cursor-pointer" title="إغلاق النافذة">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
         </div>
-        <button type="button" onclick="closeSmartAuditorModal(true)" class="text-slate-400 hover:text-white p-1.5 rounded-full hover:bg-corp-850 transition" title="إغلاق النافذة">
-          <i data-lucide="x" class="w-5 h-5"></i>
-        </button>
       </div>
 
       <!-- محتوى التحليل والتدقيق -->
-      <div class="p-4 md:p-6 space-y-5 overflow-y-auto flex-1">
+      <div class="samx-sheet-body p-4 md:p-6 space-y-5">
         
         <!-- بطاقة مؤشر الجاهزية المقترح مع سلايدر الضبط الدقيق -->
         <div class="bg-corp-950/90 border border-corp-800 rounded-2xl p-4 shadow-inner space-y-3">
@@ -3276,12 +3476,12 @@
       </div>
 
       <!-- أزرار الحفظ والإغلاق -->
-      <div class="p-4 bg-corp-950 border-t border-corp-800 flex items-center justify-between gap-2.5">
-        <button type="button" onclick="closeSmartAuditorModal(true)" class="bg-corp-800 hover:bg-corp-700 text-slate-300 font-semibold text-xs px-4 py-2.5 rounded-xl border border-corp-700 transition cursor-pointer">
+      <div class="samx-sheet-footer px-4 pt-3 bg-corp-950 border-t border-corp-800 flex items-center justify-between gap-2.5">
+        <button type="button" onclick="closeSmartAuditorModal(true)" class="samx-touch-btn bg-corp-800 hover:bg-corp-700 text-slate-300 font-semibold text-xs px-4 py-2.5 rounded-xl border border-corp-700 transition cursor-pointer">
           <span>إلغاء</span>
         </button>
 
-        <button type="button" onclick="applySmartAuditorResults()" class="bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-xs md:text-sm px-6 py-2.5 rounded-xl shadow-lg shadow-emerald-600/20 transition active:scale-95 flex items-center gap-2 cursor-pointer">
+        <button type="button" onclick="applySmartAuditorResults()" class="samx-touch-btn bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black text-xs md:text-sm px-6 py-2.5 rounded-xl shadow-lg shadow-emerald-600/20 transition active:scale-95 flex items-center gap-2 cursor-pointer">
           <i data-lucide="check-check" class="w-4 h-4"></i>
           <span>✨ اعتماد وتطبيق مؤشر الجاهزية الذكي</span>
         </button>
@@ -3290,55 +3490,58 @@
     </div>
   </div>
 
-  <!-- ==================== نافذة إدارة وتخصيص أقسام المعرض ومعايير الـ VM (SECTIONS & STANDARDS MODAL) ==================== -->
-  <div id="section-manager-modal" style="display: none; position: fixed; inset: 0; z-index: var(--z-modal); align-items: center; justify-content: center; background-color: var(--surface-overlay); backdrop-filter: blur(4px);" onclick="if(event.target === this) closeSectionManagerModal();" class="p-2 sm:p-4">
-    <div class="bg-corp-900 border border-corp-700 w-full max-w-3xl rounded-2xl md:rounded-3xl overflow-hidden shadow-2xl flex flex-col max-h-[92vh]" onclick="event.stopPropagation();">
+  <!-- ==================== لوح إدارة وتخصيص أقسام المعرض ومعايير الـ VM (RTL SLIDE-OVER DRAWER / BOTTOM SHEET) ==================== -->
+  <div id="section-manager-modal" style="display: none; z-index: var(--z-modal);" onclick="if(event.target === this) closeSectionManagerModal();" class="modal-backdrop samx-adaptive-sheet samx-drawer-modal">
+    <div class="samx-sheet-panel bg-corp-900 border border-corp-700 w-full shadow-2xl" onclick="event.stopPropagation();">
       <!-- الرأس -->
-      <div class="p-4 bg-corp-950 border-b border-corp-800 flex items-center justify-between">
-        <div class="flex items-center gap-2.5">
-          <div class="w-8 h-8 rounded-lg bg-gold-500/10 text-gold-400 flex items-center justify-center">
-            <i data-lucide="layout-grid" class="w-4 h-4"></i>
+      <div class="samx-sheet-header bg-corp-950 border-b border-corp-800">
+        <div class="samx-drag-handle" aria-hidden="true"><div class="samx-drag-handle-pill"></div></div>
+        <div class="px-4 pb-3 pt-1 md:py-3.5 flex items-center justify-between">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-8 h-8 rounded-lg bg-gold-500/10 text-gold-400 flex items-center justify-center shrink-0">
+              <i data-lucide="layout-grid" class="w-4 h-4"></i>
+            </div>
+            <div class="min-w-0">
+              <h3 class="font-bold text-sm md:text-base text-white truncate">إدارة وتخصيص أقسام المعرض ومعايير الـ VM</h3>
+              <p class="text-[11px] text-slate-400 mt-0.5 truncate">تخصيص الأقسام المستهدفة وقوائم المعايير الفنية مع المزامنة</p>
+            </div>
           </div>
-          <div>
-            <h3 class="font-bold text-sm md:text-base text-white">إدارة وتخصيص أقسام المعرض ومعايير الـ VM</h3>
-            <p class="text-[11px] text-slate-400 mt-0.5">تخصيص كامل لأقسام المتجر المستهدفة وقوائم المعايير الفنية المعتمدة مع المزامنة السحابية</p>
-          </div>
+          <button type="button" onclick="closeSectionManagerModal()" class="samx-touch-btn text-slate-400 hover:text-white w-11 h-11 rounded-xl hover:bg-corp-850 flex items-center justify-center transition shrink-0 cursor-pointer" title="إغلاق">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
         </div>
-        <button type="button" onclick="closeSectionManagerModal()" class="text-slate-400 hover:text-white p-1 rounded-full hover:bg-corp-850 transition" title="إغلاق">
-          <i data-lucide="x" class="w-5 h-5"></i>
-        </button>
       </div>
 
-      <!-- محتوى ثنائي الأعمدة: الأقسام يميناً والمعايير يساراً -->
-      <div class="grid grid-cols-1 md:grid-cols-12 flex-1 overflow-hidden divide-y md:divide-y-0 md:divide-x md:divide-x-reverse divide-corp-800">
+      <!-- محتوى منظم للوح الجانبي المنزلق واللوح السفلي -->
+      <div class="samx-sheet-body flex flex-col divide-y divide-corp-800">
         
-        <!-- العمود الأيمن: أقسام المعرض (5 أعمدة) -->
-        <div class="md:col-span-5 p-4 flex flex-col gap-3 bg-corp-950/60 overflow-y-auto max-h-[40vh] md:max-h-[70vh]">
+        <!-- القسم العلوي: أقسام المعرض -->
+        <div class="p-4 flex flex-col gap-3 bg-corp-950/60">
           <div class="flex items-center justify-between">
             <span class="text-xs font-bold text-white flex items-center gap-1.5">
               <i data-lucide="store" class="w-3.5 h-3.5 text-gold-400"></i>
               <span>أقسام المعرض المستهدفة</span>
             </span>
-            <span id="sec-mgr-sections-count" class="bg-corp-850 text-gold-400 text-[10px] font-bold px-2 py-0.5 rounded-full border border-corp-700">0</span>
+            <span id="sec-mgr-sections-count" class="bg-corp-850 text-gold-400 text-[10px] font-bold px-2 py-0.5 rounded-full border border-corp-700 tabular-nums">0</span>
           </div>
 
           <!-- نموذج إضافة قسم جديد -->
           <form onsubmit="event.preventDefault(); submitAddStoreSection('manager');" class="flex gap-1.5">
-            <input type="text" id="sec-mgr-add-section-input" placeholder="اسم القسم الجديد..." class="flex-1 bg-corp-950 border border-corp-700 rounded-xl px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-gold-500 outline-none">
-            <button type="submit" class="bg-gradient-to-r from-gold-500 to-amber-600 hover:from-gold-400 hover:to-amber-500 text-slate-950 px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition flex items-center gap-1 shadow">
+            <input type="text" id="sec-mgr-add-section-input" placeholder="اسم القسم الجديد..." class="flex-1 bg-corp-950 border border-corp-700 rounded-xl px-2.5 py-2 text-xs text-white placeholder-slate-500 focus:border-gold-500 outline-none">
+            <button type="submit" class="samx-touch-btn bg-gradient-to-r from-gold-500 to-amber-600 hover:from-gold-400 hover:to-amber-500 text-slate-950 px-3.5 py-2 rounded-xl text-xs font-bold shrink-0 transition flex items-center gap-1 shadow cursor-pointer">
               <i data-lucide="plus" class="w-3.5 h-3.5"></i>
               <span>إضافة</span>
             </button>
           </form>
 
           <!-- قائمة الأقسام القابلة للاختيار والتعديل -->
-          <div id="sec-mgr-sections-list" class="space-y-1.5 overflow-y-auto flex-1 pr-0.5">
+          <div id="sec-mgr-sections-list" class="space-y-1.5 overflow-y-auto max-h-52 pr-0.5">
             <!-- يُملأ ديناميكياً بواسطة renderSectionManager() -->
           </div>
         </div>
 
-        <!-- العمود الأيسر: معايير القسم المحدد (7 أعمدة) -->
-        <div class="md:col-span-7 p-4 flex flex-col gap-3 overflow-y-auto max-h-[50vh] md:max-h-[70vh]">
+        <!-- القسم السفلي: معايير القسم المحدد -->
+        <div class="p-4 flex flex-col gap-3 flex-1">
           <div class="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-corp-800">
             <div>
               <span class="text-[11px] text-slate-400 block">معايير العرض المرئي المعتمدة لقسم:</span>
@@ -3371,63 +3574,66 @@
       </div>
 
       <!-- تذييل النافذة -->
-      <div class="p-3 bg-corp-950 border-t border-corp-800 flex items-center justify-between">
-        <span class="text-[11px] text-slate-400 flex items-center gap-1.5">
-          <i data-lucide="shield-check" class="w-3.5 h-3.5 text-emerald-400"></i>
-          <span>تُحفظ كافة التعديلات محلياً وتتزامن تلقائياً مع سحابة Cloudflare D1</span>
+      <div class="samx-sheet-footer px-4 pt-3 bg-corp-950 border-t border-corp-800 flex items-center justify-between gap-2">
+        <span class="text-[11px] text-slate-400 flex items-center gap-1.5 truncate">
+          <i data-lucide="shield-check" class="w-3.5 h-3.5 text-emerald-400 shrink-0"></i>
+          <span class="truncate">تُحفظ التعديلات محلياً وتتزامن مع Cloudflare D1</span>
         </span>
-        <button type="button" onclick="closeSectionManagerModal()" class="bg-corp-800 hover:bg-corp-700 text-slate-200 px-4 py-1.5 rounded-xl text-xs font-bold transition">
-          تم الإغلاق والاعتماد ✓
+        <button type="button" onclick="closeSectionManagerModal()" class="samx-touch-btn bg-corp-800 hover:bg-corp-700 text-slate-200 px-4 py-2 rounded-xl text-xs font-bold transition shrink-0 cursor-pointer">
+          تم الإغلاق ✓
         </button>
       </div>
     </div>
   </div>
 
-  <!-- ==================== نافذة إدارة القوائم (الفروع والأخصائيين - MANAGEMENT MODAL) ==================== -->
-  <div id="management-modal" style="display: none; position: fixed; inset: 0; z-index: var(--z-modal); align-items: center; justify-content: center; background-color: var(--surface-overlay); backdrop-filter: blur(4px);" onclick="if(event.target === this) closeManagementModal(false);" class="p-3 sm:p-4">
-    <div class="bg-corp-900 border border-corp-700 w-full max-w-lg rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]" onclick="event.stopPropagation();">
+  <!-- ==================== لوح إدارة القوائم (الفروع والأخصائيين - RTL SLIDE-OVER DRAWER / BOTTOM SHEET) ==================== -->
+  <div id="management-modal" style="display: none; z-index: var(--z-sheet);" onclick="if(event.target === this) closeManagementModal(false);" class="modal-backdrop samx-adaptive-sheet samx-drawer-modal">
+    <div class="samx-sheet-panel bg-corp-900 border border-corp-700 w-full shadow-2xl" onclick="event.stopPropagation();">
       <!-- الرأس مع العنوان وزر الإغلاق -->
-      <div class="p-4 bg-corp-950 border-b border-corp-800 flex items-center justify-between">
-        <div class="flex items-center gap-2.5">
-          <div class="w-8 h-8 rounded-lg bg-gold-500/10 text-gold-400 flex items-center justify-center">
-            <i data-lucide="sliders" class="w-4 h-4"></i>
+      <div class="samx-sheet-header bg-corp-950 border-b border-corp-800">
+        <div class="samx-drag-handle" aria-hidden="true"><div class="samx-drag-handle-pill"></div></div>
+        <div class="px-4 pb-3 pt-1 md:py-3.5 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-8 h-8 rounded-lg bg-gold-500/10 text-gold-400 flex items-center justify-center shrink-0">
+              <i data-lucide="sliders" class="w-4 h-4"></i>
+            </div>
+            <div class="min-w-0">
+              <h3 class="font-bold text-sm text-white truncate" id="management-modal-title">إدارة القوائم وفريق العمل</h3>
+              <p class="text-[11px] text-slate-400 mt-0.5 truncate" id="management-modal-subtitle">إضافة وتحديث فروع المعارض مع المزامنة المباشرة لقاعدة بيانات D1</p>
+            </div>
           </div>
-          <div>
-            <h3 class="font-bold text-sm text-white" id="management-modal-title">إدارة القوائم وفريق العمل</h3>
-            <p class="text-[11px] text-slate-400 mt-0.5" id="management-modal-subtitle">إضافة وتحديث فروع المعارض مع المزامنة المباشرة لقاعدة بيانات D1</p>
+          <div class="flex items-center gap-2 shrink-0">
+            <!-- مؤشر حالة مزامنة D1 السحابية في رأس النافذة -->
+            <span id="management-cloud-indicator" class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-corp-950 text-slate-300 border border-corp-800">
+              <i data-lucide="cloud" class="w-3.5 h-3.5 text-gold-400"></i>
+              <span id="management-cloud-status">Cloudflare D1</span>
+            </span>
+            <button type="button" onclick="closeManagementModal(true)" class="samx-touch-btn text-slate-400 hover:text-white w-11 h-11 rounded-xl hover:bg-corp-850 flex items-center justify-center transition cursor-pointer" title="إغلاق">
+              <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
           </div>
-        </div>
-        <div class="flex items-center gap-2">
-          <!-- مؤشر حالة مزامنة D1 السحابية في رأس النافذة -->
-          <span id="management-cloud-indicator" class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-corp-950 text-slate-300 border border-corp-800">
-            <i data-lucide="cloud" class="w-3.5 h-3.5 text-gold-400"></i>
-            <span id="management-cloud-status">Cloudflare D1</span>
-          </span>
-          <button type="button" onclick="closeManagementModal(true)" class="text-slate-400 hover:text-white p-1 rounded-full hover:bg-corp-850 transition" title="إغلاق">
-            <i data-lucide="x" class="w-5 h-5"></i>
-          </button>
         </div>
       </div>
 
       <!-- ألسنة التبويب: [ إدارة الفروع ] و [ إدارة الأخصائيين ] بتنقل قاطع وخالٍ من التداخل -->
-      <div class="grid grid-cols-2 border-b border-corp-800 bg-corp-950/60 p-1.5 gap-1.5">
-        <button type="button" id="tab-btn-branches" onclick="switchManagementTab('branches')" class="py-2.5 px-3 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 bg-gold-500 text-slate-950 shadow-md">
+      <div class="grid grid-cols-2 border-b border-corp-800 bg-corp-950/60 p-1.5 gap-1.5 shrink-0">
+        <button type="button" id="tab-btn-branches" onclick="switchManagementTab('branches')" class="samx-touch-btn py-2.5 px-3 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 bg-gold-500 text-slate-950 shadow-md cursor-pointer">
           <i data-lucide="store" class="w-3.5 h-3.5"></i>
           <span>إدارة الفروع</span>
-          <span id="badge-branches-count" class="bg-slate-950/20 text-slate-950 text-[10px] font-black px-1.5 py-0.2 rounded-full">0</span>
+          <span id="badge-branches-count" class="bg-slate-950/20 text-slate-950 text-[10px] font-black px-1.5 py-0.2 rounded-full tabular-nums">0</span>
         </button>
-        <button type="button" id="tab-btn-specialists" onclick="switchManagementTab('specialists')" class="py-2.5 px-3 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 text-slate-400 hover:text-slate-200">
+        <button type="button" id="tab-btn-specialists" onclick="switchManagementTab('specialists')" class="samx-touch-btn py-2.5 px-3 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 text-slate-400 hover:text-slate-200 cursor-pointer">
           <i data-lucide="user-check" class="w-3.5 h-3.5"></i>
           <span>إدارة الأخصائيين</span>
-          <span id="badge-specialists-count" class="bg-corp-800 text-slate-300 text-[10px] font-bold px-1.5 py-0.2 rounded-full">0</span>
+          <span id="badge-specialists-count" class="bg-corp-800 text-slate-300 text-[10px] font-bold px-1.5 py-0.2 rounded-full tabular-nums">0</span>
         </button>
       </div>
 
       <!-- حاوية التنبيه الموضعي داخل النافذة (Inline Feedback Banner) -->
-      <div id="management-inline-feedback" class="hidden mx-4 mt-3 px-3 py-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2"></div>
+      <div id="management-inline-feedback" class="hidden mx-4 mt-3 px-3 py-2 rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 shrink-0"></div>
 
       <!-- محتوى التبويب النشط: قسمين منفصلين تماماً (STRICT SEPARATION) -->
-      <div class="p-4 overflow-y-auto space-y-4 flex-1">
+      <div class="samx-sheet-body p-4 space-y-4">
         
         <!-- ==================== 1. تبويب إدارة الفروع (BRANCHES VIEW) ==================== -->
         <div id="view-mgmt-branches" class="space-y-3">
@@ -3490,12 +3696,12 @@
       </div>
 
       <!-- تذييل النافذة مع زر الإغلاق وحالة الحفظ والمزامنة -->
-      <div class="p-3 bg-corp-950 border-t border-corp-800 flex items-center justify-between text-[11px] text-slate-400">
+      <div class="samx-sheet-footer px-4 pt-3 bg-corp-950 border-t border-corp-800 flex items-center justify-between text-[11px] text-slate-400">
         <span class="flex items-center gap-1.5" id="mgmt-footer-status">
           <i data-lucide="database" class="w-3.5 h-3.5 text-gold-400"></i>
           <span>مزامنة مباشرة مع Cloudflare D1 والتخزين المحلي</span>
         </span>
-        <button type="button" onclick="closeManagementModal(true)" class="px-4 py-1.5 bg-corp-800 hover:bg-corp-700 text-slate-200 rounded-lg font-bold text-xs transition active:scale-95">
+        <button type="button" onclick="closeManagementModal(true)" class="samx-touch-btn px-4 py-2 bg-corp-800 hover:bg-corp-700 text-slate-200 rounded-xl font-bold text-xs transition active:scale-95 cursor-pointer">
           إغلاق
         </button>
       </div>
@@ -3503,26 +3709,29 @@
   </div>
 
   <!-- ==================== نافذة التحقق من جودة التقرير قبل التصدير (PRE-EXPORT QUALITY CHECK) ==================== -->
-  <div id="validation-check-modal" style="display: none; position: fixed; inset: 0; z-index: var(--z-modal); align-items: center; justify-content: center; background-color: var(--surface-overlay); backdrop-filter: blur(4px);" class="p-3 sm:p-4">
-    <div class="bg-corp-900 border border-corp-700 w-full max-w-lg rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
+  <div id="validation-check-modal" style="display: none; z-index: var(--z-modal);" onclick="if(event.target === this) closeValidationModal();" class="modal-backdrop samx-adaptive-sheet samx-centered-modal">
+    <div class="samx-sheet-panel bg-corp-900 border border-corp-700 w-full max-w-lg rounded-2xl shadow-2xl" onclick="event.stopPropagation();">
       <!-- رأس التنبيه -->
-      <div class="p-4 bg-corp-950 border-b border-corp-800 flex items-center justify-between">
-        <div class="flex items-center gap-2.5">
-          <div class="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-400 flex items-center justify-center border border-amber-500/20">
-            <i data-lucide="shield-alert" class="w-5 h-5"></i>
+      <div class="samx-sheet-header bg-corp-950 border-b border-corp-800">
+        <div class="samx-drag-handle" aria-hidden="true"><div class="samx-drag-handle-pill"></div></div>
+        <div class="px-4 pb-3 pt-1 md:py-4 flex items-center justify-between">
+          <div class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-400 flex items-center justify-center border border-amber-500/20">
+              <i data-lucide="shield-alert" class="w-5 h-5"></i>
+            </div>
+            <div>
+              <h3 class="font-bold text-sm text-white">فحص جودة وتكامل تقرير المعرض</h3>
+              <p class="text-[11px] text-slate-400">مراجعة معايير التوثيق الميداني قبل التصدير والطباعة</p>
+            </div>
           </div>
-          <div>
-            <h3 class="font-bold text-sm text-white">فحص جودة وتكامل تقرير المعرض</h3>
-            <p class="text-[11px] text-slate-400">مراجعة معايير التوثيق الميداني قبل التصدير والطباعة</p>
-          </div>
+          <button type="button" onclick="closeValidationModal()" class="samx-touch-btn text-slate-400 hover:text-white w-11 h-11 rounded-xl hover:bg-corp-850 flex items-center justify-center cursor-pointer">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
         </div>
-        <button type="button" onclick="closeValidationModal()" class="text-slate-400 hover:text-white p-1 rounded-full">
-          <i data-lucide="x" class="w-5 h-5"></i>
-        </button>
       </div>
 
       <!-- محتوى النواقص المكتشفة -->
-      <div class="p-4 overflow-y-auto space-y-3 flex-1">
+      <div class="samx-sheet-body p-4 space-y-3">
         <div class="bg-amber-950/30 border border-amber-500/30 rounded-xl p-3 text-xs text-amber-200 flex items-center gap-2">
           <i data-lucide="alert-circle" class="w-4 h-4 text-amber-400 shrink-0"></i>
           <span>تنبيه: تم رصد أقسام تنقصها صور بعد التعديل أو الملاحظات/المعايير المعتمدة. يُوصى باستكمالها لضمان اعتماد التقرير التنفيذي.</span>
@@ -3534,12 +3743,12 @@
       </div>
 
       <!-- أزرار الإجراء -->
-      <div class="p-3 bg-corp-950 border-t border-corp-800 flex items-center justify-between gap-2">
-        <button type="button" onclick="closeValidationModal()" class="px-4 py-2 bg-corp-800 hover:bg-corp-700 text-slate-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5">
+      <div class="samx-sheet-footer px-4 pt-3 bg-corp-950 border-t border-corp-800 flex items-center justify-between gap-2">
+        <button type="button" onclick="closeValidationModal()" class="samx-touch-btn px-4 py-2 bg-corp-800 hover:bg-corp-700 text-slate-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer">
           <i data-lucide="arrow-right" class="w-4 h-4"></i>
           <span>استكمال النواقص الآن ✏️</span>
         </button>
-        <button type="button" id="validation-proceed-btn" onclick="confirmProceedAnyway()" class="bg-gradient-to-r from-gold-500 to-amber-600 hover:from-gold-400 hover:to-amber-500 text-slate-950 px-5 py-2 rounded-xl text-xs font-black shadow transition active:scale-95 flex items-center gap-1.5">
+        <button type="button" id="validation-proceed-btn" onclick="confirmProceedAnyway()" class="samx-touch-btn bg-gradient-to-r from-gold-500 to-amber-600 hover:from-gold-400 hover:to-amber-500 text-slate-950 px-5 py-2 rounded-xl text-xs font-black shadow transition active:scale-95 flex items-center gap-1.5 cursor-pointer">
           <i data-lucide="file-check" class="w-4 h-4"></i>
           <span>المتابعة والتصدير رغم ذلك 📄</span>
         </button>
@@ -3548,42 +3757,45 @@
   </div>
 
   <!-- ==================== نافذة معاينة جولة مؤرشفة سريعة (ARCHIVED AUDIT PREVIEW MODAL) ==================== -->
-  <div id="archived-audit-preview-modal" style="display: none; position: fixed; inset: 0; z-index: var(--z-modal); align-items: center; justify-content: center; background-color: var(--surface-overlay); backdrop-filter: blur(4px);" class="p-3 sm:p-4">
-    <div class="bg-corp-900 border border-corp-700 w-full max-w-2xl rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
+  <div id="archived-audit-preview-modal" style="display: none; z-index: var(--z-modal);" onclick="if(event.target === this) closeArchivedAuditPreview();" class="modal-backdrop samx-adaptive-sheet samx-centered-modal">
+    <div class="samx-sheet-panel bg-corp-900 border border-corp-700 w-full max-w-2xl rounded-2xl shadow-2xl" onclick="event.stopPropagation();">
       <!-- رأس النافذة -->
-      <div class="p-4 bg-corp-950 border-b border-corp-800 flex items-center justify-between">
-        <div class="flex items-center gap-2.5">
-          <div class="w-9 h-9 rounded-xl bg-gold-500/10 text-gold-400 flex items-center justify-center border border-gold-500/20">
-            <i data-lucide="file-text" class="w-5 h-5"></i>
+      <div class="samx-sheet-header bg-corp-950 border-b border-corp-800">
+        <div class="samx-drag-handle" aria-hidden="true"><div class="samx-drag-handle-pill"></div></div>
+        <div class="px-4 pb-3 pt-1 md:py-4 flex items-center justify-between">
+          <div class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-xl bg-gold-500/10 text-gold-400 flex items-center justify-center border border-gold-500/20">
+              <i data-lucide="file-text" class="w-5 h-5"></i>
+            </div>
+            <div>
+              <h3 class="font-bold text-sm text-white" id="archived-modal-store-title">معاينة تفاصيل الجولة</h3>
+              <p class="text-[11px] text-slate-400" id="archived-modal-meta-info">بيانات وأقسام التدقيق الميداني</p>
+            </div>
           </div>
-          <div>
-            <h3 class="font-bold text-sm text-white" id="archived-modal-store-title">معاينة تفاصيل الجولة</h3>
-            <p class="text-[11px] text-slate-400" id="archived-modal-meta-info">بيانات وأقسام التدقيق الميداني</p>
-          </div>
+          <button type="button" onclick="closeArchivedAuditPreview()" class="samx-touch-btn text-slate-400 hover:text-white w-11 h-11 rounded-xl hover:bg-corp-850 flex items-center justify-center cursor-pointer">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
         </div>
-        <button type="button" onclick="closeArchivedAuditPreview()" class="text-slate-400 hover:text-white p-1 rounded-full cursor-pointer">
-          <i data-lucide="x" class="w-5 h-5"></i>
-        </button>
       </div>
 
       <!-- محتوى الأقسام -->
-      <div class="p-4 overflow-y-auto space-y-3 flex-1" id="archived-modal-sections-body">
+      <div class="samx-sheet-body p-4 space-y-3" id="archived-modal-sections-body">
         <!-- يُملأ ديناميكياً -->
       </div>
 
       <!-- تذييل النافذة -->
-      <div class="p-3 bg-corp-950 border-t border-corp-800 flex items-center justify-between gap-2 flex-wrap">
+      <div class="samx-sheet-footer px-4 pt-3 bg-corp-950 border-t border-corp-800 flex items-center justify-between gap-2 flex-wrap">
         <div class="flex items-center gap-2">
-          <button type="button" id="archived-modal-open-preview-btn" class="px-3.5 py-1.5 bg-gradient-to-r from-gold-500 to-amber-500 text-slate-950 rounded-xl text-xs font-black transition active:scale-95 cursor-pointer flex items-center gap-1.5">
+          <button type="button" id="archived-modal-open-preview-btn" class="samx-touch-btn px-3.5 py-2 bg-gradient-to-r from-gold-500 to-amber-500 text-slate-950 rounded-xl text-xs font-black transition active:scale-95 cursor-pointer flex items-center gap-1.5">
             <i data-lucide="printer" class="w-3.5 h-3.5"></i>
             <span>معاينة وطباعة التقرير (PDF)</span>
           </button>
-          <button type="button" id="archived-modal-restore-btn" class="px-3.5 py-1.5 bg-corp-850 hover:bg-corp-800 text-amber-300 border border-amber-500/30 rounded-xl text-xs font-bold transition active:scale-95 cursor-pointer flex items-center gap-1.5">
+          <button type="button" id="archived-modal-restore-btn" class="samx-touch-btn px-3.5 py-2 bg-corp-850 hover:bg-corp-800 text-amber-300 border border-amber-500/30 rounded-xl text-xs font-bold transition active:scale-95 cursor-pointer flex items-center gap-1.5">
             <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
             <span>استعادة للتعديل</span>
           </button>
         </div>
-        <button type="button" onclick="closeArchivedAuditPreview()" class="px-4 py-1.5 bg-corp-800 hover:bg-corp-700 text-slate-200 rounded-xl text-xs font-bold transition active:scale-95 cursor-pointer">
+        <button type="button" onclick="closeArchivedAuditPreview()" class="samx-touch-btn px-4 py-2 bg-corp-800 hover:bg-corp-700 text-slate-200 rounded-xl text-xs font-bold transition active:scale-95 cursor-pointer">
           إغلاق
         </button>
       </div>
@@ -3591,27 +3803,30 @@
   </div>
 
   <!-- ==================== نافذة إعدادات الحساب والمستخدم الموحدة (USER SETTINGS & ACCOUNT MODAL) ==================== -->
-  <div id="user-settings-modal" style="display: none; z-index: var(--z-modal); background-color: var(--surface-overlay);" class="fixed inset-0 backdrop-blur-md items-center justify-center p-4">
-    <div class="bg-corp-900 border border-gold-500/40 rounded-3xl w-full max-w-md shadow-2xl overflow-hidden relative text-right flex flex-col max-h-[90vh]" dir="rtl">
+  <div id="user-settings-modal" style="display: none; z-index: var(--z-modal);" onclick="if(event.target === this) closeUserSettingsModal();" class="modal-backdrop samx-adaptive-sheet samx-centered-modal">
+    <div class="samx-sheet-panel bg-corp-900 border border-gold-500/40 rounded-3xl w-full max-w-md shadow-2xl relative text-right" dir="rtl" onclick="event.stopPropagation();">
       
       <!-- الهيدر الأنيق للمودال -->
-      <div class="px-5 py-4 border-b border-corp-800 flex items-center justify-between bg-corp-950/60">
-        <div class="flex items-center gap-2.5">
-          <div class="w-9 h-9 rounded-xl bg-gold-500/15 border border-gold-500/30 flex items-center justify-center text-gold-400 font-bold text-base shadow-sm">
-            ⚙️
+      <div class="samx-sheet-header border-b border-corp-800 bg-corp-950/60">
+        <div class="samx-drag-handle" aria-hidden="true"><div class="samx-drag-handle-pill"></div></div>
+        <div class="px-5 pb-3.5 pt-1 md:py-4 flex items-center justify-between">
+          <div class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-xl bg-gold-500/15 border border-gold-500/30 flex items-center justify-center text-gold-400 font-bold text-base shadow-sm">
+              ⚙️
+            </div>
+            <div>
+              <h3 class="text-sm md:text-base font-black text-white">إعدادات الحساب والنظام</h3>
+              <p class="text-[11px] text-slate-400 font-medium">إدارة الجلسة الحالية، الأمان البيومتري، والمزامنة</p>
+            </div>
           </div>
-          <div>
-            <h3 class="text-sm md:text-base font-black text-white">إعدادات الحساب والنظام</h3>
-            <p class="text-[11px] text-slate-400 font-medium">إدارة الجلسة الحالية، الأمان البيومتري، والمزامنة</p>
-          </div>
+          <button type="button" onclick="closeUserSettingsModal()" class="samx-touch-btn w-11 h-11 rounded-xl bg-corp-850 hover:bg-corp-800 border border-corp-700/60 text-slate-400 hover:text-white flex items-center justify-center transition active:scale-95 cursor-pointer" title="إغلاق">
+            ✕
+          </button>
         </div>
-        <button type="button" onclick="closeUserSettingsModal()" class="w-8 h-8 rounded-xl bg-corp-850 hover:bg-corp-800 border border-corp-700/60 text-slate-400 hover:text-white flex items-center justify-center transition active:scale-95 cursor-pointer" title="إغلاق">
-          ✕
-        </button>
       </div>
 
       <!-- محتوى المودال القابل للتمرير -->
-      <div class="p-5 space-y-4 overflow-y-auto">
+      <div class="samx-sheet-body p-5 space-y-4">
         
         <!-- 1. بطاقة الملف التعريفي للمستخدم النشط -->
         <div class="bg-corp-950/80 border border-corp-800 rounded-2xl p-4 relative overflow-hidden">
@@ -3674,7 +3889,7 @@
               <span class="text-amber-400 text-base">⚡</span>
               <h5 class="font-bold text-xs text-white">نظام التخزين والمزامنة السحابية</h5>
             </div>
-            <span class="text-[10px] font-mono text-gold-400 font-bold bg-gold-500/10 border border-gold-500/30 px-2 py-0.5 rounded tabular-nums">v1.8.1</span>
+            <span class="text-[10px] font-mono text-gold-400 font-bold bg-gold-500/10 border border-gold-500/30 px-2 py-0.5 rounded tabular-nums">v1.8.2</span>
           </div>
           
           <div class="space-y-1.5 text-[11px] text-slate-300 bg-corp-900/60 p-2.5 rounded-xl border border-corp-850">
@@ -3719,12 +3934,12 @@
       </div>
 
       <!-- ذيل المودال وأزرار التحكم بالجلسة -->
-      <div class="p-4 border-t border-corp-800 bg-corp-950/90 flex items-center justify-between gap-3">
-        <button type="button" onclick="closeUserSettingsModal(); lockOrLogoutSession();" class="flex-1 py-2.5 px-4 bg-rose-950/70 hover:bg-rose-900 border border-rose-500/40 text-rose-200 hover:text-white font-bold text-xs rounded-xl shadow transition flex items-center justify-center gap-2 active:scale-95 cursor-pointer">
+      <div class="samx-sheet-footer px-4 pt-3 border-t border-corp-800 bg-corp-950/90 flex items-center justify-between gap-3">
+        <button type="button" onclick="closeUserSettingsModal(); lockOrLogoutSession();" class="samx-touch-btn flex-1 py-2.5 px-4 bg-rose-950/70 hover:bg-rose-900 border border-rose-500/40 text-rose-200 hover:text-white font-bold text-xs rounded-xl shadow transition flex items-center justify-center gap-2 active:scale-95 cursor-pointer">
           <i data-lucide="lock" class="w-4 h-4 text-rose-400"></i>
           <span>قفل الشاشة / تسجيل الخروج</span>
         </button>
-        <button type="button" onclick="closeUserSettingsModal()" class="py-2.5 px-5 bg-corp-800 hover:bg-corp-750 text-slate-300 font-bold text-xs rounded-xl transition active:scale-95 cursor-pointer">
+        <button type="button" onclick="closeUserSettingsModal()" class="samx-touch-btn py-2.5 px-5 bg-corp-800 hover:bg-corp-750 text-slate-300 font-bold text-xs rounded-xl transition active:scale-95 cursor-pointer">
           إغلاق
         </button>
       </div>

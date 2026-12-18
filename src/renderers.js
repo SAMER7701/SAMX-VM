@@ -1,6 +1,6 @@
 /**
  * SAMX-VM UI Renderers Layer
- * Version: 1.8.1
+ * Version: 1.8.2
  * Architecture: Decoupled UI Rendering Routines + Smart Semantic Engine
  */
 
@@ -1958,8 +1958,10 @@ export function renderCategoryChecklist(categoryName) {
 
   const effectiveCategory = (categoryName === '__custom_section__') ? 'default' : categoryName;
   const standards = getSectionStandards(effectiveCategory);
+  const counterEl = document.getElementById('disclosure-checklist-counter');
 
   if (!standards || standards.length === 0) {
+    if (counterEl) counterEl.innerText = 'المعايير 0/0';
     container.innerHTML = `
       <div class="col-span-full py-4 text-center text-xs text-slate-400 bg-corp-900/40 rounded-xl border border-dashed border-corp-800">
         <span>لا توجد معايير مسجلة لهذا القسم حالياً.</span>
@@ -1970,6 +1972,9 @@ export function renderCategoryChecklist(categoryName) {
     `;
     return;
   }
+
+  const checkedCount = standards.filter(std => modalState.activeModalChecklist.includes(std)).length;
+  if (counterEl) counterEl.innerText = `المعايير ${checkedCount}/${standards.length}`;
 
   container.innerHTML = standards.map((std, idx) => {
     const isChecked = modalState.activeModalChecklist.includes(std);
@@ -2170,6 +2175,12 @@ export function renderQuickTagsList() {
     }
   };
   container.appendChild(addBtn);
+
+  const tagsCounterEl = document.getElementById('disclosure-tags-counter');
+  if (tagsCounterEl) {
+    const activeCount = Array.isArray(modalState.activeModalTags) ? modalState.activeModalTags.length : 0;
+    tagsCounterEl.innerText = `الوسوم ${activeCount}`;
+  }
 
   if (window.lucide && typeof lucide.createIcons === 'function') {
     try { lucide.createIcons(); } catch(e){}
@@ -3686,7 +3697,9 @@ export function openArchivedAuditPreview(auditId) {
     };
   }
 
-  if (modal) {
+  if (typeof window.showModal === 'function') {
+    window.showModal('archived-audit-preview-modal');
+  } else if (modal) {
     modal.style.display = 'flex';
   }
 
@@ -3696,9 +3709,13 @@ export function openArchivedAuditPreview(auditId) {
 }
 
 export function closeArchivedAuditPreview() {
-  const modal = document.getElementById('archived-audit-preview-modal');
-  if (modal) {
-    modal.style.display = 'none';
+  if (typeof window.hideModal === 'function') {
+    window.hideModal('archived-audit-preview-modal');
+  } else {
+    const modal = document.getElementById('archived-audit-preview-modal');
+    if (modal) {
+      modal.style.display = 'none';
+    }
   }
 }
 

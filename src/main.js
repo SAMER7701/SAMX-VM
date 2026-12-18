@@ -1,6 +1,6 @@
 /**
  * SAMX-VM Main Controller & Boot Layer
- * Version: 1.8.1
+ * Version: 1.8.2
  * Architecture: ES Modules Coordinator
  */
 
@@ -308,9 +308,199 @@ export async function quickCaptureSectionImage(secId, slotType, event) {
 // توقيت فتح آخر نافذة لمنع ارتداد النقرات أو الإغلاق التلقائي العرضي
 let lastModalOpenTime = 0;
 
+// مكدس النوافذ النشطة لقفل تمرير الخلفية + زر الرجوع + مفتاح Escape + السحب للأسفل (Phase 3 - v1.8.2)
+let openModalStack = [];
+let pushedModalHistoryCount = 0;
+let isHandlingPopStateClose = false;
+let ignoreNextPopState = false;
+let modalGlobalListenersBound = false;
+let sectionModalInitialSnapshot = null;
+
+function syncBodyScrollLock() {
+  if (typeof document === 'undefined' || !document.body) return;
+  if (openModalStack.length > 0) {
+    document.body.classList.add('samx-modal-open');
+  } else {
+    document.body.classList.remove('samx-modal-open');
+  }
+}
+
+function closeModalById(modalId) {
+  switch (modalId) {
+    case 'section-modal':
+      return closeEntryModal(false);
+    case 'management-modal':
+      closeManagementModal(true);
+      return true;
+    case 'section-manager-modal':
+      closeSectionManagerModal();
+      return true;
+    case 'branding-modal':
+      closeBrandingModal();
+      return true;
+    case 'visit-summary-modal':
+      closeVisitSummaryModal();
+      return true;
+    case 'smart-auditor-modal':
+      closeSmartAuditorModal(true);
+      return true;
+    case 'validation-check-modal':
+      closeValidationModal();
+      return true;
+    case 'archived-audit-preview-modal':
+      if (typeof window.closeArchivedAuditPreview === 'function') {
+        window.closeArchivedAuditPreview();
+      } else {
+        hideModal('archived-audit-preview-modal');
+      }
+      return true;
+    case 'user-settings-modal':
+      closeUserSettingsModal();
+      return true;
+    case 'annotator-modal':
+      closeAnnotatorModal();
+      return true;
+    case 'image-lightbox':
+      closeLightbox();
+      return true;
+    default:
+      hideModal(modalId);
+      return true;
+  }
+}
+
+function bindSheetSwipeGesture(modalEl) {
+  if (!modalEl || modalEl.dataset.samxSwipeBound === '1') return;
+  modalEl.dataset.samxSwipeBound = '1';
+
+  const panelEl = modalEl.querySelector('.samx-sheet-panel');
+  const headerEl = modalEl.querySelector('.samx-sheet-header');
+  if (!panelEl || !headerEl) return;
+
+  let startY = 0;
+  let startX = 0;
+  let currentDeltaY = 0;
+  let isTracking = false;
+  let isDraggingVertical = false;
+
+  headerEl.addEventListener('touchstart', (e) => {
+    if (window.innerWidth >= 768) return;
+    if (!e.touches || e.touches.length !== 1) return;
+    const target = e.target;
+    const isDragHandle = !!(target && target.closest && target.closest('.samx-drag-handle'));
+    const isInteractive = !!(target && target.closest && target.closest('button, input, select, textarea, a, label'));
+    if (isInteractive && !isDragHandle) return;
+
+    startY = e.touches[0].clientY;
+    startX = e.touches[0].clientX;
+    currentDeltaY = 0;
+    isTracking = true;
+    isDraggingVertical = false;
+  }, { passive: true });
+
+  headerEl.addEventListener('touchmove', (e) => {
+    if (!isTracking || window.innerWidth >= 768) return;
+    if (!e.touches || e.touches.length !== 1) return;
+
+    const dy = e.touches[0].clientY - startY;
+    const dx = Math.abs(e.touches[0].clientX - startX);
+
+    if (!isDraggingVertical) {
+      if (dy <= 6) return;
+      if (dx > dy) {
+        isTracking = false;
+        return;
+      }
+      isDraggingVertical = true;
+      panelEl.style.transition = 'none';
+    }
+
+    if (dy > 0) {
+      if (e.cancelable) e.preventDefault();
+      currentDeltaY = dy;
+      panelEl.style.transform = `translateY(${Math.round(dy)}px)`;
+    }
+  }, { passive: false });
+
+  const finishSwipe = () => {
+    if (!isTracking) return;
+    isTracking = false;
+
+    if (!isDraggingVertical) return;
+    isDraggingVertical = false;
+
+    panelEl.style.transition = 'transform 0.22s cubic-bezier(0.22, 1, 0.36, 1)';
+    if (currentDeltaY > 100) {
+      const closed = closeModalById(modalEl.id);
+      if (closed === false) {
+        // الحماية من فقدان التعديلات أبقت اللوح مفتوحاً -> أعده لمكانه بسلاسة
+        panelEl.style.transform = 'translateY(0px)';
+        setTimeout(() => {
+          panelEl.style.transform = '';
+          panelEl.style.transition = '';
+        }, 230);
+      } else {
+        panelEl.style.transform = '';
+        panelEl.style.transition = '';
+      }
+    } else {
+      panelEl.style.transform = 'translateY(0px)';
+      setTimeout(() => {
+        panelEl.style.transform = '';
+        panelEl.style.transition = '';
+      }, 230);
+    }
+    currentDeltaY = 0;
+  };
+
+  headerEl.addEventListener('touchend', finishSwipe, { passive: true });
+  headerEl.addEventListener('touchcancel', finishSwipe, { passive: true });
+}
+
+function ensureModalGlobalListeners() {
+  if (modalGlobalListenersBound || typeof window === 'undefined') return;
+  modalGlobalListenersBound = true;
+
+  // دعم زر الرجوع في الهاتف والمتصفح لإغلاق آخر لوح/نافذة مفتوحة
+  window.addEventListener('popstate', () => {
+    if (ignoreNextPopState) {
+      ignoreNextPopState = false;
+      return;
+    }
+    if (openModalStack.length === 0) return;
+
+    const topId = openModalStack[openModalStack.length - 1];
+    pushedModalHistoryCount = Math.max(0, pushedModalHistoryCount - 1);
+    isHandlingPopStateClose = true;
+    let closed = true;
+    try {
+      closed = closeModalById(topId);
+    } finally {
+      isHandlingPopStateClose = false;
+    }
+
+    // إذا تم منع الإغلاق بواسطة حارس التعديلات غير المحفوظة، أعد تثبيت حالة التاريخ
+    if (closed === false) {
+      try {
+        window.history.pushState({ samxModal: topId, ts: Date.now() }, '');
+        pushedModalHistoryCount++;
+      } catch (e) {}
+    }
+  });
+
+  // دعم مفتاح Escape على الكمبيوتر لإغلاق آخر لوح/نافذة مفتوحة
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || openModalStack.length === 0) return;
+    e.preventDefault();
+    const topId = openModalStack[openModalStack.length - 1];
+    closeModalById(topId);
+  });
+}
+
 // دوال مركزية موحدة ومحصنة لفتح وإغلاق النوافذ المنبثقة وفق خريطة الطبقات (z-index Scale)
 export function showModal(modalId) {
   try {
+    ensureModalGlobalListeners();
     const modal = typeof modalId === 'string' ? document.getElementById(modalId) : modalId;
     if (!modal) {
       console.warn('showModal: element missing:', modalId);
@@ -318,7 +508,10 @@ export function showModal(modalId) {
     }
     const resolvedId = typeof modalId === 'string' ? modalId : (modal && modal.id ? modal.id : '');
     const isOverlayModal = resolvedId === 'annotator-modal' || resolvedId === 'image-lightbox';
-    const zLayer = isOverlayModal ? 'var(--z-overlay)' : 'var(--z-modal)';
+    const isSheetModal = resolvedId === 'section-modal' || resolvedId === 'management-modal';
+    const zLayer = isOverlayModal
+      ? 'var(--z-overlay)'
+      : (isSheetModal ? 'var(--z-sheet)' : 'var(--z-modal)');
 
     lastModalOpenTime = Date.now();
     modal.classList.remove('hidden');
@@ -331,11 +524,37 @@ export function showModal(modalId) {
     modal.style.bottom = '0px';
     modal.style.width = '100vw';
     modal.style.height = '100vh';
+    modal.style.height = '100dvh';
     modal.style.zIndex = zLayer;
     modal.style.visibility = 'visible';
     modal.style.opacity = '1';
     modal.style.pointerEvents = 'auto';
     modal.removeAttribute('aria-hidden');
+
+    const panelEl = modal.querySelector('.samx-sheet-panel');
+    if (panelEl) {
+      panelEl.style.transform = '';
+      panelEl.style.transition = '';
+    }
+
+    if (resolvedId) {
+      const existingIdx = openModalStack.indexOf(resolvedId);
+      if (existingIdx === -1) {
+        openModalStack.push(resolvedId);
+        try {
+          if (typeof window !== 'undefined' && window.history && typeof window.history.pushState === 'function') {
+            window.history.pushState({ samxModal: resolvedId, ts: Date.now() }, '');
+            pushedModalHistoryCount++;
+          }
+        } catch (e) {}
+      } else {
+        openModalStack.splice(existingIdx, 1);
+        openModalStack.push(resolvedId);
+      }
+    }
+
+    syncBodyScrollLock();
+    bindSheetSwipeGesture(modal);
   } catch (err) {
     console.error('showModal error:', err);
   }
@@ -345,6 +564,14 @@ export function hideModal(modalId) {
   try {
     const modal = typeof modalId === 'string' ? document.getElementById(modalId) : modalId;
     if (!modal) return;
+    const resolvedId = typeof modalId === 'string' ? modalId : (modal && modal.id ? modal.id : '');
+
+    const panelEl = modal.querySelector('.samx-sheet-panel');
+    if (panelEl) {
+      panelEl.style.transform = '';
+      panelEl.style.transition = '';
+    }
+
     modal.classList.add('hidden');
     modal.style.display = 'none';
     modal.style.setProperty('display', 'none', 'important');
@@ -352,6 +579,36 @@ export function hideModal(modalId) {
     modal.style.opacity = '0';
     modal.style.pointerEvents = 'none';
     modal.setAttribute('aria-hidden', 'true');
+
+    let wasInStack = false;
+    if (resolvedId) {
+      const idx = openModalStack.indexOf(resolvedId);
+      if (idx !== -1) {
+        openModalStack.splice(idx, 1);
+        wasInStack = true;
+      }
+    }
+
+    syncBodyScrollLock();
+
+    if (
+      wasInStack &&
+      !isHandlingPopStateClose &&
+      pushedModalHistoryCount > 0 &&
+      typeof window !== 'undefined' &&
+      window.history &&
+      window.history.state &&
+      window.history.state.samxModal
+    ) {
+      pushedModalHistoryCount = Math.max(0, pushedModalHistoryCount - 1);
+      ignoreNextPopState = true;
+      try {
+        window.history.back();
+        setTimeout(() => { ignoreNextPopState = false; }, 120);
+      } catch (e) {
+        ignoreNextPopState = false;
+      }
+    }
   } catch (err) {
     console.error('hideModal error:', err);
   }
@@ -1634,6 +1891,75 @@ const handleGlobalManagementClicks = (e) => {
 
 document.addEventListener('click', handleGlobalManagementClicks, true);
 
+// ==================== حارس التعديلات غير المحفوظة للوح القسم (Dirty-State Guard) ====================
+function getSectionModalSnapshotObject() {
+  const typeSelect = document.getElementById('modal-section-type');
+  const customTitle = document.getElementById('modal-custom-title');
+  const notesEl = document.getElementById('modal-notes');
+  const layoutInput = document.getElementById('modal-layout-type');
+  const panoTitle = document.getElementById('modal-custom-panorama-title');
+  const panoOrient = document.getElementById('modal-panorama-orientation');
+  const assignee = document.getElementById('modal-action-assignee');
+  const dueDate = document.getElementById('modal-action-duedate');
+
+  return {
+    editingSectionId: modalState.editingSectionId || null,
+    sectionType: typeSelect ? typeSelect.value : '',
+    customTitle: customTitle ? customTitle.value.trim() : '',
+    notes: notesEl ? notesEl.value : '',
+    layoutType: layoutInput ? layoutInput.value : 'comparison',
+    panoramaTitle: panoTitle ? panoTitle.value : '',
+    panoramaOrientation: panoOrient ? panoOrient.value : 'side_by_side',
+    assignee: assignee ? assignee.value : '',
+    dueDate: dueDate ? dueDate.value : '',
+    beforeImg: modalState.tempImgBefore || '',
+    afterImg: modalState.tempImgAfter || '',
+    beforeConfig: modalState.imgConfigBefore || null,
+    afterConfig: modalState.imgConfigAfter || null,
+    statuses: Array.isArray(modalState.selectedModalStatuses) ? [...modalState.selectedModalStatuses] : [],
+    subOptions: modalState.selectedModalSubOptions || {},
+    tags: Array.isArray(modalState.activeModalTags) ? [...modalState.activeModalTags] : [],
+    checklist: Array.isArray(modalState.activeModalChecklist) ? [...modalState.activeModalChecklist] : []
+  };
+}
+
+export function captureSectionModalSnapshot() {
+  try {
+    sectionModalInitialSnapshot = JSON.stringify(getSectionModalSnapshotObject());
+  } catch (e) {
+    sectionModalInitialSnapshot = null;
+  }
+  dismissSectionDirtyGuard();
+}
+
+export function isSectionModalDirty() {
+  if (!sectionModalInitialSnapshot) return false;
+  try {
+    return JSON.stringify(getSectionModalSnapshotObject()) !== sectionModalInitialSnapshot;
+  } catch (e) {
+    return false;
+  }
+}
+
+export function showSectionDirtyGuard() {
+  const banner = document.getElementById('section-dirty-guard-banner');
+  if (banner) {
+    banner.classList.remove('hidden');
+    try {
+      banner.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } catch (e) {}
+  }
+}
+
+export function dismissSectionDirtyGuard() {
+  const banner = document.getElementById('section-dirty-guard-banner');
+  if (banner) banner.classList.add('hidden');
+}
+
+export function forceCloseEntryModal() {
+  return closeEntryModal(true);
+}
+
 // ==================== تفاعل استمارة القسم وإجراءاته ====================
 export function openEntryModal(isEdit = false) {
   hideModal('management-modal');
@@ -1642,25 +1968,40 @@ export function openEntryModal(isEdit = false) {
   hideModal('section-manager-modal');
 
   populateSectionTypeSelect();
+  dismissSectionDirtyGuard();
 
   if (!isEdit) {
     modalState.editingSectionId = null;
     resetModalFields();
     const heading = document.getElementById('modal-heading');
     if (heading) heading.innerText = 'توثيق قسم بالمعرض (قبل / بعد)';
+    ['disclosure-checklist', 'disclosure-tags', 'disclosure-image-framing'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el && 'open' in el) el.open = false;
+    });
+    captureSectionModalSnapshot();
   } else {
     renderQuickTagsList();
     renderQuickAssigneesList();
   }
   showModal('section-modal');
+  const bodyEl = document.getElementById('section-modal-body');
+  if (bodyEl) bodyEl.scrollTop = 0;
   if (window.lucide && typeof lucide.createIcons === 'function') {
     try { lucide.createIcons(); } catch(e){}
   }
 }
 
-export function closeEntryModal() {
+export function closeEntryModal(force = false) {
+  if (!force && isSectionModalDirty()) {
+    showSectionDirtyGuard();
+    return false;
+  }
+  sectionModalInitialSnapshot = null;
+  dismissSectionDirtyGuard();
   hideModal('section-modal');
   resetModalFields();
+  return true;
 }
 
 export function setModalLayoutType(layoutType = 'comparison') {
@@ -1791,6 +2132,17 @@ export function setModalLayoutType(layoutType = 'comparison') {
     if (placeholderSubBefore) placeholderSubBefore.innerText = 'صورة قبل التعديل';
     if (placeholderTitleAfter) placeholderTitleAfter.innerText = 'كاميرا أو من المعرض';
     if (placeholderSubAfter) placeholderSubAfter.innerText = 'صورة بعد التعديل';
+  }
+
+  const framingBadge = document.getElementById('disclosure-framing-badge');
+  if (framingBadge) {
+    const labelMap = {
+      comparison: 'مقارنة قياسية',
+      dual_panorama: 'بانوراما مزدوجة',
+      single_panorama: 'بانوراما عريضة',
+      stacked_panorama: 'بانوراما مكدسة'
+    };
+    framingBadge.innerText = labelMap[layoutType] || 'مقارنة قياسية';
   }
 }
 
@@ -2460,14 +2812,14 @@ export function syncModalStatusButtonsUI() {
 
     if (isActive) {
       if (k === 'resolved') {
-        btn.className = "status-option px-3 py-2 rounded-xl text-xs font-bold border transition text-center flex items-center justify-center gap-1.5 bg-emerald-950/90 text-emerald-300 border-emerald-500 ring-1 ring-emerald-500 shadow cursor-pointer select-none";
+        btn.className = "status-option samx-touch-btn min-h-[44px] px-2.5 py-2 rounded-xl text-xs font-bold border transition text-center flex items-center justify-center gap-1.5 bg-emerald-950/90 text-emerald-300 border-emerald-500 ring-1 ring-emerald-500 shadow cursor-pointer select-none";
       } else if (k === 'store_followup') {
-        btn.className = "status-option px-3 py-2 rounded-xl text-xs font-bold border transition text-center flex items-center justify-center gap-1.5 bg-amber-950/90 text-amber-300 border-amber-500 ring-1 ring-amber-500 shadow cursor-pointer select-none";
+        btn.className = "status-option samx-touch-btn min-h-[44px] px-2.5 py-2 rounded-xl text-xs font-bold border transition text-center flex items-center justify-center gap-1.5 bg-amber-950/90 text-amber-300 border-amber-500 ring-1 ring-amber-500 shadow cursor-pointer select-none";
       } else {
-        btn.className = "status-option px-3 py-2 rounded-xl text-xs font-bold border transition text-center flex items-center justify-center gap-1.5 bg-rose-950/90 text-rose-300 border-rose-500 ring-1 ring-rose-500 shadow cursor-pointer select-none";
+        btn.className = "status-option samx-touch-btn min-h-[44px] px-2.5 py-2 rounded-xl text-xs font-bold border transition text-center flex items-center justify-center gap-1.5 bg-rose-950/90 text-rose-300 border-rose-500 ring-1 ring-rose-500 shadow cursor-pointer select-none";
       }
     } else {
-      btn.className = "status-option px-3 py-2 rounded-xl text-xs font-bold border transition text-center flex items-center justify-center gap-1.5 bg-corp-950 text-slate-400 border-corp-700 hover:text-slate-200 cursor-pointer select-none";
+      btn.className = "status-option samx-touch-btn min-h-[44px] px-2.5 py-2 rounded-xl text-xs font-bold border transition text-center flex items-center justify-center gap-1.5 bg-corp-950 text-slate-400 border-corp-700 hover:text-slate-200 cursor-pointer select-none";
     }
   });
 }
@@ -2905,8 +3257,9 @@ export function clearModalImage(type) {
   }
 }
 
-// حفظ بطاقة القسم
-export function saveSectionEntry() {
+// حفظ بطاقة القسم (مع دعم خيار الإبقاء مفتوحاً للتدفق الميداني المستمر)
+export function saveSectionEntry(options = {}) {
+  const keepOpen = !!(options && options.keepOpen);
   const typeSelect = document.getElementById('modal-section-type');
   const typeVal = typeSelect ? typeSelect.value : '';
   const customTitle = document.getElementById('modal-custom-title') ? document.getElementById('modal-custom-title').value.trim() : '';
@@ -2922,7 +3275,7 @@ export function saveSectionEntry() {
 
   if (!modalState.tempImgBefore && !modalState.tempImgAfter) {
     showToast('يرجى التقاط أو رفع صورة واحدة على الأقل للتسجيل', 'error');
-    return;
+    return { saved: false };
   }
 
   const activeStatuses = Array.isArray(modalState.selectedModalStatuses) && modalState.selectedModalStatuses.length > 0
@@ -2952,9 +3305,13 @@ export function saveSectionEntry() {
   const beforeConfig = { ...(modalState.imgConfigBefore || { aspectRatio: 'standard', scale: 100, align: 'center' }) };
   const afterConfig = { ...(modalState.imgConfigAfter || { aspectRatio: 'standard', scale: 100, align: 'center' }) };
 
+  let savedId = null;
+  const wasEdit = !!modalState.editingSectionId;
+
   if (modalState.editingSectionId) {
     const index = currentAudit.sections.findIndex(s => s.id === modalState.editingSectionId);
     if (index !== -1) {
+      savedId = modalState.editingSectionId;
       currentAudit.sections[index] = {
         id: modalState.editingSectionId,
         title: finalTitle,
@@ -2974,11 +3331,12 @@ export function saveSectionEntry() {
         tags: [...modalState.activeModalTags],
         notes: notes
       };
-      showToast('تم تحديث القسم بنجاح', 'success');
+      if (!keepOpen) showToast('تم تحديث القسم بنجاح', 'success');
     }
   } else {
+    savedId = 'sec_' + Date.now();
     const newSec = {
-      id: 'sec_' + Date.now(),
+      id: savedId,
       title: finalTitle,
       layoutType: layoutType,
       panoramaTitle: panoramaTitle,
@@ -2997,12 +3355,98 @@ export function saveSectionEntry() {
       notes: notes
     };
     currentAudit.sections.push(newSec);
-    showToast('تمت إضافة القسم وتوثيقه', 'success');
+    if (!keepOpen) showToast('تمت إضافة القسم وتوثيقه', 'success');
   }
 
   saveAuditToStorage();
   renderAuditCards();
-  closeEntryModal();
+
+  if (!keepOpen) {
+    closeEntryModal(true);
+  }
+  return { saved: true, savedTitle: finalTitle, savedId, wasEdit };
+}
+
+// التدفق الميداني المستمر: حفظ القسم الحالي والانتقال فوراً إلى القسم التالي غير الموثّق دون إغلاق اللوح
+export function saveSectionAndNext() {
+  const result = saveSectionEntry({ keepOpen: true });
+  if (!result || !result.saved) return false;
+
+  const catalog = getStoreSections() || [];
+  const documentedTitles = new Set(
+    (currentAudit.sections || []).map(s => (s.title || '').trim().toLowerCase())
+  );
+
+  // البحث الدائري عن أول قسم غير موثّق بعد القسم المحفوظ حالياً
+  const currentCatalogIdx = catalog.findIndex(
+    secName => (secName || '').trim().toLowerCase() === (result.savedTitle || '').trim().toLowerCase()
+  );
+  let nextCatalogTitle = null;
+  if (catalog.length > 0) {
+    const startIdx = currentCatalogIdx >= 0 ? currentCatalogIdx + 1 : 0;
+    for (let offset = 0; offset < catalog.length; offset++) {
+      const candidate = catalog[(startIdx + offset) % catalog.length];
+      if (candidate && !documentedTitles.has(candidate.trim().toLowerCase())) {
+        nextCatalogTitle = candidate;
+        break;
+      }
+    }
+  }
+
+  // إغلاق الأدراج المطوية للبدء بنظافة في القسم التالي
+  ['disclosure-checklist', 'disclosure-tags', 'disclosure-image-framing'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el && 'open' in el) el.open = false;
+  });
+
+  const bodyEl = document.getElementById('section-modal-body');
+
+  if (nextCatalogTitle) {
+    modalState.editingSectionId = null;
+    resetModalFields();
+    const heading = document.getElementById('modal-heading');
+    if (heading) heading.innerText = 'توثيق قسم بالمعرض (قبل / بعد)';
+
+    const typeSelect = document.getElementById('modal-section-type');
+    if (typeSelect) {
+      for (let i = 0; i < typeSelect.options.length; i++) {
+        if (typeSelect.options[i].value === nextCatalogTitle) {
+          typeSelect.selectedIndex = i;
+          break;
+        }
+      }
+      renderCategoryChecklist(nextCatalogTitle);
+    }
+
+    if (bodyEl) bodyEl.scrollTop = 0;
+    captureSectionModalSnapshot();
+    showToast(`تم الحفظ — الانتقال إلى: ${nextCatalogTitle}`, 'success');
+    if (window.lucide && typeof lucide.createIcons === 'function') {
+      try { lucide.createIcons(); } catch(e){}
+    }
+    return true;
+  }
+
+  // في حال اكتمال جميع أقسام الكتالوج: انتقل إلى القسم التالي في currentAudit.sections إن وجد
+  const sections = currentAudit.sections || [];
+  const savedIdx = sections.findIndex(s => s.id === result.savedId);
+  if (savedIdx !== -1 && savedIdx + 1 < sections.length) {
+    const nextExisting = sections[savedIdx + 1];
+    editSectionEntry(nextExisting.id);
+    if (bodyEl) bodyEl.scrollTop = 0;
+    showToast(`تم الحفظ — الانتقال إلى: ${nextExisting.title}`, 'success');
+    return true;
+  }
+
+  // كل الأقسام موثّقة: جهّز نموذج قسم إضافي جديد داخل نفس اللوح
+  modalState.editingSectionId = null;
+  resetModalFields();
+  const heading = document.getElementById('modal-heading');
+  if (heading) heading.innerText = 'توثيق قسم إضافي بالمعرض';
+  if (bodyEl) bodyEl.scrollTop = 0;
+  captureSectionModalSnapshot();
+  showToast('تم حفظ القسم — اكتملت جميع الأقسام المعتمدة، يمكنك إضافة قسم آخر', 'success');
+  return true;
 }
 
 export function editSectionEntry(id) {
@@ -3102,6 +3546,8 @@ export function editSectionEntry(id) {
   modalState.activeModalTags = [...(sec.tags || [])];
   renderQuickTagsList();
   renderQuickAssigneesList();
+
+  captureSectionModalSnapshot();
 
   if (window.lucide && typeof lucide.createIcons === 'function') {
     try { lucide.createIcons(); } catch(e){}
@@ -3605,6 +4051,8 @@ export function toggleVoiceDictation() {
       if (vt) vt.innerText = 'جاري الاستماع...';
       const btn = document.getElementById('voice-dictation-btn');
       if (btn) btn.classList.add('bg-rose-950', 'text-rose-400', 'border-rose-500', 'animate-pulse');
+      const dot = document.getElementById('voice-recording-dot');
+      if (dot) dot.classList.remove('hidden');
     } catch (e) {
       stopVoiceDictation();
     }
@@ -3619,6 +4067,8 @@ export function stopVoiceDictation() {
     if (vt) vt.innerText = 'إملاء صوتي';
     btn.classList.remove('bg-rose-950', 'text-rose-400', 'border-rose-500', 'animate-pulse');
   }
+  const dot = document.getElementById('voice-recording-dot');
+  if (dot) dot.classList.add('hidden');
 }
 
 // النسخ الاحتياطي وإدارة مسودة التقرير
@@ -5041,6 +5491,11 @@ if (typeof window !== 'undefined') {
   window.processImageFile = processImageFile;
   window.clearModalImage = clearModalImage;
   window.saveSectionEntry = saveSectionEntry;
+  window.saveSectionAndNext = saveSectionAndNext;
+  window.captureSectionModalSnapshot = captureSectionModalSnapshot;
+  window.isSectionModalDirty = isSectionModalDirty;
+  window.dismissSectionDirtyGuard = dismissSectionDirtyGuard;
+  window.forceCloseEntryModal = forceCloseEntryModal;
   window.editSectionEntry = editSectionEntry;
   window.deleteSectionEntry = deleteSectionEntry;
   window.moveSection = moveSection;

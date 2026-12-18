@@ -1,10 +1,10 @@
 /**
  * SAMX-VM Core Data & State Store
- * Version: 1.8.1
- * Architecture: IndexedDB-First + Memory Cache + R2 Cloud Sync
+ * Version: 1.8.2
+ * Architecture: IndexedDB-First + Memory Cache + User-Scoped Offline Cache + R2 Cloud Sync
  */
 
-export const APP_VERSION = '1.8.1';
+export const APP_VERSION = '1.8.2';
 
 import { ALSHIAK_LOGO_BASE64 } from './logo.js';
 export { ALSHIAK_LOGO_BASE64 };
@@ -232,7 +232,9 @@ export const currentAudit = {
 // مخزن الذاكرة المؤقتة (Local-First Cache)
 export const metadataCache = {
   branches: [],
+  branchesOwner: null,
   specialists: [],
+  specialistsOwner: null,
   sections: [],
   checklists: {},
   quickTags: [],
@@ -327,11 +329,48 @@ export function calculateReadinessScore(audit) {
   };
 }
 
-// قراءة البيانات من الذاكرة والتخزين للأقسام والمعايير (الفروع والأخصائيين مصدرهم حصراً سحابة D1)
+// دالة داخلية لاستخراج لاحقة الكاش المعزول للمستخدم النشط فقط (Zero Cross-User Leakage)
+function getScopedCacheSuffix() {
+  try {
+    if (typeof sessionStorage === 'undefined') return '';
+    const raw = sessionStorage.getItem(STORAGE_KEY_AUTH_SESSION);
+    if (!raw) return '';
+    const parsed = JSON.parse(raw);
+    const uname = parsed && typeof parsed.username === 'string'
+      ? parsed.username.trim().toLowerCase()
+      : '';
+    return uname ? uname.replace(/[^a-z0-9_.-]/g, '_') : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+function readScopedCacheList(baseKey, suffix) {
+  if (!suffix || typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(`${baseKey}_${suffix}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function writeScopedCacheList(baseKey, suffix, list) {
+  if (!suffix || !Array.isArray(list) || typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(`${baseKey}_${suffix}`, JSON.stringify(list));
+  } catch (e) {
+    console.warn(`Failed writing scoped offline cache for ${baseKey}_${suffix}:`, e);
+  }
+}
+
+// قراءة البيانات من الذاكرة والكاش المعزول للمستخدم (مع بقاء Cloudflare D1 مصدر الحقيقة عند الاتصال)
 export async function loadMetadata() {
   try {
-    let branches = metadataCache.branches || [];
-    let specialists = metadataCache.specialists || [];
+    let branches = getBranches();
+    let specialists = getSpecialists();
     let sections = [];
 
     // تحميل وتحديث الأقسام المعتمدة
@@ -655,29 +694,81 @@ export function resetSectionStandards(sectionName) {
   return { success: true, sectionName: cleanSec, list: VM_CATEGORY_CHECKLISTS[cleanSec] };
 }
 
-// إدارة كاش الفروع في الذاكرة الحية فقط (In-Memory Only - لا تعتمد على localStorage)
+// إدارة كاش الفروع في الذاكرة الحية + نسخة احتياطية معزولة للمستخدم النشط للأوفلاين فقط
 export function saveBranchesToStorage(branches) {
   if (!Array.isArray(branches)) return;
+  const suffix = getScopedCacheSuffix();
   metadataCache.branches = branches;
+  metadataCache.branchesOwner = suffix || null;
+  if (suffix) {
+    writeScopedCacheList(STORAGE_KEY_BRANCHES, suffix, branches);
+  }
 }
 
-// إدارة كاش الأخصائيين في الذاكرة الحية فقط (In-Memory Only - لا تعتمد على localStorage)
+// إدارة كاش الأخصائيين في الذاكرة الحية + نسخة احتياطية معزولة للمستخدم النشط للأوفلاين فقط
 export function saveSpecialistsToStorage(specialists) {
   if (!Array.isArray(specialists)) return;
+  const suffix = getScopedCacheSuffix();
   metadataCache.specialists = specialists;
+  metadataCache.specialistsOwner = suffix || null;
+  if (suffix) {
+    writeScopedCacheList(STORAGE_KEY_SPECIALISTS, suffix, specialists);
+  }
 }
 
-// دوال الوصول للقوائم من الذاكرة الحية المتزامنة 100% مع سحابة D1
+// دوال الوصول للقوائم مع عزل صارم حسب المستخدم واستعادة كاش الأوفلاين المعزول قبل اكتمال جلب D1
 export function getBranches() {
-  if (!Array.isArray(metadataCache.branches)) {
-    metadataCache.branches = [];
+  const suffix = getScopedCacheSuffix();
+  if (!suffix) {
+    if (metadataCache.branchesOwner !== null) {
+      metadataCache.branches = [];
+      metadataCache.branchesOwner = null;
+    }
+    if (!Array.isArray(metadataCache.branches)) {
+      metadataCache.branches = [];
+    }
+    return metadataCache.branches;
+  }
+
+  if (metadataCache.branchesOwner !== suffix) {
+    const cached = readScopedCacheList(STORAGE_KEY_BRANCHES, suffix);
+    metadataCache.branches = Array.isArray(cached) ? cached : [];
+    metadataCache.branchesOwner = suffix;
+  } else if (!Array.isArray(metadataCache.branches) || metadataCache.branches.length === 0) {
+    const cached = readScopedCacheList(STORAGE_KEY_BRANCHES, suffix);
+    if (Array.isArray(cached) && cached.length > 0) {
+      metadataCache.branches = cached;
+    } else if (!Array.isArray(metadataCache.branches)) {
+      metadataCache.branches = [];
+    }
   }
   return metadataCache.branches;
 }
 
 export function getSpecialists() {
-  if (!Array.isArray(metadataCache.specialists)) {
-    metadataCache.specialists = [];
+  const suffix = getScopedCacheSuffix();
+  if (!suffix) {
+    if (metadataCache.specialistsOwner !== null) {
+      metadataCache.specialists = [];
+      metadataCache.specialistsOwner = null;
+    }
+    if (!Array.isArray(metadataCache.specialists)) {
+      metadataCache.specialists = [];
+    }
+    return metadataCache.specialists;
+  }
+
+  if (metadataCache.specialistsOwner !== suffix) {
+    const cached = readScopedCacheList(STORAGE_KEY_SPECIALISTS, suffix);
+    metadataCache.specialists = Array.isArray(cached) ? cached : [];
+    metadataCache.specialistsOwner = suffix;
+  } else if (!Array.isArray(metadataCache.specialists) || metadataCache.specialists.length === 0) {
+    const cached = readScopedCacheList(STORAGE_KEY_SPECIALISTS, suffix);
+    if (Array.isArray(cached) && cached.length > 0) {
+      metadataCache.specialists = cached;
+    } else if (!Array.isArray(metadataCache.specialists)) {
+      metadataCache.specialists = [];
+    }
   }
   return metadataCache.specialists;
 }
