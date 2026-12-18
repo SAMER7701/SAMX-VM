@@ -1,11 +1,11 @@
 /**
  * SAMX-VM Authentication & Biometric Security Engine
- * Version: 1.7.10
+ * Version: 1.8.4
  * Features:
  * - Server-Verified PBKDF2 Authentication & Memory-Only Bearer Token
  * - Session Metadata Management & Role-Based Access Control (RBAC)
  * - Browser-Native WebAuthn Biometric Sensor Authentication with Server SPKI Verification
- * - Specialist Identity Lock & Header Status Synchronization
+ * - Specialist Identity Lock, Offline Draft Continuation & Header Status Synchronization
  */
 
 import {
@@ -15,9 +15,15 @@ import {
   STORAGE_KEY_LAST_USER,
   currentAudit
 } from './store.js';
+import { loadActiveTourIDB } from './idb.js';
 
 // التوكن السحابي يُحفظ في الذاكرة فقط ولا يُكتب أبداً في localStorage أو sessionStorage
 let inMemoryAuthToken = null;
+// وضع التوثيق المحلي أوفلاين (بدون أي توكن سحابي وبدون صلاحيات admin)
+let isLocalOfflineDraftMode = false;
+let serverUnreachableFlag = false;
+
+const STORAGE_KEY_ACTIVE_STUB = 'samx_vm_active_stub';
 
 function escapeHtmlAuth(value) {
   return String(value ?? '')
@@ -34,6 +40,97 @@ export function getAuthToken() {
 
 export function setAuthToken(token) {
   inMemoryAuthToken = token ? String(token).trim() : null;
+  if (inMemoryAuthToken) {
+    isLocalOfflineDraftMode = false;
+  }
+}
+
+export function isOfflineDraftMode() {
+  return Boolean(isLocalOfflineDraftMode && !inMemoryAuthToken);
+}
+
+export function setServerUnreachable(flag) {
+  serverUnreachableFlag = Boolean(flag);
+}
+
+export function isServerUnreachable() {
+  return serverUnreachableFlag;
+}
+
+export function getLocalOfflineDraftProfile() {
+  return {
+    username: 'local_offline',
+    displayName: 'توثيق محلي (أوفلاين)',
+    role: 'specialist',
+    isOfflineLocalDraft: true,
+    assignedBranches: ['*']
+  };
+}
+
+/**
+ * فحص سريع (متزامن) لوجود مسودة جولة محلية نشطة في الذاكرة أو samx_vm_active_stub
+ */
+export function hasLocalOfflineDraftSync() {
+  try {
+    if (
+      currentAudit &&
+      (String(currentAudit.branchName || '').trim() !== '' ||
+        (Array.isArray(currentAudit.sections) && currentAudit.sections.length > 0))
+    ) {
+      return true;
+    }
+  } catch (e) {}
+
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    const rawStub = localStorage.getItem(STORAGE_KEY_ACTIVE_STUB);
+    if (!rawStub) return false;
+    const stub = JSON.parse(rawStub);
+    if (!stub || typeof stub !== 'object') return false;
+    return Boolean(
+      String(stub.branchName || '').trim() !== '' ||
+      Number(stub.sectionsCount || 0) > 0 ||
+      (stub.id && String(stub.id).trim() !== '')
+    );
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
+ * فحص شامل لوجود مسودة جولة نشطة في IndexedDB أو samx_vm_active_stub
+ */
+export async function hasLocalOfflineDraft() {
+  if (hasLocalOfflineDraftSync()) return true;
+  if (typeof indexedDB === 'undefined') return false;
+  try {
+    const tour = await loadActiveTourIDB();
+    if (!tour || typeof tour !== 'object') return false;
+    return Boolean(
+      String(tour.branchName || '').trim() !== '' ||
+      (Array.isArray(tour.sections) && tour.sections.length > 0)
+    );
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
+ * الدخول في وضع التوثيق المحلي أوفلاين فقط (بدون أي توكن سحابي وهمي وبدون صلاحيات admin)
+ */
+export function enterLocalOfflineDraftMode() {
+  inMemoryAuthToken = null;
+  isLocalOfflineDraftMode = true;
+  if (typeof sessionStorage !== 'undefined') {
+    try {
+      sessionStorage.removeItem(STORAGE_KEY_AUTH_SESSION);
+    } catch (e) {}
+  }
+  return getLocalOfflineDraftProfile();
+}
+
+export function exitLocalOfflineDraftMode() {
+  isLocalOfflineDraftMode = false;
 }
 
 /**
@@ -141,6 +238,7 @@ export function saveActiveAuthSession(user) {
  */
 export function clearActiveAuthSession() {
   inMemoryAuthToken = null;
+  isLocalOfflineDraftMode = false;
   try {
     sessionStorage.removeItem(STORAGE_KEY_AUTH_SESSION);
     sessionStorage.removeItem('samx_splash_shown');
@@ -156,6 +254,8 @@ export function clearActiveAuthSession() {
 export function activateAuthenticatedUser(userObj, token) {
   if (!userObj || !userObj.username || !token) return null;
   setAuthToken(token);
+  isLocalOfflineDraftMode = false;
+  serverUnreachableFlag = false;
   const cleanUser = stripSensitiveUserFields(userObj);
   if (userObj.loginMethod) cleanUser.loginMethod = userObj.loginMethod;
 
@@ -187,23 +287,42 @@ export async function authenticateWithCredentials(usernameInput, passwordInput) 
     };
   }
 
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    serverUnreachableFlag = true;
+    return {
+      success: false,
+      networkError: true,
+      message: 'لا يوجد اتصال بالإنترنت حالياً؛ تعذر التحقق من بيانات الدخول عبر الخادم'
+    };
+  }
+
   try {
     const { loginCloud } = await import('./api.js');
     const cloudRes = await loginCloud(cleanUsername, cleanPassword);
     if (cloudRes && cloudRes.success && cloudRes.user && cloudRes.token) {
+      serverUnreachableFlag = false;
       const session = activateAuthenticatedUser(cloudRes.user, cloudRes.token);
       if (session) {
         return { success: true, user: session };
       }
     }
+    const isNetworkIssue = !cloudRes || cloudRes.status === 0 || cloudRes.networkError === true;
+    if (isNetworkIssue) {
+      serverUnreachableFlag = true;
+    } else {
+      serverUnreachableFlag = false;
+    }
     return {
       success: false,
+      networkError: isNetworkIssue,
       message: (cloudRes && cloudRes.error) ? cloudRes.error : 'بيانات الدخول غير صحيحة، يرجى التأكد من اسم المستخدم وكلمة المرور'
     };
   } catch (cloudErr) {
     console.warn('Cloud login attempt error:', cloudErr);
+    serverUnreachableFlag = true;
     return {
       success: false,
+      networkError: true,
       message: 'تعذر الاتصال بالخادم للتحقق من بيانات الدخول'
     };
   }
@@ -467,13 +586,35 @@ export function applyUserRolePermissions(user) {
   const specialistLockBadge = document.getElementById('specialist-locked-badge');
   const teamNavTab = document.getElementById('tab-nav-team');
   const teamMobileTab = document.getElementById('mobile-nav-team');
+  const teamView = document.getElementById('view-team');
   const branchSelect = document.getElementById('select-branch');
   const archiveSpecialistFilter = document.getElementById('bulk-specialist-filter-container');
+
+  // وضع التوثيق المحلي أوفلاين: لا يعرض لوحات المدير ولا يُنشئ توكن سحابي
+  if (user.isOfflineLocalDraft) {
+    if (teamNavTab) teamNavTab.style.display = 'none';
+    if (teamMobileTab) teamMobileTab.style.display = 'none';
+    if (teamView) teamView.classList.add('hidden');
+    if (archiveSpecialistFilter) archiveSpecialistFilter.style.display = 'none';
+    if (manageSpecialistsBtn) manageSpecialistsBtn.style.display = 'none';
+    if (manageBranchesBtn) manageBranchesBtn.style.display = 'none';
+    if (specialistLockBadge) specialistLockBadge.classList.add('hidden');
+
+    if (specialistSelect) {
+      specialistSelect.disabled = false;
+      specialistSelect.title = 'وضع التوثيق المحلي أوفلاين (حفظ في IndexedDB فقط)';
+      specialistSelect.classList.remove('opacity-80', 'cursor-not-allowed', 'bg-corp-900');
+    }
+
+    syncUserHeaderUI(user);
+    return;
+  }
 
   if (user.role === 'specialist') {
     // 1. إخفاء تبويب إدارة الفريق للأخصائي تماماً
     if (teamNavTab) teamNavTab.style.display = 'none';
     if (teamMobileTab) teamMobileTab.style.display = 'none';
+    if (teamView) teamView.classList.add('hidden');
     if (archiveSpecialistFilter) archiveSpecialistFilter.style.display = 'none';
 
     // 2. قفل اسم الأخصائي لمنع انتحال صفة زميل آخر
@@ -545,7 +686,7 @@ export function applyUserRolePermissions(user) {
  * مزامنة شارة المستخدم في الشريط العلوي للشاشة
  */
 export function syncUserHeaderUI(user = null) {
-  const activeUser = user || getActiveAuthSession();
+  const activeUser = user || getActiveAuthSession() || (isOfflineDraftMode() ? getLocalOfflineDraftProfile() : null);
   const badgeContainer = document.getElementById('header-user-badge');
   const bindBiometricBtn = document.getElementById('header-bind-biometric-btn');
   const logoutBtn = document.getElementById('header-logout-btn');
@@ -563,13 +704,25 @@ export function syncUserHeaderUI(user = null) {
   badgeContainer.classList.remove('hidden');
   if (logoutBtn) logoutBtn.classList.remove('hidden');
 
+  if (activeUser.isOfflineLocalDraft) {
+    badgeContainer.innerHTML = `
+      <button type="button" onclick="openLoginForSync()" class="group flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-300 shadow-sm select-none whitespace-nowrap shrink-0 transition active:scale-95 cursor-pointer" title="وضع التوثيق المحلي أوفلاين — اضغط لتسجيل الدخول والمزامنة">
+        <span class="w-2 h-2 rounded-full bg-amber-400 shrink-0"></span>
+        <span class="whitespace-nowrap">أوفلاين محلي</span>
+        <span class="hidden sm:inline text-[11px] text-amber-200/90 font-semibold">• دخول للمزامنة</span>
+      </button>
+    `;
+    if (bindBiometricBtn) bindBiometricBtn.classList.add('hidden');
+    return;
+  }
+
   if (activeUser.role === 'admin') {
     badgeContainer.innerHTML = `
       <button type="button" onclick="openUserSettingsModal()" class="group flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-black bg-gradient-to-r from-amber-500/20 via-gold-500/15 to-amber-600/10 hover:from-amber-500/30 hover:to-gold-500/20 border border-gold-500/40 hover:border-gold-400 text-gold-300 shadow-sm shadow-gold-500/5 select-none whitespace-nowrap shrink-0 transition active:scale-95 cursor-pointer" title="إعدادات الحساب وجلسة مدير النظام">
         <span class="text-amber-400 shrink-0 text-sm">👑</span>
         <span class="hidden sm:inline text-gold-400 font-bold whitespace-nowrap">المدير:</span>
         <span class="text-white whitespace-nowrap font-mono">${escapeHtmlAuth(activeUser.username)}</span>
-        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0 shadow-sm shadow-emerald-400/50 animate-pulse" title="متصل"></span>
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0 shadow-sm shadow-emerald-400/50" title="متصل"></span>
         <span class="text-[10px] text-slate-400 group-hover:text-amber-300 transition-colors mr-0.5">⚙️</span>
       </button>
     `;
@@ -579,7 +732,7 @@ export function syncUserHeaderUI(user = null) {
         <span class="shrink-0 text-sm">👤</span>
         <span class="hidden sm:inline text-sky-400 whitespace-nowrap">أخصائي:</span>
         <span class="text-white truncate max-w-[85px] sm:max-w-[130px] whitespace-nowrap">${escapeHtmlAuth(activeUser.displayName || activeUser.username)}</span>
-        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0 shadow-sm shadow-emerald-400/50 animate-pulse" title="متصل"></span>
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0 shadow-sm shadow-emerald-400/50" title="متصل"></span>
         <span class="text-[10px] text-slate-400 group-hover:text-sky-300 transition-colors mr-0.5">⚙️</span>
       </button>
     `;

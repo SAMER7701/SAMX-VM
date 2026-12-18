@@ -626,7 +626,7 @@
     html.light :is(header, aside, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.text-slate-400, .text-slate-500):not(#print-sheet-wrapper *):not(.samx-paper-preview *) {
       color: var(--text-muted) !important;
     }
-    html.light :is(header, aside, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.text-gold-400, .text-gold-300, .text-amber-400, .text-amber-300):not(#print-sheet-wrapper *):not(.samx-paper-preview *):not(.samx-preserve-dark *):not([class*="from-sky-"]):not([class*="from-indigo-"]) {
+    html.light :is(header, aside, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.text-gold-400, .text-gold-300, .text-amber-400, .text-amber-300, .text-amber-200):not(#print-sheet-wrapper *):not(.samx-paper-preview *):not(.samx-preserve-dark *):not([class*="from-sky-"]):not([class*="from-indigo-"]) {
       color: var(--brand-accent) !important;
     }
     html.light :is(header, aside, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.text-emerald-400, .text-emerald-300):not(#print-sheet-wrapper *):not(.samx-paper-preview *) {
@@ -641,8 +641,14 @@
     html.light :is(main, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.bg-emerald-950\/80, .bg-emerald-950\/90) {
       background-color: #ecfdf5 !important;
     }
-    html.light :is(main, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.bg-amber-950\/80, .bg-amber-950\/90) {
+    html.light :is(main, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.bg-amber-950\/80, .bg-amber-950\/90, .bg-amber-950\/50, .bg-amber-950\/35),
+    html.light #offline-draft-banner {
       background-color: #fffbeb !important;
+      border-color: #f59e0b !important;
+    }
+    html.light #offline-draft-banner .text-amber-200,
+    html.light #header-user-badge .text-amber-200 {
+      color: #92400e !important;
     }
     html.light :is(main, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.bg-rose-950\/80, .bg-rose-950\/70, .bg-rose-950\/60, .bg-rose-950\/40, .bg-rose-950\/90) {
       background-color: #fff1f2 !important;
@@ -774,18 +780,25 @@
         max-width: 100% !important;
       }
 
-      body, .report-preview-container, .report-page-container, #print-sheet-wrapper, #view-preview, html {
+      body, .report-preview-container, .report-page-container, #report-preview-viewport, #report-preview-scale-stage, #print-sheet-wrapper, #view-preview, html {
         width: 100% !important;
         min-width: 0 !important;
         max-width: 100% !important;
+        height: auto !important;
         box-sizing: border-box !important;
       }
 
+      #report-preview-viewport,
+      #report-preview-scale-stage,
       #print-sheet-wrapper {
-        zoom: 1 !important;
+        transform: none !important;
         width: 100% !important;
+        height: auto !important;
         min-width: 0 !important;
         max-width: 100% !important;
+        overflow: visible !important;
+        padding: 0 !important;
+        margin: 0 !important;
       }
 
       .no-print,
@@ -1067,69 +1080,116 @@
       }
     }
 
-    /* ==================== معاينة ورقة التقرير بالعرض الأفقي المعتمد (Strict Landscape Preview - v1.7.1) ==================== */
+    /* ==================== معاينة ورقة التقرير القياسية المتوافقة مع كافة المتصفحات (Standard Transform Scale Preview - v1.8.4) ==================== */
     .report-preview-viewport {
       width: 100%;
+      max-width: 100%;
+      overflow-x: hidden;
+      overflow-y: visible;
+      position: relative;
+      box-sizing: border-box;
+      padding: 6px 0 14px;
+    }
+
+    .report-preview-viewport.is-actual-size {
       overflow-x: auto;
       -webkit-overflow-scrolling: touch;
-      padding-bottom: 12px;
+      padding-bottom: 16px;
+    }
+
+    #report-preview-scale-stage {
+      position: relative;
+      width: 100%;
+      max-width: 1123px;
+      margin: 0 auto;
+      box-sizing: border-box;
+    }
+
+    .report-preview-viewport.is-actual-size #report-preview-scale-stage {
+      width: 1123px;
+      min-width: 1123px;
+      max-width: none;
+      height: auto !important;
+      margin: 0 auto;
     }
 
     #print-sheet-wrapper {
-      width: 1122px;
-      max-width: 100%;
-      margin: 0 auto;
+      width: 1123px;
+      min-width: 1123px;
+      max-width: none;
+      margin: 0;
       box-sizing: border-box;
       background: #ffffff;
-      transform-origin: top center;
+      transform-origin: top right;
+      will-change: transform;
     }
 
-    @media screen and (max-width: 768px) {
-      .report-preview-viewport {
-        width: 100%;
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
-        display: flex;
-        justify-content: center;
-      }
-      #print-sheet-wrapper {
-        width: 1123px !important;
-        min-width: 1123px !important;
-        max-width: none !important;
-        zoom: 0.31;
-        margin: 0 auto !important;
-        padding: 20px !important;
-        border-radius: 14px !important;
-        box-sizing: border-box !important;
-      }
-
-      /* المحافظة على الترويسة الأفقية الفاخرة ثلاثية الأعمدة بالعرض الأفقي المتناسق */
-      #print-main-header > div {
-        flex-direction: row !important;
-        align-items: center !important;
-        justify-content: space-between !important;
-        gap: 14px !important;
-      }
-
-      #print-header-logo-container {
-        order: 0 !important;
-        width: auto !important;
-        flex: 1 1 0% !important;
-        border-bottom: none !important;
-        padding: 0 10px !important;
-      }
-
-      #print-main-header .min-w-\[220px\] {
-        min-width: 220px !important;
-        text-align: right !important;
-      }
-
-      #print-main-header .min-w-\[195px\] {
-        min-width: 195px !important;
-      }
+    .report-preview-viewport.is-actual-size #print-sheet-wrapper {
+      transform: none !important;
     }
 
-    /* ==================== شاشة الدخول المحدثة بالزمن الهادئ والمريح (FABRIC THREAD & SPOTLIGHT) ==================== */
+    /* المحافظة على ترويسة التقرير الأفقية ثلاثية الأعمدة داخل ورقة A4 Landscape */
+    #print-main-header > div {
+      flex-direction: row !important;
+      align-items: center !important;
+      justify-content: space-between !important;
+      gap: 14px !important;
+    }
+
+    /* تبويبات شاشة الإعدادات الفرعية */
+    .settings-subtabs-strip {
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+    }
+    .settings-subtabs-strip::-webkit-scrollbar {
+      display: none;
+    }
+    .settings-subtab-btn {
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+      padding: 0.55rem 1rem;
+      border-radius: 0.85rem;
+      font-size: 0.78rem;
+      font-weight: 700;
+      white-space: nowrap;
+      border: 1px solid #1e293b;
+      background: #0f172a;
+      color: #94a3b8;
+      transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+      cursor: pointer;
+    }
+    .settings-subtab-btn:hover {
+      color: #f8fafc;
+      border-color: #334155;
+      background: #172033;
+    }
+    .settings-subtab-btn.is-active {
+      background: linear-gradient(135deg, rgba(245, 158, 11, 0.18), rgba(217, 119, 6, 0.12));
+      border-color: rgba(245, 158, 11, 0.55);
+      color: #fbbf24;
+      box-shadow: 0 2px 10px rgba(245, 158, 11, 0.12);
+    }
+    html.light .settings-subtab-btn {
+      background: #ffffff;
+      border-color: #cbd5e1;
+      color: #475569;
+    }
+    html.light .settings-subtab-btn:hover {
+      background: #f8fafc;
+      color: #0f172a;
+      border-color: #94a3b8;
+    }
+    html.light .settings-subtab-btn.is-active {
+      background: #fffbeb;
+      border-color: #d97706;
+      color: #92400e;
+      box-shadow: 0 1px 4px rgba(180, 83, 9, 0.12);
+    }
+
+    /* ==================== شاشة الدخول وبوابة المصادقة المقسّمة (SPLIT PORTAL & SPOTLIGHT - v1.8.4) ==================== */
     .splash-screen {
       position: fixed;
       inset: 0;
@@ -1138,28 +1198,28 @@
       left: 0;
       right: 0;
       overflow-x: hidden;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
       box-sizing: border-box;
-      background: radial-gradient(circle at center, #111c38 0%, #070d1e 100%);
+      background: radial-gradient(circle at 75% 25%, #162447 0%, #091022 55%, #050a16 100%);
       z-index: var(--z-splash);
       display: flex;
       align-items: center;
       justify-content: center;
-      overflow: hidden;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      /* زيادة زمن التلاشي النهائي ليكون ناعماً جداً */
-      transition: opacity 0.6s ease, transform 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+      padding: max(16px, env(safe-area-inset-top, 16px)) 16px max(20px, env(safe-area-inset-bottom, 20px));
+      font-family: 'Cairo', 'Tajawal', -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      transition: opacity 0.55s ease, transform 0.55s cubic-bezier(0.4, 0, 0.2, 1);
       will-change: opacity, transform;
     }
 
     .spotlight-glow {
-      position: absolute;
-      width: 350px;
-      height: 350px;
-      background: radial-gradient(circle, rgba(217, 119, 6, 0.15) 0%, rgba(217, 119, 6, 0) 70%);
+      position: fixed;
+      width: 420px;
+      height: 420px;
+      background: radial-gradient(circle, rgba(217, 119, 6, 0.13) 0%, rgba(217, 119, 6, 0) 70%);
       border-radius: 50%;
       pointer-events: none;
-      /* إبطاء نبض الكشاف ليكون مريحاً للعين (3 ثوانٍ) */
-      animation: pulseGlow 3s ease-out infinite alternate;
+      animation: pulseGlow 3.6s ease-out infinite alternate;
     }
 
     .splash-content {
@@ -1169,12 +1229,20 @@
       align-items: center;
       text-align: center;
       width: 100%;
-      max-width: 380px;
-      margin: 0 auto;
+      max-width: 440px;
+      margin: auto;
       box-sizing: border-box;
+      transition: max-width 0.45s cubic-bezier(0.16, 1, 0.3, 1);
     }
 
-    /* الخيط يمتد ببطء ووضوح (0.8 ثانية) */
+    @media (min-width: 1024px) {
+      .splash-screen.is-login-mode .splash-content {
+        max-width: 980px;
+        text-align: right;
+        align-items: stretch;
+      }
+    }
+
     .fabric-line {
       width: 0;
       height: 2px;
@@ -1185,49 +1253,50 @@
     .brand-box {
       opacity: 0;
       transform: translateY(15px);
-      /* ظهور العنوان بتمهل يتيح القراءة (0.8 ثانية مع تأخير بسيط) */
-      animation: revealBrand 0.8s 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+      animation: revealBrand 0.8s 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
     }
 
     .brand-badge {
       font-size: 10px;
-      letter-spacing: 2.5px;
+      letter-spacing: 2.2px;
       color: #fbbf24;
-      margin-top: 16px;
+      margin-top: 12px;
       margin-bottom: 6px;
-      font-weight: 600;
+      font-weight: 700;
     }
 
     .brand-title {
-      font-size: 38px;
+      font-size: 32px;
       font-weight: 900;
       color: #ffffff;
       margin: 0;
-      letter-spacing: 1px;
+      letter-spacing: 0.5px;
+      line-height: 1.15;
     }
 
     .brand-title span {
-      color: #d97706;
+      color: #f59e0b;
     }
 
     .brand-sub {
-      font-size: 12px;
+      font-size: 12.5px;
       color: #94a3b8;
-      margin: 8px 0 0 0;
-      letter-spacing: 0.5px;
+      margin: 6px 0 0 0;
+      letter-spacing: 0.2px;
     }
 
     .corner-grid {
       position: absolute;
       width: 14px;
       height: 14px;
-      border-color: rgba(251, 191, 36, 0.35);
+      border-color: rgba(251, 191, 36, 0.3);
       border-style: solid;
       opacity: 0;
-      animation: fadeIn 0.6s 0.6s ease forwards;
+      animation: fadeIn 0.6s 0.5s ease forwards;
+      pointer-events: none;
     }
-    .corner-grid.tl { top: -22px; right: -8px; border-width: 2px 2px 0 0; }
-    .corner-grid.br { bottom: -22px; left: -8px; border-width: 0 0 2px 2px; }
+    .corner-grid.tl { top: -18px; right: -6px; border-width: 2px 2px 0 0; }
+    .corner-grid.br { bottom: -18px; left: -6px; border-width: 0 0 2px 2px; }
 
     @keyframes drawLine {
       0% { width: 0; opacity: 0; }
@@ -1244,8 +1313,8 @@
     }
 
     @keyframes pulseGlow {
-      0% { transform: scale(0.9); opacity: 0.5; }
-      100% { transform: scale(1.2); opacity: 0.9; }
+      0% { transform: scale(0.92); opacity: 0.45; }
+      100% { transform: scale(1.18); opacity: 0.85; }
     }
 
     .splash-screen.hide {
@@ -1254,25 +1323,19 @@
       pointer-events: none;
     }
 
-    /* تأثير بطاقة الدخول الشفافة بالمرحلة الثانية */
+    /* بطاقة المصادقة المقسّمة */
     .login-portal-card {
       opacity: 0;
-      transform: translateY(25px) scale(0.95);
+      transform: translateY(20px) scale(0.97);
       pointer-events: none;
-      transition: opacity 0.5s cubic-bezier(0.16, 1, 0.3, 1), transform 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+      transition: opacity 0.45s cubic-bezier(0.16, 1, 0.3, 1), transform 0.45s cubic-bezier(0.16, 1, 0.3, 1);
       backdrop-filter: blur(20px);
       -webkit-backdrop-filter: blur(20px);
-      background: rgba(15, 23, 42, 0.82);
-      border: 1px solid rgba(245, 158, 11, 0.3);
-      box-shadow: 0 25px 60px -15px rgba(0, 0, 0, 0.8), 0 0 35px rgba(217, 119, 6, 0.12);
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(245, 158, 11, 0.28);
+      box-shadow: 0 25px 60px -15px rgba(0, 0, 0, 0.78), 0 0 32px rgba(217, 119, 6, 0.1);
       border-radius: 1.25rem;
       width: 100%;
-      margin-top: 18px;
-    }
-
-    .splash-screen.is-login-mode .brand-box {
-      transform: translateY(-24px) scale(0.88);
-      transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1);
     }
 
     .splash-screen.is-login-mode .login-portal-card {
@@ -1283,6 +1346,22 @@
 
     .splash-screen.is-login-mode .corner-grid {
       opacity: 0.12;
+    }
+
+    .splash-screen:not(.is-login-mode) #splash-auth-panel {
+      display: none;
+    }
+
+    .splash-screen:not(.is-login-mode) #splash-desktop-highlights {
+      display: none;
+    }
+
+    /* منع التكبير التلقائي لحقول الإدخال على iOS في الجوال */
+    @media (max-width: 1023px) {
+      #samx-splash input[type="text"],
+      #samx-splash input[type="password"] {
+        font-size: 16px !important;
+      }
     }
 
     /* حلقة مستشعر البصمة والليزر المتحرك */
@@ -1419,147 +1498,224 @@
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col selection:bg-gold-500 selection:text-slate-950 pb-20 md:pb-8">
 
-  <!-- شاشة الدخول وبوابة المصادقة البيومترية المتطورة (Two-Stage Cinematic Welcome & Biometric Login Portal) -->
-  <div id="samx-splash" class="splash-screen no-print">
+  <!-- شاشة الدخول المقسّمة وبوابة المصادقة البيومترية ومتابعة العمل المحلي أوفلاين (Split RTL Portal - v1.8.4) -->
+  <div id="samx-splash" class="splash-screen no-print" dir="rtl">
     <div class="spotlight-glow"></div>
-    
-    <div class="splash-content w-full max-w-sm px-4">
-      <!-- خيط النسيج المنساب ببطء هادئ (المرحلة الأولى) -->
-      <div class="fabric-line"></div>
-      
-      <!-- شعار الأداة والترحيب الرسمي -->
-      <div class="brand-box login-header-logo">
-        <div class="brand-badge">VISUAL MERCHANDISING</div>
-        <h1 class="brand-title">SAMX<span>•VM</span></h1>
-        <p class="brand-sub system-subtitle">نظام التدقيق وضبط الهوية البصرية</p>
-      </div>
 
-      <!-- شبكة الزوايا الهندسية -->
+    <div class="splash-content w-full px-1 sm:px-4">
       <div class="corner-grid tl"></div>
       <div class="corner-grid br"></div>
 
-      <!-- بطاقة تسجيل الدخول الشفافة ومستشعر البصمة البيومتري (المرحلة الثانية) -->
-      <div id="login-portal-card" class="login-portal-card login-card p-5 text-right" dir="rtl">
-        <div class="flex items-center justify-between mb-3 pb-2 border-b border-slate-800/80">
-          <div class="flex items-center gap-2">
-            <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
-            <span class="text-xs font-black text-amber-300">بوابة الدخول الموحد</span>
-          </div>
-          <span class="text-[10px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">v1.8.3</span>
-        </div>
+      <!-- تخطيط مقسّم ديناميكي للكمبيوتر (lg:grid-cols-2 بالاتجاه RTL) وعمود واحد هادئ للجوال -->
+      <div id="splash-split-grid" class="w-full flex flex-col lg:grid lg:grid-cols-2 lg:gap-8 items-center lg:items-stretch">
 
-        <form id="login-form" onsubmit="event.preventDefault(); handleLoginSubmit();" class="space-y-3">
-          <!-- حقل اسم المستخدم -->
-          <div>
-            <label class="block text-[11px] font-bold text-slate-300 mb-1">اسم المستخدم / الحساب:</label>
-            <div class="relative w-full">
-              <input type="text" id="login-username" name="username" dir="ltr" placeholder="اسم المستخدم (Username)" autocomplete="username" class="w-full bg-slate-950/90 border border-slate-700/80 focus:border-amber-400 focus:ring-1 focus:ring-amber-400/50 rounded-xl pr-9 pl-3 py-2 text-xs text-white placeholder-slate-500 outline-none transition font-mono font-bold" />
-              <span class="absolute right-3 top-2 text-xs text-slate-400 pointer-events-none">👤</span>
+        <!-- اللوحة اليمنى (الهوية الديناميكية White-Label) -->
+        <div id="splash-identity-panel" class="brand-box login-header-logo w-full flex flex-col items-center lg:items-start justify-center lg:justify-between text-center lg:text-right lg:p-8 lg:rounded-3xl lg:bg-slate-900/55 lg:border lg:border-slate-800/80 lg:backdrop-blur-md mb-4 lg:mb-0">
+          <div class="w-full flex flex-col items-center lg:items-start">
+            <div class="fabric-line mb-3 lg:mb-5"></div>
+
+            <!-- شعار المنشأة الديناميكي من getBrandingSettings() أو شارة SAMX-VM المحايدة -->
+            <div id="splash-brand-logo" class="mb-3 lg:mb-5 flex items-center justify-center lg:justify-start">
+              <div class="inline-flex items-center gap-2.5 px-3.5 py-2 rounded-2xl bg-slate-950/90 border border-amber-500/35 shadow-lg">
+                <span class="w-10 h-10 rounded-xl bg-gradient-to-br from-gold-400 via-amber-500 to-amber-700 text-slate-950 font-black text-base inline-flex items-center justify-center tracking-tighter">SX</span>
+                <span class="font-black text-lg tracking-wider text-white" dir="ltr">SAMX<span class="text-amber-400">•VM</span></span>
+              </div>
+            </div>
+
+            <div class="brand-badge mt-0">VISUAL MERCHANDISING</div>
+            <h1 id="splash-brand-title" class="brand-title text-2xl sm:text-3xl lg:text-4xl">SAMX<span>•VM</span></h1>
+            <p id="splash-brand-subtitle" class="brand-sub system-subtitle text-xs sm:text-sm max-w-md leading-relaxed">نظام التدقيق وضبط الهوية البصرية</p>
+
+            <!-- شارة الإصدار ومؤشر حالة الاتصال الحي -->
+            <div class="mt-4 flex flex-wrap items-center justify-center lg:justify-start gap-2">
+              <span class="inline-flex items-center gap-1.5 text-[11px] font-mono font-bold text-amber-300 bg-slate-950/85 px-2.5 py-1 rounded-lg border border-amber-500/30 tabular-nums">
+                <span>v1.8.4</span>
+              </span>
+              <span id="splash-conn-badge" class="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-300 bg-emerald-950/50 px-2.5 py-1 rounded-lg border border-emerald-500/30">
+                <span id="splash-conn-dot" class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
+                <span id="splash-conn-text">متصل</span>
+              </span>
             </div>
           </div>
 
-          <!-- حقل كلمة المرور -->
-          <div>
-            <label class="block text-[11px] font-bold text-slate-300 mb-1">كلمة المرور:</label>
-            <div class="relative w-full">
-              <input type="password" id="login-password" name="password" dir="ltr" placeholder="كلمة المرور (Password)" autocomplete="current-password" class="w-full bg-slate-950/90 border border-slate-700/80 focus:border-amber-400 focus:ring-1 focus:ring-amber-400/50 rounded-xl pr-9 pl-3 py-2 text-xs text-white placeholder-slate-500 outline-none transition font-mono font-bold" />
-              <span class="absolute right-3 top-2 text-xs text-slate-400 pointer-events-none">🔒</span>
+          <!-- ملخص تشغيلي هادئ يظهر على الكمبيوتر فقط -->
+          <div id="splash-desktop-highlights" class="hidden lg:grid grid-cols-1 gap-2.5 w-full mt-8 pt-6 border-t border-slate-800/80 text-right">
+            <div class="flex items-center gap-3 p-2.5 rounded-xl bg-slate-950/55 border border-slate-800/70">
+              <span class="w-8 h-8 rounded-lg bg-amber-500/10 text-amber-400 flex items-center justify-center shrink-0">
+                <i data-lucide="camera" class="w-4 h-4"></i>
+              </span>
+              <div class="min-w-0">
+                <span class="block text-xs font-bold text-slate-100">توثيق ميداني فوري (قبل / بعد)</span>
+                <span class="block text-[11px] text-slate-400">معالجة ذكية للصور والتأشير الميداني وحفظ مستمر في IndexedDB</span>
+              </div>
+            </div>
+            <div class="flex items-center gap-3 p-2.5 rounded-xl bg-slate-950/55 border border-slate-800/70">
+              <span class="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-400 flex items-center justify-center shrink-0">
+                <i data-lucide="file-check-2" class="w-4 h-4"></i>
+              </span>
+              <div class="min-w-0">
+                <span class="block text-xs font-bold text-slate-100">تقارير تنفيذية ومزامنة سحابية آمنة</span>
+                <span class="block text-[11px] text-slate-400">تصدير PDF وPowerPoint A4 أفقي ومؤشرات تطور تاريخية للفروع</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- اللوحة اليسرى (بطاقة المصادقة / تهيئة المدير / متابعة التوثيق أوفلاين) -->
+        <div id="splash-auth-panel" class="w-full flex flex-col justify-center">
+          <!-- بطاقة تسجيل الدخول ومستشعر البصمة البيومتري -->
+          <div id="login-portal-card" class="login-portal-card login-card p-5 sm:p-6 text-right" dir="rtl">
+            <div class="flex items-center justify-between mb-4 pb-2.5 border-b border-slate-800/80">
+              <div class="flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+                <span class="text-sm font-black text-amber-300">بوابة الدخول الموحد</span>
+              </div>
+              <span class="text-[11px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800 tabular-nums">v1.8.4</span>
+            </div>
+
+            <form id="login-form" onsubmit="event.preventDefault(); handleLoginSubmit();" class="space-y-3.5">
+              <!-- حقل اسم المستخدم -->
+              <div>
+                <label for="login-username" class="block text-xs font-bold text-slate-300 mb-1.5">اسم المستخدم / الحساب:</label>
+                <div class="relative w-full">
+                  <input type="text" id="login-username" name="username" dir="ltr" placeholder="Username" autocomplete="username" class="w-full min-h-[44px] bg-slate-950/90 border border-slate-700/80 focus:border-amber-400 focus:ring-1 focus:ring-amber-400/50 rounded-xl pr-10 pl-3 py-2.5 text-base lg:text-xs text-white placeholder-slate-500 outline-none transition font-mono font-bold" />
+                  <span class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none flex items-center">
+                    <i data-lucide="user" class="w-4 h-4"></i>
+                  </span>
+                </div>
+              </div>
+
+              <!-- حقل كلمة المرور مع زر إظهار/إخفاء -->
+              <div>
+                <label for="login-password" class="block text-xs font-bold text-slate-300 mb-1.5">كلمة المرور:</label>
+                <div class="relative w-full">
+                  <input type="password" id="login-password" name="password" dir="ltr" placeholder="Password" autocomplete="current-password" class="w-full min-h-[44px] bg-slate-950/90 border border-slate-700/80 focus:border-amber-400 focus:ring-1 focus:ring-amber-400/50 rounded-xl pr-10 pl-12 py-2.5 text-base lg:text-xs text-white placeholder-slate-500 outline-none transition font-mono font-bold" />
+                  <span class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none flex items-center">
+                    <i data-lucide="lock" class="w-4 h-4"></i>
+                  </span>
+                  <button type="button" onclick="togglePasswordVisibility('login-password', this)" class="absolute left-0.5 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-400 hover:text-amber-300 transition cursor-pointer rounded-xl" aria-label="إظهار أو إخفاء كلمة المرور" title="إظهار / إخفاء كلمة المرور">
+                    <i data-lucide="eye" class="w-4 h-4"></i>
+                  </button>
+                </div>
+              </div>
+
+              <!-- خيار تذكرني -->
+              <div class="flex items-center justify-between pt-0.5 px-0.5 select-none" id="remember-me-container">
+                <label class="flex items-center gap-2 cursor-pointer group min-h-[36px]">
+                  <input type="checkbox" id="login-remember-me" name="remember_me" class="w-4 h-4 rounded border border-slate-700 bg-slate-950 text-gold-500 focus:ring-0 focus:ring-offset-0 cursor-pointer accent-amber-500" />
+                  <span class="text-xs font-bold text-slate-300 group-hover:text-amber-300 transition">تذكرني على هذا الجهاز</span>
+                </label>
+                <span class="text-[11px] text-slate-400 font-medium">جلسة مشفرة</span>
+              </div>
+
+              <!-- رسالة تنبيه الخطأ -->
+              <div id="login-error-msg" class="hidden text-xs text-rose-300 font-bold text-center leading-snug bg-rose-950/60 border border-rose-500/30 rounded-xl p-2.5"></div>
+
+              <!-- زر تسجيل الدخول الرئيسي -->
+              <button type="submit" id="login-submit-btn" class="w-full min-h-[46px] py-2.5 px-4 bg-gradient-to-r from-gold-500 via-amber-500 to-amber-600 hover:from-gold-400 hover:to-amber-500 text-slate-950 font-black text-sm rounded-xl shadow-lg shadow-amber-500/20 active:scale-95 transition cursor-pointer flex items-center justify-center gap-2">
+                <span>تسجيل الدخول إلى النظام</span>
+                <span class="text-sm">←</span>
+              </button>
+            </form>
+
+            <!-- زر متابعة التوثيق المحلي أوفلاين (يظهر تلقائياً عند غياب الاتصال ووجود مسودة محلية نشطة) -->
+            <div id="offline-draft-continuation-box" class="hidden mt-3.5 pt-3.5 border-t border-amber-500/25">
+              <div class="p-3 rounded-xl bg-amber-950/35 border border-amber-500/35 space-y-2.5">
+                <p class="text-[11px] text-amber-200 leading-relaxed font-semibold">
+                  تعذر الاتصال بالخادم حالياً، وتوجد مسودة جولة محلية محفوظة على هذا الجهاز.
+                </p>
+                <button type="button" id="btn-continue-offline-draft" onclick="continueOfflineDraftMode()" class="w-full min-h-[44px] py-2.5 px-4 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/60 text-amber-200 hover:text-white font-black text-xs rounded-xl transition active:scale-95 cursor-pointer flex items-center justify-center gap-2">
+                  <i data-lucide="wifi-off" class="w-4 h-4 text-amber-400 shrink-0"></i>
+                  <span>متابعة التوثيق المحلي أوفلاين</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- مستشعر البصمة البيومتري المباشر في منطقة الإبهام -->
+            <div id="biometric-login-container" class="biometric-login-container mt-4 pt-3.5 border-t border-slate-800/80 flex flex-col items-center">
+              <button type="button" id="biometric-login-btn" onclick="handleBiometricLogin()" class="group w-full sm:w-auto min-h-[56px] flex flex-row sm:flex-col items-center justify-center gap-3 sm:gap-1.5 px-4 py-2 rounded-2xl bg-slate-950/60 sm:bg-transparent border border-slate-800 sm:border-transparent hover:bg-slate-900/50 transition cursor-pointer active:scale-95" title="الدخول السريع ببصمة الجهاز">
+                <div class="biometric-scanner-ring relative w-12 h-12 sm:w-14 sm:h-14 rounded-full flex items-center justify-center border border-amber-500/40 bg-slate-950/90 group-hover:border-amber-400 transition-all overflow-hidden shrink-0">
+                  <div class="biometric-laser-line"></div>
+                  <svg class="w-7 h-7 sm:w-8 sm:h-8 text-amber-400 group-hover:text-cyan-300 transition" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 2a10 10 0 0 0-6.88 2.77" />
+                    <path d="M18.88 4.77A10 10 0 0 0 12 2" />
+                    <path d="M2 12c0 3.32 1.34 6.32 3.51 8.49" />
+                    <path d="M22 12c0 3.32-1.34 6.32-3.51 8.49" />
+                    <path d="M7 12a5 5 0 0 1 5-5" />
+                    <path d="M12 7a5 5 0 0 1 5 5" />
+                    <path d="M9 12a3 3 0 0 1 3-3" />
+                    <path d="M12 9a3 3 0 0 1 3 3" />
+                    <path d="M12 12v3" />
+                    <path d="M12 18v2" />
+                    <path d="M8 15a4 4 0 0 0 8 0" />
+                  </svg>
+                </div>
+                <span id="biometric-status-label" class="text-xs sm:text-[11px] font-bold text-slate-200 group-hover:text-amber-300 transition">الدخول السريع ببصمة الجهاز</span>
+              </button>
             </div>
           </div>
 
-          <!-- خيار تذكرني الأنيق (Remember Me) -->
-          <div class="flex items-center justify-between pt-0.5 px-0.5 select-none" id="remember-me-container">
-            <label class="flex items-center gap-2 cursor-pointer group">
-              <input type="checkbox" id="login-remember-me" name="remember_me" class="w-4 h-4 rounded border border-slate-700 bg-slate-950 text-gold-500 focus:ring-0 focus:ring-offset-0 cursor-pointer accent-amber-500" />
-              <span class="text-[11px] font-bold text-slate-300 group-hover:text-amber-300 transition">تذكرني على هذا الجهاز</span>
-            </label>
-            <span class="text-[10px] text-slate-400 font-mono">حساب موثوق 🔒</span>
-          </div>
-
-          <!-- رسالة تنبيه الخطأ -->
-          <div id="login-error-msg" class="hidden text-[11px] text-rose-300 font-bold text-center leading-snug bg-rose-950/60 border border-rose-500/30 rounded-lg p-2"></div>
-
-          <!-- زر تسجيل الدخول الرئيسي -->
-          <button type="submit" id="login-submit-btn" class="w-full py-2.5 px-4 bg-gradient-to-r from-gold-500 via-amber-500 to-amber-600 hover:from-gold-400 hover:to-amber-500 text-slate-950 font-black text-xs rounded-xl shadow-lg shadow-amber-500/20 active:scale-95 transition cursor-pointer flex items-center justify-center gap-2">
-            <span>تسجيل الدخول إلى النظام</span>
-            <span class="text-sm">➔</span>
-          </button>
-        </form>
-
-        <!-- مستشعر البصمة البيومتري المباشر -->
-        <div id="biometric-login-container" class="biometric-login-container mt-4 pt-3 border-t border-slate-800/80 flex flex-col items-center">
-          <button type="button" id="biometric-login-btn" onclick="handleBiometricLogin()" class="group flex flex-col items-center gap-1.5 p-1 rounded-2xl hover:bg-slate-900/40 transition cursor-pointer active:scale-95" title="الدخول السريع ببصمة الجهاز">
-            <div class="biometric-scanner-ring relative w-14 h-14 rounded-full flex items-center justify-center border border-amber-500/40 bg-slate-950/90 group-hover:border-amber-400 transition-all overflow-hidden">
-              <div class="biometric-laser-line"></div>
-              <svg class="w-8 h-8 text-amber-400 group-hover:text-cyan-300 transition" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 2a10 10 0 0 0-6.88 2.77" />
-                <path d="M18.88 4.77A10 10 0 0 0 12 2" />
-                <path d="M2 12c0 3.32 1.34 6.32 3.51 8.49" />
-                <path d="M22 12c0 3.32-1.34 6.32-3.51 8.49" />
-                <path d="M7 12a5 5 0 0 1 5-5" />
-                <path d="M12 7a5 5 0 0 1 5 5" />
-                <path d="M9 12a3 3 0 0 1 3-3" />
-                <path d="M12 9a3 3 0 0 1 3 3" />
-                <path d="M12 12v3" />
-                <path d="M12 18v2" />
-                <path d="M8 15a4 4 0 0 0 8 0" />
-              </svg>
+          <!-- بطاقة إعداد المدير الأول (تظهر تلقائياً عند التشغيل الأول فقط إذا لم يكن هناك مدير مسجل) -->
+          <div id="admin-bootstrap-card" class="login-portal-card login-card p-5 sm:p-6 text-right hidden" dir="rtl">
+            <div class="flex items-center justify-between mb-3 pb-2.5 border-b border-slate-800/80">
+              <div class="flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                <span class="text-sm font-black text-emerald-300">إعداد حساب المدير الأول</span>
+              </div>
+              <span class="text-[11px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800 tabular-nums">v1.8.4</span>
             </div>
-            <span id="biometric-status-label" class="text-[10px] font-bold text-slate-300 group-hover:text-amber-300 transition">الدخول السريع ببصمة الجهاز</span>
-          </button>
+
+            <p class="text-xs text-slate-300 leading-relaxed mb-3.5">
+              مرحباً بك! لم يتم تعيين مدير للنظام بعد. أنشئ حساب المدير الرئيسي لتفعيل لوحة التحكم والصلاحيات.
+            </p>
+
+            <form id="admin-bootstrap-form" onsubmit="event.preventDefault(); handleAdminBootstrapSubmit();" class="space-y-3">
+              <div>
+                <label for="bootstrap-display-name" class="block text-xs font-bold text-slate-300 mb-1">اسم العرض:</label>
+                <input type="text" id="bootstrap-display-name" placeholder="مثال: مدير النظام الفائق" required class="w-full min-h-[44px] bg-slate-950/90 border border-slate-700/80 focus:border-amber-400 rounded-xl px-3 py-2 text-base lg:text-xs text-white placeholder-slate-500 outline-none transition" />
+              </div>
+              <div>
+                <label for="bootstrap-username" class="block text-xs font-bold text-slate-300 mb-1">اسم المستخدم (إنجليزي):</label>
+                <input type="text" id="bootstrap-username" dir="ltr" placeholder="admin" required autocomplete="username" class="w-full min-h-[44px] bg-slate-950/90 border border-slate-700/80 focus:border-amber-400 rounded-xl px-3 py-2 text-base lg:text-xs text-white placeholder-slate-500 outline-none transition font-mono font-bold" />
+              </div>
+              <div>
+                <label for="bootstrap-password" class="block text-xs font-bold text-slate-300 mb-1">كلمة المرور:</label>
+                <div class="relative w-full">
+                  <input type="password" id="bootstrap-password" dir="ltr" placeholder="••••••••" required autocomplete="new-password" class="w-full min-h-[44px] bg-slate-950/90 border border-slate-700/80 focus:border-amber-400 rounded-xl pr-3 pl-12 py-2 text-base lg:text-xs text-white placeholder-slate-500 outline-none transition font-mono font-bold" />
+                  <button type="button" onclick="togglePasswordVisibility('bootstrap-password', this)" class="absolute left-0.5 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-400 hover:text-amber-300 cursor-pointer" aria-label="إظهار أو إخفاء كلمة المرور">
+                    <i data-lucide="eye" class="w-4 h-4"></i>
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label for="bootstrap-password-confirm" class="block text-xs font-bold text-slate-300 mb-1">تأكيد كلمة المرور:</label>
+                <div class="relative w-full">
+                  <input type="password" id="bootstrap-password-confirm" dir="ltr" placeholder="••••••••" required autocomplete="new-password" class="w-full min-h-[44px] bg-slate-950/90 border border-slate-700/80 focus:border-amber-400 rounded-xl pr-3 pl-12 py-2 text-base lg:text-xs text-white placeholder-slate-500 outline-none transition font-mono font-bold" />
+                  <button type="button" onclick="togglePasswordVisibility('bootstrap-password-confirm', this)" class="absolute left-0.5 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-400 hover:text-amber-300 cursor-pointer" aria-label="إظهار أو إخفاء تأكيد كلمة المرور">
+                    <i data-lucide="eye" class="w-4 h-4"></i>
+                  </button>
+                </div>
+              </div>
+
+              <div id="bootstrap-passcode-wrapper" class="hidden">
+                <label for="bootstrap-activation-code" class="block text-xs font-bold text-amber-300 mb-1">رمز التفعيل الإداري (ADMIN_PASSCODE):</label>
+                <input type="password" id="bootstrap-activation-code" dir="ltr" placeholder="أدخل رمز التفعيل المضبوط في الخادم" autocomplete="off" class="w-full min-h-[44px] bg-slate-950/90 border border-amber-500/50 focus:border-amber-400 rounded-xl px-3 py-2 text-base lg:text-xs text-white placeholder-slate-500 outline-none transition font-mono font-bold" />
+              </div>
+
+              <div id="bootstrap-error-msg" class="hidden text-xs text-rose-300 font-bold text-center leading-snug bg-rose-950/60 border border-rose-500/30 rounded-xl p-2.5"></div>
+
+              <button type="submit" id="bootstrap-submit-btn" class="w-full min-h-[46px] py-2.5 px-4 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950 font-black text-sm rounded-xl shadow-lg shadow-emerald-500/20 active:scale-95 transition cursor-pointer flex items-center justify-center gap-2">
+                <span>اعتماد وإنشاء حساب المدير</span>
+                <span class="text-sm">✓</span>
+              </button>
+            </form>
+          </div>
         </div>
-
-      </div>
-
-      <!-- بطاقة إعداد المدير الأول (تظهر تلقائياً عند التشغيل الأول فقط إذا لم يكن هناك مدير مسجل) -->
-      <div id="admin-bootstrap-card" class="login-portal-card login-card p-5 text-right hidden" dir="rtl">
-        <div class="flex items-center justify-between mb-3 pb-2 border-b border-slate-800/80">
-          <div class="flex items-center gap-2">
-            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-            <span class="text-xs font-black text-emerald-300">إعداد حساب المدير الأول</span>
-          </div>
-          <span class="text-[10px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">v1.8.3</span>
-        </div>
-
-        <p class="text-[11px] text-slate-300 leading-relaxed mb-3">
-          مرحباً بك! لم يتم تعيين مدير للنظام بعد. أنشئ حساب المدير الرئيسي لتفعيل لوحة التحكم والصلاحيات.
-        </p>
-
-        <form id="admin-bootstrap-form" onsubmit="event.preventDefault(); handleAdminBootstrapSubmit();" class="space-y-2.5">
-          <div>
-            <label class="block text-[11px] font-bold text-slate-300 mb-1">اسم العرض:</label>
-            <input type="text" id="bootstrap-display-name" placeholder="مثال: مدير النظام الفائق" required class="w-full bg-slate-950/90 border border-slate-700/80 focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 outline-none transition" />
-          </div>
-          <div>
-            <label class="block text-[11px] font-bold text-slate-300 mb-1">اسم المستخدم (إنجليزي):</label>
-            <input type="text" id="bootstrap-username" dir="ltr" placeholder="admin" required autocomplete="username" class="w-full bg-slate-950/90 border border-slate-700/80 focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 outline-none transition font-mono font-bold" />
-          </div>
-          <div>
-            <label class="block text-[11px] font-bold text-slate-300 mb-1">كلمة المرور:</label>
-            <input type="password" id="bootstrap-password" dir="ltr" placeholder="••••••••" required autocomplete="new-password" class="w-full bg-slate-950/90 border border-slate-700/80 focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 outline-none transition font-mono font-bold" />
-          </div>
-          <div>
-            <label class="block text-[11px] font-bold text-slate-300 mb-1">تأكيد كلمة المرور:</label>
-            <input type="password" id="bootstrap-password-confirm" dir="ltr" placeholder="••••••••" required autocomplete="new-password" class="w-full bg-slate-950/90 border border-slate-700/80 focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 outline-none transition font-mono font-bold" />
-          </div>
-
-          <div id="bootstrap-passcode-wrapper" class="hidden">
-            <label class="block text-[11px] font-bold text-amber-300 mb-1">رمز التفعيل الإداري (ADMIN_PASSCODE):</label>
-            <input type="password" id="bootstrap-activation-code" dir="ltr" placeholder="أدخل رمز التفعيل المضبوط في الخادم" autocomplete="off" class="w-full bg-slate-950/90 border border-amber-500/50 focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 outline-none transition font-mono font-bold" />
-          </div>
-
-          <div id="bootstrap-error-msg" class="hidden text-[11px] text-rose-300 font-bold text-center leading-snug bg-rose-950/60 border border-rose-500/30 rounded-lg p-2"></div>
-
-          <button type="submit" id="bootstrap-submit-btn" class="w-full py-2.5 px-4 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-slate-950 font-black text-xs rounded-xl shadow-lg shadow-emerald-500/20 active:scale-95 transition cursor-pointer flex items-center justify-center gap-2">
-            <span>اعتماد وإنشاء حساب المدير</span>
-            <span class="text-sm">✓</span>
-          </button>
-        </form>
       </div>
     </div>
   </div>
 
-  <!-- ==================== الغلاف التكيّفي ثلاثي المقاسات (ADAPTIVE 3-TIER RTL SHELL - v1.8.1) ==================== -->
+  <!-- ==================== الغلاف التكيّفي ثلاثي المقاسات (ADAPTIVE 3-TIER RTL SHELL - v1.8.4) ==================== -->
   <div class="samx-app-shell">
 
     <!-- 1. القائمة الجانبية اليمنى للكمبيوتر (256px / 72px) وشريط الأيقونات للتابلت (72px) -->
@@ -1574,7 +1730,7 @@
           <div class="samx-sidebar-brand-text min-w-0">
             <div class="flex items-center gap-1.5 whitespace-nowrap">
               <span id="sidebar-brand-title" class="text-sm font-black text-white tracking-wide truncate">SAMX-VM</span>
-              <span class="bg-corp-800 border border-corp-700 text-gold-400 text-[10px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap tabular-nums">v1.8.3</span>
+              <span class="bg-corp-800 border border-corp-700 text-gold-400 text-[10px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap tabular-nums">v1.8.4</span>
             </div>
             <p id="sidebar-brand-subtitle" class="text-[10px] text-slate-400 truncate">العرض المرئي والتنسيق التجاري</p>
           </div>
@@ -1688,6 +1844,23 @@
 
       <!-- ==================== المحتوى الرئيسي (MAIN VIEWS) ==================== -->
       <main class="w-full max-w-full overflow-x-clip box-border mx-auto px-3 sm:px-5 lg:px-6 py-4 md:py-5 flex-1 flex flex-col gap-5">
+
+    <!-- شريط تنبيه هادئ لوضع التوثيق المحلي أوفلاين (Local-Only Draft Mode Banner) -->
+    <div id="offline-draft-banner" class="hidden no-print bg-amber-950/35 border border-amber-500/40 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+      <div class="flex items-start sm:items-center gap-2.5 min-w-0">
+        <span class="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-400 flex items-center justify-center shrink-0">
+          <i data-lucide="wifi-off" class="w-4 h-4"></i>
+        </span>
+        <div class="min-w-0">
+          <p class="text-xs font-black text-amber-200 leading-snug">وضع التوثيق المحلي أوفلاين (Local-Only Draft Mode)</p>
+          <p id="offline-banner-conn-hint" class="text-[11px] text-slate-300 leading-relaxed">يُحفظ عملك وصورك محلياً في IndexedDB فقط دون جلسة سحابية. فور عودة الإنترنت يمكنك تسجيل الدخول لمزامنة الجولات.</p>
+        </div>
+      </div>
+      <button type="button" onclick="openLoginForSync()" class="min-h-[44px] sm:min-h-[38px] px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs shadow transition active:scale-95 cursor-pointer shrink-0 flex items-center justify-center gap-1.5 whitespace-nowrap">
+        <i data-lucide="log-in" class="w-3.5 h-3.5"></i>
+        <span>تسجيل الدخول للمزامنة</span>
+      </button>
+    </div>
 
     <!-- ==================== 1. تبويب الجولة الميدانية (AUDIT VIEW) ==================== -->
     <section id="view-audit" class="space-y-5">
@@ -1908,34 +2081,77 @@
 
     </section>
 
-    <!-- ==================== 2. تبويب المعاينة والتقرير التنفيذي (PREVIEW & PRINT) ==================== -->
+    <!-- ==================== 2. تبويب المعاينة والتقرير التنفيذي (PREVIEW & PRINT - v1.8.4) ==================== -->
     <section id="view-preview" class="hidden space-y-4">
       
-      <!-- شريط أدوات التصدير والمشاركة التنفيذي (نسخة مدمجة وأنيقة v1.7.1 بأزرار أفقية متجاورة ومتناسقة) -->
-      <div class="no-print bg-corp-900 border border-corp-800 p-3 sm:p-4 rounded-2xl space-y-3 shadow-lg">
+      <!-- شريط أدوات التقرير التنفيذي الموحد ومؤشر التطوّر التاريخي -->
+      <div class="no-print bg-corp-900 border border-corp-800 p-3.5 sm:p-4 rounded-2xl space-y-3 shadow-lg">
         
-        <!-- الصف الأول: زران مدمجان جانبيان متساويان ونظيفان (📤 تصدير PDF و 🟢 مشاركة واتساب) -->
-        <div class="flex items-center w-full" style="display: flex; gap: 10px; width: 100%;">
-          <button type="button" onclick="printReport()" id="btn-export-pdf" class="flex-1 min-h-[42px] py-2 px-3 bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-white font-bold text-[13px] rounded-xl shadow-sm border border-emerald-400/30 active:scale-95 transition cursor-pointer flex items-center justify-center gap-2 text-center" style="padding: 8px 12px; min-height: 42px; font-size: 13px;" title="طباعة التقرير المباشرة أو حفظه كملف PDF بمقاس A4 أفقي">
-            <span class="text-base">📤</span>
-            <span class="whitespace-nowrap font-bold">طباعة / PDF (A4 أفقي)</span>
+        <!-- شريط سياق التقرير + مؤشر التطوّر التاريخي (Branch Progress Delta) + تبديل مقياس الجوال -->
+        <div class="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-corp-800/80">
+          <div class="flex flex-wrap items-center gap-2 min-w-0">
+            <span class="inline-flex items-center gap-1.5 text-xs font-black text-white">
+              <i data-lucide="file-text" class="w-4 h-4 text-gold-400 shrink-0"></i>
+              <span id="preview-context-branch" class="truncate max-w-[180px] sm:max-w-[260px]">اسم المعرض</span>
+            </span>
+            <span class="text-corp-700 hidden sm:inline">|</span>
+            <span id="preview-context-date" class="text-[11px] font-mono text-slate-400 tabular-nums">--</span>
+            <span id="preview-context-score" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-black bg-corp-950 border border-corp-700 text-gold-400 tabular-nums">—</span>
+            <!-- شارة التطوّر التاريخي عن الزيارة السابقة -->
+            <span id="preview-branch-progress-delta" class="hidden inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-[11px] font-black tabular-nums"></span>
+          </div>
+
+          <!-- زر تبديل قياس معاينة الجوال/التابلت (ملاءمة للشاشة / تكبير 100%) -->
+          <div id="preview-scale-controls" class="flex items-center gap-1.5">
+            <button type="button" id="btn-preview-scale-toggle" onclick="toggleReportPreviewScaleMode()" class="min-h-[38px] px-3 py-1.5 rounded-xl bg-corp-950 hover:bg-corp-850 border border-corp-700 text-slate-200 text-xs font-bold flex items-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap" title="التبديل بين ملاءمة ورقة التقرير لعرض الشاشة أو العرض بالحجم الكامل 100%">
+              <i data-lucide="maximize-2" class="w-3.5 h-3.5 text-gold-400 shrink-0"></i>
+              <span id="preview-scale-toggle-label">تكبير 100%</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- شريط الإجراءات التنفيذية الموحد: أفقي رشيق على الكمبيوتر، شبكة لمسية متوازنة على الجوال -->
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:flex lg:flex-wrap lg:items-center gap-2 w-full">
+          <button type="button" onclick="printReport()" id="btn-print-report" class="min-h-[44px] lg:min-h-[40px] lg:flex-1 px-3 py-2 bg-corp-850 hover:bg-corp-800 text-slate-100 border border-corp-700 font-bold text-xs rounded-xl active:scale-95 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap" title="طباعة التقرير مباشرة بمقاس A4 أفقي">
+            <i data-lucide="printer" class="w-4 h-4 text-gold-400 shrink-0"></i>
+            <span>طباعة</span>
           </button>
-          
-          <button type="button" onclick="shareWhatsAppSummary()" id="btn-share-whatsapp" class="flex-1 min-h-[42px] py-2 px-3 bg-gradient-to-r from-teal-700 to-emerald-700 hover:from-teal-600 hover:to-emerald-600 text-white font-bold text-[13px] rounded-xl shadow-sm border border-teal-400/30 active:scale-95 transition cursor-pointer flex items-center justify-center gap-2 text-center" style="padding: 8px 12px; min-height: 42px; font-size: 13px;" title="مشاركة ملخص الجولة ورابط التقرير عبر واتساب">
-            <span class="text-base">🟢</span>
-            <span class="whitespace-nowrap font-bold">مشاركة واتساب</span>
+
+          <button type="button" onclick="exportPdfReportDirect()" id="btn-export-pdf" class="min-h-[44px] lg:min-h-[40px] lg:flex-1 px-3 py-2 bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-white font-black text-xs rounded-xl shadow-sm border border-emerald-400/30 active:scale-95 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap" title="تصدير وحفظ ملف التقرير بصيغة PDF (A4 أفقي)">
+            <i data-lucide="file-down" class="w-4 h-4 shrink-0"></i>
+            <span>تصدير PDF</span>
+          </button>
+
+          <button type="button" onclick="exportPptxA4Report()" id="btn-preview-export-pptx" class="min-h-[44px] lg:min-h-[40px] lg:flex-1 px-3 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black text-xs rounded-xl shadow-sm active:scale-95 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap" title="توليد عرض PowerPoint بمقاس A4 أفقي">
+            <i data-lucide="presentation" class="w-4 h-4 shrink-0"></i>
+            <span>تصدير PowerPoint</span>
+          </button>
+
+          <button type="button" id="btn-customize-visit-summary" data-action="customize-visit-summary" onclick="openVisitSummaryModal()" class="min-h-[44px] lg:min-h-[40px] lg:flex-1 px-3 py-2 bg-corp-850 hover:bg-corp-800 text-amber-300 border border-amber-500/30 font-bold text-xs rounded-xl active:scale-95 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap" title="مراجعة وتعديل ملخص إنجازات وتعديلات الزيارة">
+            <i data-lucide="list-checks" class="w-4 h-4 text-amber-400 shrink-0"></i>
+            <span>ملخص الزيارة</span>
+          </button>
+
+          <button type="button" id="btn-smart-readiness-audit" data-action="smart-readiness-audit" onclick="openSmartAuditorModal()" class="min-h-[44px] lg:min-h-[40px] lg:flex-1 px-3 py-2 bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white font-bold text-xs rounded-xl shadow-sm border border-sky-400/40 active:scale-95 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap" title="تشغيل المدقق الذكي لمؤشر الجاهزية">
+            <i data-lucide="sparkles" class="w-4 h-4 text-amber-300 shrink-0"></i>
+            <span>المدقق الذكي</span>
+          </button>
+
+          <button type="button" onclick="shareWhatsAppSummary()" id="btn-share-whatsapp" class="min-h-[44px] lg:min-h-[40px] lg:flex-initial px-3 py-2 bg-teal-700/90 hover:bg-teal-600 text-white font-bold text-xs rounded-xl border border-teal-400/30 active:scale-95 transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap" title="مشاركة ملخص الجولة عبر واتساب">
+            <i data-lucide="share-2" class="w-4 h-4 shrink-0"></i>
+            <span>مشاركة واتساب</span>
           </button>
         </div>
 
-        <!-- الصف الثاني: قائمة منسدلة قابلة للطي لخيارات التقرير (Signatures, Approval, Readiness Score) -->
+        <!-- خيارات التقرير القابلة للطي -->
         <details id="report-options-accordion" class="group bg-corp-950/70 border border-corp-800 rounded-xl overflow-hidden transition">
-          <summary class="flex items-center justify-between px-3.5 py-2 cursor-pointer list-none select-none hover:bg-corp-900/60 transition text-xs font-bold text-slate-300">
+          <summary class="flex items-center justify-between px-3.5 py-2.5 cursor-pointer list-none select-none hover:bg-corp-900/60 transition text-xs font-bold text-slate-300">
             <div class="flex items-center gap-2">
-              <span class="text-amber-400 text-sm">⚙️</span>
-              <span class="text-xs font-bold text-slate-300">خيارات التقرير (التوقيعات، الاعتماد، الجاهزية)</span>
+              <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5 text-amber-400"></i>
+              <span class="text-xs font-bold text-slate-300">خيارات التقرير (التوقيعات، الاعتماد، الجاهزية، المصفوفة)</span>
             </div>
             <div class="flex items-center gap-1.5 text-[10.5px]">
-              <span class="text-[10px] bg-corp-850 border border-corp-700/60 px-2 py-0.5 rounded text-slate-400 group-open:hidden">تخصيص الخيارات</span>
+              <span class="text-[10px] bg-corp-850 border border-corp-700/60 px-2 py-0.5 rounded text-slate-400 group-open:hidden">تخصيص</span>
               <span class="text-[10px] bg-corp-850 border border-gold-500/30 px-2 py-0.5 rounded text-gold-400 hidden group-open:inline">إغلاق</span>
               <svg class="w-4 h-4 text-slate-400 group-open:text-gold-400 transition-transform duration-200 group-open:rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
             </div>
@@ -1961,25 +2177,13 @@
           </div>
         </details>
 
-        <!-- الصف الثالث: زران مباشرين ظاهران بجانب بعضهما (✨ تدقيق الجاهزية الذكي و ⭐ تخصيص ملخص الزيارة) -->
-        <div class="grid grid-cols-2 gap-2.5 w-full">
-          <button type="button" id="btn-smart-readiness-audit" data-action="smart-readiness-audit" onclick="openSmartAuditorModal()" class="w-full min-w-0 min-h-[40px] px-2 py-2 text-[11.5px] sm:text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 text-center truncate bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white shadow-sm border border-sky-400/40 active:scale-95 transition cursor-pointer" style="pointer-events: auto; position: relative; z-index: var(--z-base);" title="تشغيل المدقق الذكي لمؤشر الجاهزية">
-            <i data-lucide="sparkles" class="w-4 h-4 text-amber-300 shrink-0 pointer-events-none"></i>
-            <span class="truncate font-bold pointer-events-none">تدقيق الجاهزية الذكي ✨</span>
-          </button>
-          
-          <button type="button" id="btn-customize-visit-summary" data-action="customize-visit-summary" onclick="openVisitSummaryModal()" class="w-full min-w-0 min-h-[40px] px-2 py-2 text-[11.5px] sm:text-xs font-bold rounded-xl flex items-center justify-center gap-1.5 text-center truncate bg-corp-850 hover:bg-corp-800 text-amber-300 border border-amber-500/30 shadow-sm active:scale-95 transition cursor-pointer" style="pointer-events: auto; position: relative; z-index: var(--z-base);" title="مراجعة وتعديل ملخص إنجازات وتعديلات الزيارة">
-            <i data-lucide="list-checks" class="w-4 h-4 text-amber-400 shrink-0 pointer-events-none"></i>
-            <span class="truncate font-bold pointer-events-none">تخصيص ملخص الزيارة ⭐</span>
-          </button>
-        </div>
-
       </div>
 
-      <!-- حاوية المعاينة للشاشات الكبيرة والجوال (A4 Landscape Report Preview) -->
-      <div id="report-preview-viewport" class="report-preview-viewport w-full overflow-x-auto py-2">
-        <!-- ورقة التقرير التنفيذي المطبوع (A4 Landscape Print Container) -->
-        <div id="print-sheet-wrapper" class="report-page-container bg-white text-slate-900 p-6 md:p-8 rounded-2xl shadow-2xl border border-slate-200 mx-auto">
+      <!-- حاوية المعاينة القياسية بـ ResizeObserver + transform: scale() -->
+      <div id="report-preview-viewport" class="report-preview-viewport">
+        <div id="report-preview-scale-stage">
+          <!-- ورقة التقرير التنفيذي المطبوع (A4 Landscape Print Container) -->
+          <div id="print-sheet-wrapper" class="report-page-container bg-white text-slate-900 p-6 md:p-8 rounded-2xl shadow-2xl border border-slate-200">
           
           <!-- الحاوية الموحدة للصفحة الأولى: تجمع الترويسة العلوية وبطاقة ملخص الزيارة في صفحة أولى متناسقة -->
           <div id="print-page-1-container" class="print-page-1-wrapper executive-cover-page flex flex-col">
@@ -2141,243 +2345,536 @@
           <span id="print-footer-disclaimer"></span>
         </div>
 
-      </div> <!-- Closes #print-sheet-wrapper -->
-    </div> <!-- Closes #report-preview-viewport -->
-  </section> <!-- Closes #view-preview -->
+        </div> <!-- Closes #print-sheet-wrapper -->
+        </div> <!-- Closes #report-preview-scale-stage -->
+      </div> <!-- Closes #report-preview-viewport -->
+    </section> <!-- Closes #view-preview -->
 
-    <!-- ==================== 3. تبويب الإعدادات والنسخ الاحتياطي (TOOLS & BACKUP) ==================== -->
+    <!-- ==================== 3. مساحة الإعدادات المستقلة بـ 4 تبويبات + رادار المزامنة + رادار المتابعات (v1.8.4) ==================== -->
     <section id="view-settings" class="hidden space-y-4">
-      <div class="bg-corp-900 border border-corp-800 rounded-2xl p-5 shadow-lg">
-        <div class="flex items-center gap-2.5 mb-4 pb-3 border-b border-corp-800">
-          <div class="w-8 h-8 rounded-lg bg-gold-500/10 text-gold-500 flex items-center justify-center">
-            <i data-lucide="database" class="w-4 h-4"></i>
+      <div class="bg-corp-900 border border-corp-800 rounded-2xl p-4 sm:p-5 shadow-lg space-y-5">
+        <!-- ترويسة مساحة الإعدادات وشريط التبويبات الفرعية الأربعة -->
+        <div class="flex flex-col gap-4 pb-4 border-b border-corp-800">
+          <div class="flex items-center justify-between flex-wrap gap-3">
+            <div class="flex items-center gap-2.5">
+              <div class="w-9 h-9 rounded-xl bg-gold-500/10 text-gold-400 border border-gold-500/25 flex items-center justify-center shrink-0">
+                <i data-lucide="sliders" class="w-4 h-4"></i>
+              </div>
+              <div>
+                <h2 class="font-black text-base text-white">مساحة الإعدادات والأرشيف والذكاء التشغيلي</h2>
+                <p class="text-xs text-slate-400">إدارة الهوية البصرية، أرشيف الجولات، رادار المتابعات المفتوحة، المعايير، وسعة التخزين</p>
+              </div>
+            </div>
+            <span class="text-[11px] font-mono font-bold text-gold-400 bg-corp-950 border border-corp-800 px-2.5 py-1 rounded-lg tabular-nums">v1.8.4</span>
           </div>
-          <div>
-            <h2 class="font-bold text-base text-white">إدارة البيانات والنسخ الاحتياطي</h2>
-            <p class="text-xs text-slate-400">تصدير واستيراد تقارير الجولات الميدانية وحفظها محلياً بأمان</p>
+
+          <!-- شريط التبويبات الأربعة: أفقي على الكمبيوتر، كبسولات لمسية قابلة للتمرير على الجوال -->
+          <div class="settings-subtabs-strip flex items-center gap-2 overflow-x-auto pb-1 -mx-1 px-1" role="tablist" aria-label="أقسام الإعدادات">
+            <button type="button" id="settings-tab-btn-branding" role="tab" aria-selected="true" onclick="switchSettingsSubTab('branding')" class="settings-subtab-btn is-active shrink-0">
+              <i data-lucide="palette" class="w-4 h-4 shrink-0"></i>
+              <span>الهوية البصرية</span>
+            </button>
+            <button type="button" id="settings-tab-btn-archive" role="tab" aria-selected="false" onclick="switchSettingsSubTab('archive')" class="settings-subtab-btn shrink-0">
+              <i data-lucide="layers" class="w-4 h-4 shrink-0"></i>
+              <span>الأرشيف والمزامنة والمتابعات</span>
+              <span id="settings-tab-pending-pill" class="hidden px-1.5 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-black tabular-nums">0</span>
+            </button>
+            <button type="button" id="settings-tab-btn-standards" role="tab" aria-selected="false" onclick="switchSettingsSubTab('standards')" class="settings-subtab-btn shrink-0">
+              <i data-lucide="sliders-horizontal" class="w-4 h-4 shrink-0"></i>
+              <span>المعايير والوسوم</span>
+            </button>
+            <button type="button" id="settings-tab-btn-storage" role="tab" aria-selected="false" onclick="switchSettingsSubTab('storage')" class="settings-subtab-btn shrink-0">
+              <i data-lucide="hard-drive" class="w-4 h-4 shrink-0"></i>
+              <span>التخزين والنسخ والتحديثات</span>
+            </button>
           </div>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3 gap-4 items-stretch">
-          
-          <!-- تصدير عرض PowerPoint الاحترافي -->
-          <div class="bg-corp-950 p-4 rounded-xl border border-corp-800 hover:border-gold-500/40 transition-colors flex flex-col justify-between shadow-lg">
-            <div>
-              <div class="flex items-center gap-2 text-white font-bold text-sm mb-1">
-                <i data-lucide="presentation" class="w-4 h-4 text-amber-400"></i>
-                <span class="text-amber-300">عروض PowerPoint والتقارير التنفيذية</span>
+        <!-- ========== التبويب الفرعي 1: الهوية البصرية (White-Label) مع معاينة حية فورية ========== -->
+        <div id="settings-panel-branding" role="tabpanel" class="space-y-4">
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <!-- حقول التخصيص (7 أعمدة) -->
+            <div class="lg:col-span-7 bg-corp-950 border border-corp-800 rounded-2xl p-4 sm:p-5 space-y-4">
+              <div class="flex items-center justify-between pb-2.5 border-b border-corp-800">
+                <div>
+                  <h3 class="text-sm font-black text-white">تخصيص الهوية البصرية (White-Label)</h3>
+                  <p class="text-[11px] text-slate-400 mt-0.5">تظهر التعديلات فوراً في صندوق المعاينة الحية قبل الحفظ</p>
+                </div>
+                <button type="button" onclick="resetBrandingFromSettings()" class="text-xs font-bold text-slate-400 hover:text-rose-400 px-2.5 py-1.5 rounded-lg border border-corp-800 hover:border-rose-500/40 transition cursor-pointer">
+                  استعادة الافتراضي
+                </button>
               </div>
-              <p class="text-xs text-slate-400 leading-relaxed mb-3">
-                توليد وتحميل عرض تقديمي رسمي مطابق لمقاس A4 العرضي المعتمد (Landscape) أو شاشات العرض 16:9.
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label for="settings-branding-company-name" class="block text-xs font-bold text-slate-200 mb-1.5">اسم المنشأة / العلامة التجارية:</label>
+                  <input type="text" id="settings-branding-company-name" oninput="updateSettingsBrandingLivePreview()" placeholder="مثال: SAMX-VM أو اسم الشركة" class="w-full min-h-[44px] bg-corp-900 border border-corp-700 focus:border-gold-500 rounded-xl px-3.5 py-2 text-xs sm:text-sm text-white placeholder-slate-500 outline-none transition font-semibold" />
+                </div>
+                <div>
+                  <label for="settings-branding-subtitle" class="block text-xs font-bold text-slate-200 mb-1.5">الوصف الفرعي / القسم الإداري:</label>
+                  <input type="text" id="settings-branding-subtitle" oninput="updateSettingsBrandingLivePreview()" placeholder="مثال: العرض المرئي والتنسيق التجاري" class="w-full min-h-[44px] bg-corp-900 border border-corp-700 focus:border-gold-500 rounded-xl px-3.5 py-2 text-xs sm:text-sm text-white placeholder-slate-500 outline-none transition" />
+                </div>
+              </div>
+
+              <!-- رفع الشعار -->
+              <div class="space-y-2">
+                <div class="flex items-center justify-between">
+                  <label class="text-xs font-bold text-slate-200">شعار المنشأة الرسمي (PNG / WebP / JPEG):</label>
+                  <button type="button" id="settings-branding-remove-logo-btn" onclick="removeSettingsBrandingLogo()" class="hidden text-rose-400 hover:text-rose-300 text-xs font-bold px-2.5 py-1 rounded-lg border border-rose-500/30 hover:bg-rose-950/40 transition cursor-pointer">
+                    إزالة الشعار
+                  </button>
+                </div>
+                <div class="bg-corp-900 border border-corp-800 rounded-xl p-3 flex flex-col sm:flex-row items-center justify-between gap-3">
+                  <div id="settings-branding-logo-current" class="flex-1 min-w-0 w-full"></div>
+                  <label class="w-full sm:w-auto min-h-[44px] px-4 py-2 rounded-xl bg-corp-850 hover:bg-corp-800 border border-gold-500/40 text-gold-300 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition active:scale-95 shrink-0">
+                    <i data-lucide="upload-cloud" class="w-4 h-4"></i>
+                    <span>رفع / تغيير الشعار</span>
+                    <input type="file" id="settings-branding-logo-input" accept="image/png,image/jpeg,image/webp,image/gif" onchange="handleSettingsBrandingLogoUpload(event)" class="hidden" />
+                  </label>
+                </div>
+              </div>
+
+              <!-- عبارة الاعتماد السفلية -->
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <label for="settings-branding-disclaimer" class="text-xs font-bold text-slate-200">عبارة الاعتماد السفلية للتقرير:</label>
+                  <label class="flex items-center gap-1.5 text-xs text-amber-400 font-bold cursor-pointer">
+                    <input type="checkbox" id="settings-branding-show-compliance" checked onchange="updateSettingsBrandingLivePreview()" class="w-4 h-4 rounded text-gold-500 focus:ring-0 cursor-pointer" />
+                    <span>إظهار في التقرير</span>
+                  </label>
+                </div>
+                <textarea id="settings-branding-disclaimer" rows="2" oninput="updateSettingsBrandingLivePreview()" placeholder="اكتب عبارة الاعتماد أو الملاحظة الرسمية أسفل كل تقرير..." class="w-full bg-corp-900 border border-corp-700 focus:border-gold-500 rounded-xl p-3 text-xs text-white placeholder-slate-500 outline-none leading-relaxed transition"></textarea>
+              </div>
+
+              <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-corp-800">
+                <button type="button" onclick="saveBrandingFromSettings()" class="w-full sm:w-auto min-h-[44px] px-6 py-2.5 rounded-xl bg-gradient-to-r from-gold-500 to-amber-600 hover:from-gold-400 hover:to-amber-500 text-slate-950 font-black text-xs shadow-lg shadow-gold-500/20 flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer">
+                  <i data-lucide="save" class="w-4 h-4"></i>
+                  <span>حفظ واعتماد الهوية البصرية</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- صندوق المعاينة الحية الفورية لترويسة التقرير (5 أعمدة) -->
+            <div class="lg:col-span-5 bg-corp-950 border border-corp-800 rounded-2xl p-4 sm:p-5 space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-black text-slate-200 flex items-center gap-1.5">
+                  <i data-lucide="eye" class="w-4 h-4 text-gold-400"></i>
+                  <span>معاينة حية فورية لترويسة التقرير</span>
+                </span>
+                <span class="text-[10px] font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 rounded-md">تحديث لحظي</span>
+              </div>
+
+              <div id="settings-branding-live-preview" class="samx-paper-preview bg-white text-slate-900 rounded-xl p-4 shadow-md border border-slate-300 space-y-3 select-none" dir="rtl">
+                <div class="border-b-2 border-slate-900 pb-3 flex items-center justify-between gap-3">
+                  <div class="text-right min-w-0">
+                    <div class="inline-flex items-center gap-1 bg-slate-900 text-amber-400 text-[9px] font-black px-2 py-0.5 rounded-full mb-1">
+                      <span id="settings-live-preview-name">SAMX-VM</span>
+                      <span class="text-slate-400 font-normal">|</span>
+                      <span class="text-slate-200 font-bold">تدقيق أسبوعي</span>
+                    </div>
+                    <h4 class="text-xs font-black text-slate-950 truncate">اسم المعرض النموذجي</h4>
+                    <p id="settings-live-preview-sub" class="text-[10px] text-slate-700 font-bold truncate">العرض المرئي والتنسيق التجاري</p>
+                  </div>
+                  <div id="settings-live-preview-logo" class="shrink-0 flex items-center justify-end"></div>
+                </div>
+
+                <div class="bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-[10px]">
+                  <div class="flex items-center justify-between font-bold text-slate-800 mb-1.5">
+                    <span>#1 واجهة المعرض الرئيسية</span>
+                    <span class="bg-emerald-100 text-emerald-900 text-[9px] px-1.5 py-0.5 rounded font-bold">تم المعالجة</span>
+                  </div>
+                  <div class="grid grid-cols-2 gap-2">
+                    <div class="bg-rose-50 border border-rose-200 rounded h-10 flex items-center justify-center text-[9px] text-rose-700 font-bold">قبل التعديل (Before)</div>
+                    <div class="bg-emerald-50 border border-emerald-200 rounded h-10 flex items-center justify-center text-[9px] text-emerald-700 font-bold">بعد التعديل (After)</div>
+                  </div>
+                </div>
+
+                <div id="settings-live-preview-footer" class="border-t border-slate-200 pt-2 flex items-center justify-between gap-2 text-[9px] text-slate-500">
+                  <span id="settings-live-preview-disclaimer" class="truncate">تقرير تدقيق معتمد</span>
+                  <span class="font-mono shrink-0">A4 / PPTX</span>
+                </div>
+              </div>
+
+              <p class="text-[11px] text-slate-400 leading-relaxed">
+                تنعكس الهوية المعتمدة تلقائياً في بوابة الدخول، الشريط الجانبي، وترويسة تقارير PDF وPowerPoint والطباعة.
               </p>
             </div>
-            <div class="space-y-2 mt-auto pt-3">
-              <button type="button" id="btn-export-pptx-a4" onclick="exportPptxA4Report()" class="w-full bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 py-2 rounded-xl font-black text-xs flex items-center justify-center gap-1.5 transition active:scale-95 shadow cursor-pointer" title="توليد عرض PowerPoint بمقاس A4 أفقي (11.69 × 8.27 بوصة)">
-                <i data-lucide="file-check-2" class="w-3.5 h-3.5 text-slate-950"></i>
-                <span>تحميل عرض A4 عرضي (.pptx)</span>
+          </div>
+        </div>
+
+        <!-- ========== التبويب الفرعي 2: الأرشيف + رادار المزامنة المعلّقة + رادار المتابعات المفتوحة ========== -->
+        <div id="settings-panel-archive" role="tabpanel" class="hidden space-y-5">
+
+          <!-- 1) رادار المزامنة المعلّقة (Offline Sync Outbox) -->
+          <div id="offline-sync-outbox-bar" class="p-4 rounded-2xl bg-corp-950 border border-corp-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 shadow-sm">
+            <div class="flex items-start sm:items-center gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-xl bg-sky-500/10 border border-sky-500/30 text-sky-400 flex items-center justify-center shrink-0">
+                <i data-lucide="cloud-upload" class="w-5 h-5"></i>
+              </div>
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                  <h3 class="text-sm font-black text-white">رادار المزامنة المعلّقة (Offline Sync Outbox)</h3>
+                  <span id="pending-sync-counter" class="px-2 py-0.5 rounded-lg text-[11px] font-black bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 tabular-nums">0 معلّقة</span>
+                </div>
+                <p id="pending-sync-status-text" class="text-xs text-slate-400 mt-0.5">جميع الجولات المؤرشفة متزامنة مع سحابة Cloudflare D1/R2.</p>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" id="btn-sync-pending-tours" onclick="syncPendingOfflineTours()" class="min-h-[44px] sm:min-h-[40px] flex-1 sm:flex-none px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed">
+                <i data-lucide="upload-cloud" class="w-4 h-4 shrink-0"></i>
+                <span>مزامنة المعلّق الآن</span>
               </button>
-              <button type="button" id="btn-export-pptx" onclick="exportPptxReport()" class="w-full bg-corp-850 hover:bg-corp-800 text-slate-300 border border-corp-700 py-2 px-3 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 transition cursor-pointer" title="عرض شاشات الاجتماعات 16:9">
-                <i data-lucide="monitor" class="w-3.5 h-3.5"></i>
-                <span>🖥️ عرض شاشات الاجتماعات (16:9)</span>
+              <button type="button" id="btn-cloud-sync-tours" onclick="handleCloudSyncTours()" class="min-h-[44px] sm:min-h-[40px] flex-1 sm:flex-none px-3.5 py-2 rounded-xl text-xs font-bold text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap" title="مزامنة شاملة مع سحابة Cloudflare D1 و R2">
+                <i data-lucide="cloud" class="w-4 h-4 text-sky-400 shrink-0"></i>
+                <span id="cloud-sync-btn-text">مزامنة شاملة</span>
               </button>
             </div>
           </div>
 
-          <!-- تصدير ملف النسخة الاحتياطية -->
-          <div class="bg-corp-950 p-4 rounded-xl border border-corp-800 hover:border-gold-500/40 transition-colors flex flex-col justify-between shadow-lg">
-            <div>
-              <div class="flex items-center gap-2 text-white font-bold text-sm mb-1">
-                <i data-lucide="download" class="w-4 h-4 text-gold-400"></i>
-                <span>تصدير نسخة احتياطية (JSON)</span>
+          <!-- 2) أرشيف الجولات والتصدير المجمع (جدول تنفيذي للكمبيوتر + بطاقات مضغوطة للجوال) -->
+          <div class="p-4 sm:p-5 rounded-2xl bg-corp-950 border border-corp-800 shadow-lg space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between pb-3.5 border-b border-corp-800 gap-3">
+              <div>
+                <h3 class="text-sm sm:text-base font-black text-white">أرشيف الجولات الميدانية والتصدير المجمع</h3>
+                <p class="text-xs text-slate-400 mt-0.5">استعراض الجولات السابقة ومقارنة التطور التاريخي وحالة المزامنة والتصدير المجمع</p>
               </div>
-              <p class="text-xs text-slate-400 leading-relaxed mb-4">
-                احفظ نسخة كاملة من التقرير الحالي بجميع صوره وبياناته في ملف JSON على جهازك للرجوع إليه لاحقاً.
-              </p>
+              <div class="flex items-center gap-2 flex-wrap">
+                <button type="button" onclick="archiveCurrentAuditToStorage()" class="min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 flex items-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap">
+                  <i data-lucide="bookmark-plus" class="w-4 h-4 text-amber-400"></i>
+                  <span>حفظ الجولة الحالية</span>
+                </button>
+                <button type="button" id="btn-delete-selected-audits" onclick="deleteSelectedArchivedAudits()" disabled class="min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold text-rose-300 bg-rose-950/40 hover:bg-rose-900/60 border border-rose-500/30 flex items-center gap-1.5 transition active:scale-95 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap">
+                  <i data-lucide="trash-2" class="w-3.5 h-3.5 text-rose-400"></i>
+                  <span>حذف المحدد</span>
+                </button>
+              </div>
             </div>
-            <div class="mt-auto pt-3">
-              <button onclick="exportJsonBackup()" class="w-full bg-corp-850 hover:bg-corp-800 text-gold-400 border border-gold-500/30 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer">
+
+            <!-- شريط الفلترة والتحديد السريع -->
+            <div class="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-2.5 bg-corp-900/60 p-3 rounded-xl border border-corp-850">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 flex-1">
+                <select id="bulk-month-filter" onchange="renderBulkExportUI()" class="w-full min-h-[40px] bg-corp-950 border border-corp-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:border-gold-500 outline-none">
+                  <option value="all">جميع الفترات والدورات</option>
+                </select>
+                <div id="bulk-specialist-filter-container" class="w-full">
+                  <select id="bulk-specialist-filter" onchange="renderBulkExportUI()" class="w-full min-h-[40px] bg-corp-950 border border-corp-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:border-gold-500 outline-none">
+                    <option value="all">جميع الأخصائيين</option>
+                  </select>
+                </div>
+                <div class="relative">
+                  <input type="text" id="bulk-search-input" oninput="renderBulkExportUI()" placeholder="بحث بالفرع أو الأخصائي أو التاريخ..." class="w-full min-h-[40px] bg-corp-950 border border-corp-700 rounded-lg pr-8 pl-2.5 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:border-gold-500 outline-none">
+                  <i data-lucide="search" class="w-3.5 h-3.5 text-slate-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+                </div>
+              </div>
+
+              <div class="flex items-center justify-end gap-3 pt-2 lg:pt-0 border-t lg:border-t-0 border-corp-800 shrink-0">
+                <label class="flex items-center gap-2 text-xs font-bold text-slate-300 cursor-pointer select-none min-h-[36px]">
+                  <input type="checkbox" id="bulk-select-all-checkbox" checked onchange="toggleSelectAllArchivedAudits()" class="w-4 h-4 rounded text-gold-500 bg-corp-950 border-corp-700 focus:ring-gold-500 cursor-pointer">
+                  <span>تحديد الكل</span>
+                </label>
+              </div>
+            </div>
+
+            <!-- قائمة الجولات (جدول للكمبيوتر lg:table + بطاقات للجوال lg:hidden) -->
+            <div id="bulk-audits-list-container" class="w-full max-h-[440px] overflow-y-auto">
+              <!-- يُملأ ديناميكياً بواسطة renderBulkExportUI() -->
+            </div>
+
+            <!-- شريط الإحصاءات وأزرار التصدير المجمع (PDF / PowerPoint / JSON) -->
+            <div class="p-3.5 rounded-xl bg-corp-900 border border-gold-500/30 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div class="flex items-center gap-2 text-xs" id="bulk-selected-counter"></div>
+
+              <div class="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto">
+                <button type="button" id="btn-export-bulk-json" onclick="exportBulkSelectedJson()" class="min-h-[42px] px-3.5 py-2 rounded-xl bg-corp-800 hover:bg-corp-750 text-slate-200 border border-corp-700 text-xs font-bold flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer">
+                  <i data-lucide="file-code" class="w-4 h-4 text-sky-400 shrink-0"></i>
+                  <span>حزمة JSON</span>
+                </button>
+
+                <label class="min-h-[42px] px-3.5 py-2 rounded-xl bg-corp-800 hover:bg-corp-750 text-emerald-300 border border-emerald-500/30 text-xs font-bold flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer">
+                  <i data-lucide="folder-up" class="w-4 h-4 text-emerald-400 shrink-0"></i>
+                  <span>استيراد JSON</span>
+                  <input type="file" multiple accept=".json" onchange="uploadJsonToArchive(event)" class="hidden">
+                </label>
+
+                <button type="button" id="btn-export-bulk-pptx" onclick="exportSelectedArchivedPptx()" class="min-h-[42px] px-4 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 font-black text-xs flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer">
+                  <i data-lucide="presentation" class="w-4 h-4 text-amber-400 shrink-0"></i>
+                  <span>تصدير PowerPoint</span>
+                </button>
+
+                <button type="button" id="btn-export-bulk-pdf" onclick="exportBulkMonthlyAuditPdf()" class="min-h-[42px] px-5 py-2 rounded-xl bg-gradient-to-r from-gold-500 to-amber-500 hover:from-gold-400 hover:to-amber-400 text-slate-950 font-black text-xs shadow-md flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer">
+                  <i data-lucide="file-down" class="w-4 h-4 text-slate-950 shrink-0"></i>
+                  <span>تصدير PDF مجمع</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 3) رادار المتابعات المفتوحة (Open Actions Radar) -->
+          <div id="open-actions-radar-panel" class="p-4 sm:p-5 rounded-2xl bg-corp-950 border border-corp-800 shadow-lg space-y-4">
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3.5 border-b border-corp-800">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-400 flex items-center justify-center shrink-0">
+                  <i data-lucide="radar" class="w-5 h-5"></i>
+                </div>
+                <div>
+                  <h3 class="text-sm sm:text-base font-black text-white">رادار المتابعات المفتوحة (Open Actions Radar)</h3>
+                  <p class="text-xs text-slate-400 mt-0.5">استخراج تلقائي لجميع بنود متابعة الفرع أو الصيانة/الإدارة من الجولة النشطة والأرشيف</p>
+                </div>
+              </div>
+
+              <!-- عدادات حية -->
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="px-2.5 py-1 rounded-lg bg-corp-900 border border-corp-700 text-xs font-bold text-slate-200 tabular-nums">
+                  الإجمالي: <strong id="radar-total-count" class="text-white">0</strong>
+                </span>
+                <span class="px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs font-bold text-amber-300 tabular-nums">
+                  متابعة الفرع: <strong id="radar-followup-count">0</strong>
+                </span>
+                <span class="px-2.5 py-1 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs font-bold text-rose-300 tabular-nums">
+                  صيانة / إدارة: <strong id="radar-management-count">0</strong>
+                </span>
+              </div>
+            </div>
+
+            <!-- فلاتر سريعة حسب الفرع وجهة التكليف ونوع المتابعة -->
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 bg-corp-900/60 p-3 rounded-xl border border-corp-850">
+              <select id="radar-branch-filter" onchange="renderOpenActionsRadar()" class="w-full min-h-[40px] bg-corp-950 border border-corp-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:border-gold-500 outline-none">
+                <option value="all">جميع الفروع</option>
+              </select>
+              <select id="radar-assignee-filter" onchange="renderOpenActionsRadar()" class="w-full min-h-[40px] bg-corp-950 border border-corp-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:border-gold-500 outline-none">
+                <option value="all">جميع جهات التكليف</option>
+              </select>
+              <select id="radar-status-filter" onchange="renderOpenActionsRadar()" class="w-full min-h-[40px] bg-corp-950 border border-corp-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:border-gold-500 outline-none">
+                <option value="all">كل الحالات المفتوحة</option>
+                <option value="store_followup">متابعة الفرع فقط</option>
+                <option value="management_action">صيانة / إدارة فقط</option>
+              </select>
+            </div>
+
+            <div id="open-actions-radar-list" class="space-y-2.5 max-h-[380px] overflow-y-auto">
+              <!-- يُملأ ديناميكياً بواسطة renderOpenActionsRadar() -->
+            </div>
+          </div>
+        </div>
+
+        <!-- ========== التبويب الفرعي 3: إدارة المعايير والوسوم وجهات التكليف والحالات الفرعية ========== -->
+        <div id="settings-panel-standards" role="tabpanel" class="hidden space-y-4">
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+
+            <!-- 1. بطاقة أقسام المعرض ومعايير العرض المرئي -->
+            <div class="bg-corp-950 border border-corp-800 rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4">
+              <div class="space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2.5">
+                    <span class="w-9 h-9 rounded-xl bg-gold-500/10 text-gold-400 border border-gold-500/30 flex items-center justify-center shrink-0">
+                      <i data-lucide="layout-grid" class="w-4 h-4"></i>
+                    </span>
+                    <div>
+                      <h3 class="text-sm font-black text-white">أقسام المعرض ومعايير الـ VM</h3>
+                      <p class="text-[11px] text-slate-400">تخصيص هيكل الأقسام وقوائم التحقق الميدانية المعتمدة</p>
+                    </div>
+                  </div>
+                  <span id="settings-standards-sections-count" class="px-2 py-0.5 rounded-lg bg-corp-900 border border-corp-700 text-xs font-bold text-gold-400 tabular-nums">0 أقسام</span>
+                </div>
+                <p id="settings-standards-rules-count" class="text-xs text-slate-400 leading-relaxed">
+                  إضافة وتعديل وحذف أقسام المتجر وقوائم المعايير الفنية مع المزامنة الفورية للتقارير.
+                </p>
+              </div>
+              <button type="button" onclick="openSectionManagerModal()" class="w-full min-h-[44px] bg-gradient-to-r from-gold-500 to-amber-600 hover:from-gold-400 hover:to-amber-500 text-slate-950 font-black text-xs px-4 py-2.5 rounded-xl shadow flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer">
+                <i data-lucide="settings-2" class="w-4 h-4"></i>
+                <span>فتح إدارة الأقسام ومعايير الـ VM</span>
+              </button>
+            </div>
+
+            <!-- 2. بطاقة وسوم المعالجة السريعة -->
+            <div class="bg-corp-950 border border-corp-800 rounded-2xl p-4 sm:p-5 space-y-3">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <i data-lucide="tags" class="w-4 h-4 text-emerald-400"></i>
+                  <h3 class="text-sm font-black text-white">وسوم المعالجة السريعة</h3>
+                </div>
+                <button type="button" onclick="resetQuickTagsFromSettings()" class="text-[11px] font-bold text-slate-400 hover:text-amber-300 cursor-pointer">استعادة الافتراضي</button>
+              </div>
+              <div class="flex items-center gap-2">
+                <input type="text" id="settings-new-tag-input" placeholder="أضف وسماً جديداً (مثال: تعديل إنارة)..." class="flex-1 min-h-[42px] bg-corp-900 border border-corp-700 focus:border-gold-500 rounded-xl px-3 py-2 text-xs text-white outline-none" onkeydown="if(event.key==='Enter'){event.preventDefault(); addQuickTagFromSettings();}" />
+                <button type="button" onclick="addQuickTagFromSettings()" class="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition active:scale-95 cursor-pointer shrink-0">إضافة</button>
+              </div>
+              <div id="settings-quick-tags-list" class="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto pt-1"></div>
+            </div>
+
+            <!-- 3. بطاقة جهات التكليف السريعة -->
+            <div class="bg-corp-950 border border-corp-800 rounded-2xl p-4 sm:p-5 space-y-3">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <i data-lucide="user-check" class="w-4 h-4 text-sky-400"></i>
+                  <h3 class="text-sm font-black text-white">جهات التكليف والمتابعة</h3>
+                </div>
+                <button type="button" onclick="resetQuickAssigneesFromSettings()" class="text-[11px] font-bold text-slate-400 hover:text-amber-300 cursor-pointer">استعادة الافتراضي</button>
+              </div>
+              <div class="flex items-center gap-2">
+                <input type="text" id="settings-new-assignee-input" placeholder="أضف جهة تكليف (مثال: مدير المنطقة)..." class="flex-1 min-h-[42px] bg-corp-900 border border-corp-700 focus:border-gold-500 rounded-xl px-3 py-2 text-xs text-white outline-none" onkeydown="if(event.key==='Enter'){event.preventDefault(); addQuickAssigneeFromSettings();}" />
+                <button type="button" onclick="addQuickAssigneeFromSettings()" class="min-h-[42px] px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs transition active:scale-95 cursor-pointer shrink-0">إضافة</button>
+              </div>
+              <div id="settings-quick-assignees-list" class="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto pt-1"></div>
+            </div>
+
+            <!-- 4. بطاقة الحالات الفرعية الذكية -->
+            <div class="bg-corp-950 border border-corp-800 rounded-2xl p-4 sm:p-5 space-y-3">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <div class="flex items-center gap-2">
+                  <i data-lucide="git-branch" class="w-4 h-4 text-amber-400"></i>
+                  <h3 class="text-sm font-black text-white">الحالات الفرعية للإجراءات</h3>
+                </div>
+                <select id="settings-subopt-status-select" onchange="renderSettingsStandardsPanel()" class="min-h-[36px] bg-corp-900 border border-corp-700 rounded-lg px-2.5 py-1 text-xs text-slate-200 focus:border-gold-500 outline-none">
+                  <option value="resolved">تم المعالجة</option>
+                  <option value="store_followup">متابعة الفرع</option>
+                  <option value="management_action">صيانة / إدارة</option>
+                </select>
+              </div>
+              <div class="flex items-center gap-2">
+                <input type="text" id="settings-new-subopt-input" placeholder="أضف خياراً فرعياً للحالة المختارة..." class="flex-1 min-h-[42px] bg-corp-900 border border-corp-700 focus:border-gold-500 rounded-xl px-3 py-2 text-xs text-white outline-none" onkeydown="if(event.key==='Enter'){event.preventDefault(); addStatusSubOptionFromSettings();}" />
+                <button type="button" onclick="addStatusSubOptionFromSettings()" class="min-h-[42px] px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs transition active:scale-95 cursor-pointer shrink-0">إضافة</button>
+              </div>
+              <div id="settings-subopt-list" class="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto pt-1"></div>
+            </div>
+
+          </div>
+        </div>
+
+        <!-- ========== التبويب الفرعي 4: التخزين والنسخ الاحتياطي والتحديثات ========== -->
+        <div id="settings-panel-storage" role="tabpanel" class="hidden space-y-4">
+
+          <!-- مؤشر حصة التخزين الحي (IndexedDB Quota Meter) -->
+          <div id="idb-quota-meter" class="bg-corp-950 border border-corp-800 rounded-2xl p-4 sm:p-5 space-y-3.5">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+              <div class="flex items-center gap-2.5">
+                <span class="w-9 h-9 rounded-xl bg-sky-500/10 text-sky-400 border border-sky-500/30 flex items-center justify-center shrink-0">
+                  <i data-lucide="hard-drive" class="w-4 h-4"></i>
+                </span>
+                <div>
+                  <h3 class="text-sm font-black text-white">مؤشر حصة التخزين المحلي الحي (IndexedDB Quota Meter)</h3>
+                  <p class="text-[11px] text-slate-400">مراقبة المساحة المستخدمة والمتاحة للصور والجولات المخزنة على هذا الجهاز</p>
+                </div>
+              </div>
+              <div class="flex items-center gap-2">
+                <span id="idb-quota-percent" class="text-sm font-black text-emerald-400 tabular-nums font-mono">0%</span>
+                <button type="button" onclick="refreshStorageQuotaMeter()" class="min-h-[36px] px-2.5 py-1 rounded-lg bg-corp-900 hover:bg-corp-850 border border-corp-700 text-xs text-slate-300 font-bold flex items-center gap-1 cursor-pointer">
+                  <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                  <span>تحديث</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="w-full h-3 rounded-full bg-corp-900 border border-corp-800 overflow-hidden">
+              <div id="idb-quota-bar" class="h-full bg-emerald-500 transition-all duration-300 rounded-full" style="width: 2%;"></div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+              <div class="bg-corp-900/70 border border-corp-800 rounded-xl px-3 py-2 flex items-center justify-between">
+                <span class="text-slate-400">المساحة المستخدمة:</span>
+                <strong id="idb-quota-used-text" class="text-white tabular-nums font-mono">—</strong>
+              </div>
+              <div class="bg-corp-900/70 border border-corp-800 rounded-xl px-3 py-2 flex items-center justify-between">
+                <span class="text-slate-400">المساحة المتاحة:</span>
+                <strong id="idb-quota-available-text" class="text-emerald-300 tabular-nums font-mono">—</strong>
+              </div>
+              <div class="bg-corp-900/70 border border-corp-800 rounded-xl px-3 py-2 flex items-center justify-between">
+                <span class="text-slate-400">السعة الإجمالية:</span>
+                <strong id="idb-quota-total-text" class="text-slate-200 tabular-nums font-mono">—</strong>
+              </div>
+            </div>
+
+            <!-- تنبيه استباقي (كهرماني >= 75% | أحمر >= 90%) -->
+            <div id="idb-quota-alert" class="hidden rounded-xl px-3.5 py-2.5 text-xs font-bold flex items-center gap-2"></div>
+          </div>
+
+          <!-- بطاقات النسخ الاحتياطي JSON وعروض PowerPoint وفحص التحديثات -->
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-stretch">
+            <!-- تصدير JSON -->
+            <div class="bg-corp-950 p-4 rounded-2xl border border-corp-800 flex flex-col justify-between gap-4">
+              <div>
+                <div class="flex items-center gap-2 text-white font-bold text-sm mb-1">
+                  <i data-lucide="download" class="w-4 h-4 text-gold-400"></i>
+                  <span>تصدير نسخة احتياطية (JSON)</span>
+                </div>
+                <p class="text-xs text-slate-400 leading-relaxed">
+                  احفظ نسخة كاملة من التقرير الحالي بجميع صوره وبياناته في ملف JSON على جهازك للرجوع إليه لاحقاً.
+                </p>
+              </div>
+              <button type="button" onclick="exportJsonBackup()" class="w-full min-h-[44px] bg-corp-850 hover:bg-corp-800 text-gold-400 border border-gold-500/30 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer">
                 <i data-lucide="download" class="w-4 h-4"></i>
                 <span>تحميل ملف التقرير (JSON)</span>
               </button>
             </div>
-          </div>
 
-          <!-- استيراد ملف النسخة الاحتياطية -->
-          <div class="bg-corp-950 p-4 rounded-xl border border-corp-800 hover:border-gold-500/40 transition-colors flex flex-col justify-between shadow-lg">
-            <div>
-              <div class="flex items-center gap-2 text-white font-bold text-sm mb-1">
-                <i data-lucide="upload" class="w-4 h-4 text-emerald-400"></i>
-                <span>استيراد تقرير سابق (Restore)</span>
+            <!-- استيراد JSON -->
+            <div class="bg-corp-950 p-4 rounded-2xl border border-corp-800 flex flex-col justify-between gap-4">
+              <div>
+                <div class="flex items-center gap-2 text-white font-bold text-sm mb-1">
+                  <i data-lucide="upload" class="w-4 h-4 text-emerald-400"></i>
+                  <span>استيراد تقرير سابق (Restore)</span>
+                </div>
+                <p class="text-xs text-slate-400 leading-relaxed">
+                  استعد مسودة تم حفظها مسبقاً بصيغة JSON لاستكمال الجولة أو التعديل عليها وطباعتها مجدداً.
+                </p>
               </div>
-              <p class="text-xs text-slate-400 leading-relaxed mb-4">
-                استعد مسودة تم حفظها مسبقاً لاستكمال الجولة أو التعديل عليها وطباعتها مجدداً.
-              </p>
-            </div>
-            <div class="mt-auto pt-3">
-              <label class="w-full bg-corp-850 hover:bg-corp-800 text-emerald-400 border border-emerald-500/30 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition active:scale-95">
+              <label class="w-full min-h-[44px] bg-corp-850 hover:bg-corp-800 text-emerald-400 border border-emerald-500/30 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition active:scale-95">
                 <i data-lucide="upload" class="w-4 h-4"></i>
                 <span>رفع ملف التقرير واستعادته</span>
                 <input type="file" accept=".json" onchange="importJsonBackup(event)" class="hidden">
               </label>
             </div>
-          </div>
 
-        </div>
-
-        <!-- ==================== موديول التصدير المجمع لدورة التدقيق الشهرية (BULK EXPORT - MONTHLY AUDIT CYCLE) ==================== -->
-        <div class="mt-4 p-5 rounded-2xl bg-corp-950 border border-corp-800 shadow-xl space-y-4">
-          <!-- رأس الموديول -->
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-corp-800 gap-3">
-            <div class="flex items-center gap-3">
-              <div class="w-11 h-11 rounded-xl bg-gradient-to-br from-gold-500/20 via-amber-500/10 to-transparent text-gold-400 border border-gold-500/30 flex items-center justify-center shrink-0 shadow-inner">
-                <i data-lucide="layers" class="w-5 h-5 text-gold-400"></i>
-              </div>
+            <!-- عروض PowerPoint + فحص التحديثات -->
+            <div class="bg-corp-950 p-4 rounded-2xl border border-corp-800 flex flex-col justify-between gap-3">
               <div>
-                <div class="flex items-center gap-2">
-                  <h3 class="text-base font-black text-white">التصدير المجمع لدورة التدقيق الشهرية (Bulk Export)</h3>
-                  <span class="bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-[10px] font-bold px-2 py-0.5 rounded-full">PDF مجمع</span>
+                <div class="flex items-center justify-between gap-2 mb-1">
+                  <div class="flex items-center gap-2 text-white font-bold text-sm">
+                    <i data-lucide="refresh-cw" class="w-4 h-4 text-amber-400"></i>
+                    <span>تحديثات النظام والعروض</span>
+                  </div>
+                  <span class="text-[10px] font-mono text-gold-400 bg-corp-900 px-2 py-0.5 rounded border border-corp-800 tabular-nums">v1.8.4</span>
                 </div>
-                <p class="text-xs text-slate-400 mt-0.5">
-                  تحديد وتجميع عدة ملفات تدقيق JSON سابقة من التخزين المحلي لتوليد تقرير دورة شهرية كاملة (Monthly Cycle Dossier) بصيغة PDF.
+                <p class="text-xs text-slate-400 leading-relaxed">
+                  تحقق من توفر تحديثات جديدة لتطبيق الويب (PWA) أو صدّر عروض PowerPoint للجولة الحالية.
                 </p>
               </div>
-            </div>
-
-            <!-- أزرار الإضافة والمزامنة السحابية وحذف المحدد للأرشيف -->
-            <div class="flex items-center gap-2 flex-wrap sm:flex-nowrap">
-              <button type="button" id="btn-cloud-sync-tours" onclick="handleCloudSyncTours()" class="px-3 py-2 rounded-xl text-xs font-bold text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/30 flex items-center gap-1.5 transition active:scale-95 shadow-sm cursor-pointer whitespace-nowrap" title="مزامنة فورية متبادلة مع سحابة Cloudflare D1 و R2">
-                <i data-lucide="cloud" class="w-4 h-4 text-sky-400"></i>
-                <span id="cloud-sync-btn-text">☁️ مزامنة سحابية فورية</span>
-              </button>
-
-              <button type="button" onclick="archiveCurrentAuditToStorage()" class="px-3 py-2 rounded-xl text-xs font-bold text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 flex items-center gap-1.5 transition active:scale-95 shadow-sm cursor-pointer whitespace-nowrap" title="حفظ المسودة المفتوحة حالياً في الأرشيف">
-                <i data-lucide="bookmark-plus" class="w-4 h-4 text-amber-400"></i>
-                <span>💾 حفظ الجولة الحالية بالأرشيف</span>
-              </button>
-
-              <button type="button" id="btn-delete-selected-audits" onclick="deleteSelectedArchivedAudits()" disabled class="px-3 py-2 rounded-xl text-xs font-bold text-rose-300 bg-rose-950/40 hover:bg-rose-900/60 border border-rose-500/30 flex items-center gap-1.5 transition active:scale-95 shadow-sm cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap" title="حذف الجولات المحددة من الأرشيف">
-                <i data-lucide="trash-2" class="w-3.5 h-3.5 text-rose-400"></i>
-                <span>🗑️ حذف المحدد</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- شريط الفلترة والتحديد السريع -->
-          <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-corp-900/60 p-3 rounded-xl border border-corp-850">
-            <div class="flex items-center gap-2 flex-1 flex-wrap sm:flex-nowrap">
-              <!-- تصفية حسب الشهر -->
-              <div class="relative w-full sm:w-48">
-                <select id="bulk-month-filter" onchange="renderBulkExportUI()" class="w-full bg-corp-950 border border-corp-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:border-gold-500 outline-none">
-                  <option value="all">جميع الفترات والدورات</option>
-                </select>
-              </div>
-
-              <!-- تصفية حسب الأخصائي (تظهر للمدير sam) -->
-              <div id="bulk-specialist-filter-container" class="relative w-full sm:w-48">
-                <select id="bulk-specialist-filter" onchange="renderBulkExportUI()" class="w-full bg-corp-950 border border-corp-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:border-gold-500 outline-none">
-                  <option value="all">جميع الأخصائيين</option>
-                </select>
-              </div>
-
-              <!-- بحث بالاسم أو الأخصائي -->
-              <div class="relative flex-1">
-                <input type="text" id="bulk-search-input" oninput="renderBulkExportUI()" placeholder="بحث باسم المعرض أو الأخصائي أو تاريخ الزيارة..." class="w-full bg-corp-950 border border-corp-700 rounded-lg pr-7 pl-2.5 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:border-gold-500 outline-none">
-                <i data-lucide="search" class="w-3.5 h-3.5 text-slate-500 absolute right-2.5 top-2.5 pointer-events-none"></i>
+              <div class="space-y-2">
+                <button type="button" id="btn-check-app-updates" onclick="window.checkAppUpdatesManually()" class="w-full min-h-[44px] bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white py-2.5 px-3 rounded-xl font-black text-xs flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer">
+                  <i data-lucide="sparkles" class="w-4 h-4"></i>
+                  <span>فحص التحديثات الآن</span>
+                </button>
+                <div class="grid grid-cols-2 gap-2">
+                  <button type="button" id="btn-export-pptx-a4" onclick="exportPptxA4Report()" class="min-h-[40px] bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 py-2 px-2 rounded-xl font-bold text-[11px] flex items-center justify-center gap-1 transition cursor-pointer">
+                    <i data-lucide="presentation" class="w-3.5 h-3.5 shrink-0"></i>
+                    <span>PPTX A4</span>
+                  </button>
+                  <button type="button" id="btn-export-pptx" onclick="exportPptxReport()" class="min-h-[40px] bg-corp-850 hover:bg-corp-800 text-slate-300 border border-corp-700 py-2 px-2 rounded-xl font-bold text-[11px] flex items-center justify-center gap-1 transition cursor-pointer">
+                    <i data-lucide="monitor" class="w-3.5 h-3.5 shrink-0"></i>
+                    <span>PPTX 16:9</span>
+                  </button>
+                </div>
               </div>
             </div>
-
-            <div class="flex items-center justify-between sm:justify-end gap-3 pt-2 sm:pt-0 border-t sm:border-t-0 border-corp-800">
-              <label class="flex items-center gap-1.5 text-xs font-bold text-slate-300 cursor-pointer select-none">
-                <input type="checkbox" id="bulk-select-all-checkbox" checked onchange="toggleSelectAllArchivedAudits()" class="w-4 h-4 rounded text-gold-500 bg-corp-950 border-corp-700 focus:ring-gold-500 cursor-pointer">
-                <span>تحديد الكل</span>
-              </label>
-            </div>
           </div>
 
-          <!-- قائمة الجولات المخزنة محلياً القابلة للاختيار -->
-          <div id="bulk-audits-list-container" class="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
-            <!-- يتم حقن الجولات ديناميكياً بواسطة renderBulkExportUI() -->
-          </div>
-
-          <!-- شريط الإحصاءات وزر التصدير الرئيسي المجمع -->
-          <div class="p-4 rounded-xl bg-gradient-to-r from-corp-900 via-corp-850 to-corp-900 border border-gold-500/30 flex flex-col md:flex-row items-center justify-between gap-4 shadow-lg">
-            <div class="flex items-center gap-2 text-xs" id="bulk-selected-counter">
-              <!-- يُملأ ديناميكياً بعدد الجولات المحددة -->
-            </div>
-
-            <div class="flex items-center gap-2 w-full md:w-auto flex-wrap">
-              <button type="button" id="btn-export-bulk-json" onclick="exportBulkSelectedJson()" class="flex-1 md:flex-none px-4 py-2.5 rounded-xl bg-corp-800 hover:bg-corp-750 text-slate-300 hover:text-white border border-corp-700 text-xs font-bold flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer" title="تصدير ملفات JSON للجولات المحددة في حزمة واحدة">
-                <i data-lucide="file-code" class="w-4 h-4 text-sky-400"></i>
-                <span>تصدير حزمة JSON</span>
-              </button>
-
-              <label class="flex-1 md:flex-none px-4 py-2.5 rounded-xl bg-corp-800 hover:bg-corp-750 text-emerald-300 hover:text-white border border-emerald-500/30 text-xs font-bold flex items-center justify-center gap-1.5 transition active:scale-95 cursor-pointer" title="استيراد ملفات جولات تدقيق سابقة بصيغة JSON من جهازك">
-                <i data-lucide="folder-up" class="w-4 h-4 text-emerald-400"></i>
-                <span>📂 استيراد ملف جولة (JSON)</span>
-                <input type="file" multiple accept=".json" onchange="uploadJsonToArchive(event)" class="hidden">
-              </label>
-
-              <button type="button" id="btn-export-bulk-pdf" onclick="exportBulkMonthlyAuditPdf()" class="flex-1 md:flex-none px-6 py-2.5 rounded-xl bg-gradient-to-r from-gold-500 via-gold-400 to-amber-500 hover:from-gold-400 hover:to-amber-400 text-slate-950 font-black text-xs shadow-lg shadow-gold-500/20 flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer">
-                <i data-lucide="file-down" class="w-4 h-4 text-slate-950"></i>
-                <span>توليد وتحميل تقرير الدورة الشهرية (PDF) 📄</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <!-- بطاقة إدارة الهوية البصرية وشعار الشركة المخصص -->
-        <div class="mt-4 p-5 rounded-2xl bg-gradient-to-br from-corp-950 via-corp-900 to-corp-950 border border-gold-500/40 flex flex-col md:flex-row items-center justify-between gap-5 shadow-xl shadow-gold-500/5">
-          <div class="flex items-center gap-4">
-            <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-gold-500/20 to-amber-600/10 text-gold-400 border border-gold-500/30 flex items-center justify-center shrink-0 shadow-inner">
-              <i data-lucide="palette" class="w-6 h-6"></i>
-            </div>
-            <div>
-              <div class="flex items-center gap-2">
-                <h3 class="text-base font-black text-white">إدارة الهوية البصرية وشعار الشركة (Company Branding)</h3>
-                <span class="bg-gold-500/10 border border-gold-500/30 text-gold-400 text-[10px] font-bold px-2 py-0.5 rounded-full">تخصيص كامل</span>
-              </div>
-              <p class="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
-                تخصيص اسم الشركة، رفع الشعار الرسمي (Logo)، وضبط نصوص التذييل والاعتمادات لتنعكس تلقائياً في تقارير الطباعة، PDF، وعروض PowerPoint الميدانية.
-              </p>
-            </div>
-          </div>
-          <button type="button" onclick="openBrandingModal()" class="w-full md:w-auto bg-gradient-to-r from-gold-500 via-gold-400 to-amber-500 hover:from-gold-400 hover:to-amber-400 text-slate-950 font-black text-xs px-6 py-3 rounded-xl shadow-lg shadow-gold-500/20 flex items-center justify-center gap-2 transition active:scale-95 shrink-0">
-            <i data-lucide="sliders" class="w-4 h-4 text-slate-950"></i>
-            <span>تخصيص الهوية والشعار</span>
-          </button>
-        </div>
-
-        <!-- بطاقة إدارة أقسام المعرض والمعايير المعتمدة -->
-        <div class="mt-4 p-4 rounded-xl bg-corp-950 border border-corp-800 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div class="flex items-center gap-3">
-            <div class="w-10 h-10 rounded-xl bg-gold-500/10 text-gold-400 flex items-center justify-center shrink-0">
-              <i data-lucide="sliders" class="w-5 h-5"></i>
-            </div>
-            <div>
-              <h3 class="text-sm font-bold text-white">تخصيص أقسام المعرض ومعايير العرض المرئي (VM Standards)</h3>
-              <p class="text-xs text-slate-400 mt-0.5">إضافة وتعديل وحذف أقسام المتجر وقوائم المعايير الفنية المعتمدة مع المزامنة السحابية الفورية.</p>
-            </div>
-          </div>
-          <button type="button" onclick="openSectionManagerModal()" class="w-full sm:w-auto bg-gradient-to-r from-gold-500 to-amber-600 hover:from-gold-400 hover:to-amber-500 text-slate-950 font-black text-xs px-5 py-2.5 rounded-xl shadow flex items-center justify-center gap-2 transition active:scale-95 shrink-0">
-            <i data-lucide="settings-2" class="w-4 h-4"></i>
-            <span>إدارة وتخصيص الأقسام والمعايير</span>
-          </button>
         </div>
       </div>
     </section>
 
-    <!-- ==================== 4. تبويب إدارة الفريق والفروع (TEAM & BRANCHES CONTROL PANEL) ==================== -->
+    <!-- ==================== 4. تبويب إدارة الفريق والفروع (TEAM & BRANCHES - ADMIN ONLY - v1.8.4) ==================== -->
     <section id="view-team" class="hidden space-y-5">
-      <div class="bg-corp-900 border border-corp-800 rounded-2xl p-5 shadow-lg">
+      <div class="bg-corp-900 border border-corp-800 rounded-2xl p-4 sm:p-5 shadow-lg">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-corp-800 gap-3">
           <div class="flex items-center gap-3">
-            <div class="w-12 h-12 rounded-xl bg-gradient-to-br from-amber-500/20 via-gold-500/10 to-transparent text-amber-400 border border-amber-500/30 flex items-center justify-center shrink-0 shadow-inner">
+            <div class="w-11 h-11 rounded-xl bg-gradient-to-br from-amber-500/20 via-gold-500/10 to-transparent text-amber-400 border border-amber-500/30 flex items-center justify-center shrink-0">
               <i data-lucide="shield-check" class="w-6 h-6 text-amber-400"></i>
             </div>
             <div>
-              <div class="flex items-center gap-2">
+              <div class="flex items-center gap-2 flex-wrap">
                 <h2 class="text-base font-black text-white">إدارة فريق العمل وتخصيص الفروع</h2>
-                <span class="bg-amber-500/15 border border-amber-500/30 text-amber-400 text-[10px] font-bold px-2 py-0.5 rounded-full">خاص بمدير النظام 👑</span>
+                <span class="bg-amber-500/15 border border-amber-500/30 text-amber-400 text-[10px] font-bold px-2 py-0.5 rounded-md">صلاحية المدير فقط</span>
               </div>
               <p class="text-xs text-slate-400 mt-0.5">
                 إضافة وتعديل حسابات أخصائيي الـ VM، ضبط كلمات المرور، وتحديد الفروع المخصصة لكل أخصائي
@@ -2385,7 +2882,7 @@
             </div>
           </div>
           <div class="flex items-center gap-2">
-            <button type="button" onclick="refreshTeamManagementUI()" class="px-3.5 py-2 rounded-xl text-xs font-bold text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 flex items-center gap-1.5 transition active:scale-95 cursor-pointer">
+            <button type="button" onclick="refreshTeamManagementUI()" class="min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-bold text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 flex items-center gap-1.5 transition active:scale-95 cursor-pointer">
               <i data-lucide="refresh-cw" class="w-4 h-4 text-amber-400"></i>
               <span>تحديث الفريق</span>
             </button>
@@ -2393,13 +2890,13 @@
         </div>
 
         <!-- بطاقة نموذج إضافة / تعديل أخصائي -->
-        <div class="mt-5 p-4 md:p-5 rounded-2xl bg-corp-950 border border-corp-800 shadow-xl space-y-4">
+        <div class="mt-5 p-4 md:p-5 rounded-2xl bg-corp-950 border border-corp-800 shadow-lg space-y-4">
           <div class="flex items-center justify-between border-b border-corp-850 pb-3">
             <h3 id="team-form-title" class="text-sm font-black text-white flex items-center gap-2">
               <i data-lucide="user-plus" class="w-4 h-4 text-gold-400"></i>
               <span>إضافة أخصائي VM جديد للفريق</span>
             </h3>
-            <button type="button" id="team-form-cancel-btn" onclick="resetSpecialistForm()" class="hidden text-xs text-slate-400 hover:text-white px-2 py-1 rounded bg-corp-850 border border-corp-700 cursor-pointer">
+            <button type="button" id="team-form-cancel-btn" onclick="resetSpecialistForm()" class="hidden min-h-[36px] text-xs text-slate-400 hover:text-white px-2.5 py-1 rounded-lg bg-corp-850 border border-corp-700 cursor-pointer">
               إلغاء التعديل
             </button>
           </div>
@@ -2408,25 +2905,22 @@
             <input type="hidden" id="spec-form-mode" value="create" />
             
             <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <!-- الاسم الثلاثي المعروض -->
               <div>
-                <label class="block text-xs font-bold text-slate-300 mb-1">الاسم الثلاثي للأخصائي:</label>
-                <input type="text" id="spec-display-name" required placeholder="مثال: فيصل العتيبي" class="w-full bg-corp-900 border border-corp-700 focus:border-gold-500 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 outline-none transition" />
+                <label for="spec-display-name" class="block text-xs font-bold text-slate-300 mb-1">الاسم الثلاثي للأخصائي:</label>
+                <input type="text" id="spec-display-name" required placeholder="مثال: فيصل العتيبي" class="w-full min-h-[44px] bg-corp-900 border border-corp-700 focus:border-gold-500 rounded-xl px-3 py-2 text-base lg:text-xs text-white placeholder-slate-500 outline-none transition" />
               </div>
 
-              <!-- اسم المستخدم الفريد (Username) -->
               <div>
-                <label class="block text-xs font-bold text-slate-300 mb-1">اسم المستخدم (للدخول):</label>
-                <input type="text" id="spec-username" required dir="ltr" placeholder="مثال: faisal" class="w-full bg-corp-900 border border-corp-700 focus:border-gold-500 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 outline-none font-mono font-bold transition" />
+                <label for="spec-username" class="block text-xs font-bold text-slate-300 mb-1">اسم المستخدم (للدخول):</label>
+                <input type="text" id="spec-username" required dir="ltr" placeholder="مثال: faisal" class="w-full min-h-[44px] bg-corp-900 border border-corp-700 focus:border-gold-500 rounded-xl px-3 py-2 text-base lg:text-xs text-white placeholder-slate-500 outline-none font-mono font-bold transition" />
               </div>
 
-              <!-- كلمة المرور -->
               <div>
-                <label class="block text-xs font-bold text-slate-300 mb-1">كلمة المرور:</label>
+                <label for="spec-password" class="block text-xs font-bold text-slate-300 mb-1">كلمة المرور:</label>
                 <div class="relative">
-                  <input type="password" id="spec-password" required dir="ltr" placeholder="••••••••" class="w-full bg-corp-900 border border-corp-700 focus:border-gold-500 rounded-xl pr-3 pl-8 py-2 text-xs text-white placeholder-slate-500 outline-none font-mono font-bold transition" />
-                  <button type="button" onclick="togglePasswordVisibility('spec-password', this)" class="absolute left-2.5 top-2 text-slate-400 hover:text-white cursor-pointer" title="إظهار / إخفاء كلمة المرور">
-                    <i data-lucide="eye" class="w-3.5 h-3.5"></i>
+                  <input type="password" id="spec-password" required dir="ltr" placeholder="••••••••" class="w-full min-h-[44px] bg-corp-900 border border-corp-700 focus:border-gold-500 rounded-xl pr-3 pl-11 py-2 text-base lg:text-xs text-white placeholder-slate-500 outline-none font-mono font-bold transition" />
+                  <button type="button" onclick="togglePasswordVisibility('spec-password', this)" class="absolute left-0.5 top-1/2 -translate-y-1/2 min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-400 hover:text-white cursor-pointer" title="إظهار / إخفاء كلمة المرور">
+                    <i data-lucide="eye" class="w-4 h-4"></i>
                   </button>
                 </div>
               </div>
@@ -2439,20 +2933,19 @@
                   الفروع المخصصة للأخصائي (حدد الفروع المسموح للأخصائي معاينتها وتدقيقها):
                 </label>
                 <div class="flex items-center gap-2 text-xs">
-                  <button type="button" onclick="selectAllTeamBranches(true)" class="text-[11px] text-amber-400 hover:underline cursor-pointer">تحديد كافة الفروع (*)</button>
+                  <button type="button" onclick="selectAllTeamBranches(true)" class="text-xs text-amber-400 hover:underline cursor-pointer">تحديد كافة الفروع (*)</button>
                   <span class="text-slate-600">|</span>
-                  <button type="button" onclick="selectAllTeamBranches(false)" class="text-[11px] text-slate-400 hover:underline cursor-pointer">إلغاء التحديد</button>
+                  <button type="button" onclick="selectAllTeamBranches(false)" class="text-xs text-slate-400 hover:underline cursor-pointer">إلغاء التحديد</button>
                 </div>
               </div>
               
-              <div id="team-branches-checkboxes" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2 p-3 bg-corp-900/60 rounded-xl border border-corp-800 max-h-48 overflow-y-auto">
+              <div id="team-branches-checkboxes" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2 p-3 bg-corp-900/60 rounded-xl border border-corp-800 max-h-48 overflow-y-auto">
                 <!-- يُملأ ديناميكياً بقائمة الفروع المسجلة -->
               </div>
             </div>
 
-            <!-- زر الحفظ -->
             <div class="flex justify-end gap-2 pt-2">
-              <button type="submit" id="spec-save-btn" class="bg-gradient-to-r from-gold-500 to-amber-600 hover:from-gold-400 hover:to-amber-500 text-slate-950 font-black text-xs px-6 py-2.5 rounded-xl shadow-lg shadow-gold-500/20 active:scale-95 transition flex items-center gap-2 cursor-pointer">
+              <button type="submit" id="spec-save-btn" class="w-full sm:w-auto min-h-[44px] bg-gradient-to-r from-gold-500 to-amber-600 hover:from-gold-400 hover:to-amber-500 text-slate-950 font-black text-xs px-6 py-2.5 rounded-xl shadow-lg shadow-gold-500/20 active:scale-95 transition flex items-center justify-center gap-2 cursor-pointer">
                 <i data-lucide="save" class="w-4 h-4"></i>
                 <span id="spec-save-btn-text">حفظ وتفعيل حساب الأخصائي</span>
               </button>
@@ -2460,18 +2953,18 @@
           </form>
         </div>
 
-        <!-- قائمة فريق العمل والدليل -->
+        <!-- دليل فريق العمل: جدول تنفيذي للكمبيوتر (>= 1024px) وبطاقات لمسية للجوال (< 1024px) -->
         <div class="mt-5 space-y-3">
           <div class="flex items-center justify-between">
             <h3 class="text-sm font-bold text-white flex items-center gap-2">
               <i data-lucide="users" class="w-4 h-4 text-amber-400"></i>
               <span>دليل فريق أخصائيي الـ VM والحسابات المعتمدة</span>
             </h3>
-            <span id="team-members-count" class="text-xs text-slate-400 font-mono">0 أعضاء</span>
+            <span id="team-members-count" class="text-xs text-slate-400 font-mono tabular-nums">0 أعضاء</span>
           </div>
 
-          <div id="team-members-list" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
-            <!-- يُملأ ديناميكياً بكروت الأخصائيين -->
+          <div id="team-members-list" class="w-full">
+            <!-- يُملأ ديناميكياً بواسطة renderTeamManagementUI() -->
           </div>
         </div>
       </div>
@@ -3896,7 +4389,7 @@
               <span class="text-amber-400 text-base">⚡</span>
               <h5 class="font-bold text-xs text-white">نظام التخزين والمزامنة السحابية</h5>
             </div>
-            <span class="text-[10px] font-mono text-gold-400 font-bold bg-gold-500/10 border border-gold-500/30 px-2 py-0.5 rounded tabular-nums">v1.8.3</span>
+            <span class="text-[10px] font-mono text-gold-400 font-bold bg-gold-500/10 border border-gold-500/30 px-2 py-0.5 rounded tabular-nums">v1.8.4</span>
           </div>
           
           <div class="space-y-1.5 text-[11px] text-slate-300 bg-corp-900/60 p-2.5 rounded-xl border border-corp-850">

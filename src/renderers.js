@@ -1,7 +1,7 @@
 /**
  * SAMX-VM UI Renderers Layer
- * Version: 1.8.2
- * Architecture: Decoupled UI Rendering Routines + Smart Semantic Engine
+ * Version: 1.8.4
+ * Architecture: Decoupled UI Rendering Routines + Smart Semantic Engine + Operational Intelligence
  */
 
 import {
@@ -11,12 +11,16 @@ import {
   STATUS_MAP,
   VM_CATEGORY_CHECKLISTS,
   calculateReadinessScore,
+  computeBranchProgressDelta,
+  extractOpenActions,
+  getPendingSyncAudits,
   getBranches,
   getSpecialists,
   getStoreSections,
   getSectionStandards,
   getQuickTags,
   getQuickAssignees,
+  getStatusSubOptions,
   getBrandingSettings,
   saveAuditToStorage,
   getArchivedAudits,
@@ -27,7 +31,7 @@ import {
   STORAGE_KEY_USERS_REGISTRY
 } from './store.js';
 
-import { getActiveAuthSession } from './auth.js';
+import { getActiveAuthSession, isOfflineDraftMode, getLocalOfflineDraftProfile } from './auth.js';
 import { autocorrectVmText } from './smartAuditor.js';
 
 /**
@@ -1463,6 +1467,48 @@ export function syncBrandingUI() {
     }
   }
 
+  // 4b. مزامنة الهوية الديناميكية White-Label في بوابة الدخول المقسّمة (#samx-splash)
+  const splashBrandLogo = document.getElementById('splash-brand-logo');
+  const splashBrandTitle = document.getElementById('splash-brand-title');
+  const splashBrandSubtitle = document.getElementById('splash-brand-subtitle');
+  if (splashBrandTitle) {
+    const customName = (branding.companyName || '').trim();
+    if (customName && customName.toUpperCase() !== 'SAMX-VM') {
+      splashBrandTitle.textContent = customName;
+    } else {
+      splashBrandTitle.innerHTML = 'SAMX<span>•VM</span>';
+    }
+  }
+  if (splashBrandSubtitle) {
+    splashBrandSubtitle.textContent = branding.companySubtitle || 'نظام التدقيق وضبط الهوية البصرية';
+  }
+  if (splashBrandLogo) {
+    if (safeLogoUrl) {
+      splashBrandLogo.innerHTML = `
+        <div class="inline-flex items-center justify-center bg-white/95 px-4 py-2.5 rounded-2xl border border-amber-500/35 shadow-lg">
+          <img src="${escapeHtml(safeLogoUrl)}" alt="${escapeHtml(branding.companyName || 'SAMX-VM')}" class="max-h-12 max-w-[190px] w-auto object-contain" />
+        </div>
+      `;
+    } else {
+      const displayBadge = (branding.companyName || '').trim();
+      if (displayBadge && displayBadge.toUpperCase() !== 'SAMX-VM') {
+        splashBrandLogo.innerHTML = `
+          <div class="inline-flex items-center gap-2.5 px-3.5 py-2 rounded-2xl bg-slate-950/90 border border-amber-500/35 shadow-lg">
+            <span class="w-10 h-10 rounded-xl bg-gradient-to-br from-gold-400 via-amber-500 to-amber-700 text-slate-950 font-black text-base inline-flex items-center justify-center tracking-tighter">SX</span>
+            <span class="font-black text-base tracking-wide text-white">${escapeHtml(displayBadge)}</span>
+          </div>
+        `;
+      } else {
+        splashBrandLogo.innerHTML = `
+          <div class="inline-flex items-center gap-2.5 px-3.5 py-2 rounded-2xl bg-slate-950/90 border border-amber-500/35 shadow-lg">
+            <span class="w-10 h-10 rounded-xl bg-gradient-to-br from-gold-400 via-amber-500 to-amber-700 text-slate-950 font-black text-base inline-flex items-center justify-center tracking-tighter">SX</span>
+            <span class="font-black text-lg tracking-wider text-white" dir="ltr">SAMX<span class="text-amber-400">•VM</span></span>
+          </div>
+        `;
+      }
+    }
+  }
+
   // 5. التذييل والملاحظات القانونية الرسمية مع التحكم بخيار الإظهار/الإخفاء وتثبيته أسفل آخر صفحة محتوى
   const showCompliance = branding.showFooterCompliance !== false;
   const toggleComplianceInput = document.getElementById('toggle-print-compliance');
@@ -1474,8 +1520,144 @@ export function syncBrandingUI() {
   // 6. رسم ملخص إنجازات وتعديلات الزيارة الميدانية
   renderVisitSummary();
 
-  // 7. تحديث نافذة المعاينة الحية إن كانت مفتوحة
+  // 7. تحديث نافذة المعاينة الحية وتبويب الهوية بالإعدادات
   updateBrandingLivePreview();
+  updateSettingsBrandingLivePreview();
+}
+
+/**
+ * توليد شارة مؤشر التطور التاريخي بين الزيارات (Branch Progress Delta)
+ */
+export function renderProgressDeltaBadgeHtml(deltaInfo, compact = false) {
+  if (!deltaInfo || typeof deltaInfo.delta !== 'number') return '';
+  if (deltaInfo.direction === 'up') {
+    const label = compact ? `▲ +${deltaInfo.delta}%` : `▲ +${deltaInfo.delta}% عن الزيارة السابقة`;
+    return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-black bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 tabular-nums whitespace-nowrap" title="الزيارة السابقة (${escapeHtml(deltaInfo.previousDate || '')}): ${deltaInfo.previousScore}%">${label}</span>`;
+  }
+  if (deltaInfo.direction === 'down') {
+    const label = compact ? `▼ ${deltaInfo.delta}%` : `▼ ${deltaInfo.delta}% عن الزيارة السابقة`;
+    return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-black bg-rose-500/15 border border-rose-500/35 text-rose-300 tabular-nums whitespace-nowrap" title="الزيارة السابقة (${escapeHtml(deltaInfo.previousDate || '')}): ${deltaInfo.previousScore}%">${label}</span>`;
+  }
+  const sameLabel = compact ? '= 0%' : '= 0% مطابق للزيارة السابقة';
+  return `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-bold bg-corp-850 border border-corp-700 text-slate-300 tabular-nums whitespace-nowrap" title="الزيارة السابقة (${escapeHtml(deltaInfo.previousDate || '')}): ${deltaInfo.previousScore}%">${sameLabel}</span>`;
+}
+
+/**
+ * مزامنة شريط سياق المعاينة ومؤشر التطوّر التاريخي في #view-preview
+ */
+export function syncPreviewContextBar() {
+  const branchEl = document.getElementById('preview-context-branch');
+  const dateEl = document.getElementById('preview-context-date');
+  const scoreEl = document.getElementById('preview-context-score');
+  const deltaEl = document.getElementById('preview-branch-progress-delta');
+
+  if (branchEl) branchEl.textContent = currentAudit.branchName || 'معرض غير محدد';
+  if (dateEl) dateEl.textContent = currentAudit.auditDate || '--';
+
+  const sectionsCount = Array.isArray(currentAudit.sections) ? currentAudit.sections.length : 0;
+  const readiness = sectionsCount > 0 ? calculateReadinessScore(currentAudit) : null;
+  if (scoreEl) {
+    if (readiness && Number.isFinite(Number(readiness.percent))) {
+      const pct = Math.round(Number(readiness.percent));
+      scoreEl.textContent = `الجاهزية ${pct}%`;
+      scoreEl.className = `inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-black border tabular-nums ${
+        pct >= 85
+          ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+          : pct >= 60
+          ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+          : 'bg-rose-500/15 border-rose-500/35 text-rose-300'
+      }`;
+    } else {
+      scoreEl.textContent = 'جاهزية —';
+      scoreEl.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-black bg-corp-950 border border-corp-700 text-slate-400 tabular-nums';
+    }
+  }
+
+  if (deltaEl) {
+    const deltaInfo = computeBranchProgressDelta(currentAudit, getArchivedAudits());
+    if (deltaInfo) {
+      deltaEl.classList.remove('hidden');
+      deltaEl.innerHTML = renderProgressDeltaBadgeHtml(deltaInfo, false);
+    } else {
+      deltaEl.classList.add('hidden');
+      deltaEl.innerHTML = '';
+    }
+  }
+}
+
+/**
+ * تحديث صندوق المعاينة الحية الفورية للهوية البصرية داخل التبويب 1 في #view-settings
+ */
+export function updateSettingsBrandingLivePreview(logoOverride = undefined) {
+  const saved = getBrandingSettings();
+  const nameInput = document.getElementById('settings-branding-company-name');
+  const subInput = document.getElementById('settings-branding-subtitle');
+  const discInput = document.getElementById('settings-branding-disclaimer');
+  const showCompCb = document.getElementById('settings-branding-show-compliance');
+
+  const companyName = (nameInput ? nameInput.value : saved.companyName || 'SAMX-VM').trim() || 'SAMX-VM';
+  const companySubtitle = (subInput ? subInput.value : saved.companySubtitle || 'العرض المرئي والتنسيق التجاري').trim() || 'العرض المرئي والتنسيق التجاري';
+  const disclaimer = (discInput ? discInput.value : saved.footerDisclaimer || '').trim() || 'تقرير تدقيق معتمد';
+  const showCompliance = showCompCb ? showCompCb.checked : (saved.showFooterCompliance !== false);
+
+  let effectiveLogo = saved.logoData || '';
+  if (logoOverride !== undefined) {
+    effectiveLogo = logoOverride || '';
+  } else if (typeof window !== 'undefined' && window.__samxSettingsTempLogo !== undefined) {
+    effectiveLogo = window.__samxSettingsTempLogo || '';
+  }
+  const safeLogo = safeImgSrc(effectiveLogo, '');
+
+  const pName = document.getElementById('settings-live-preview-name');
+  const pSub = document.getElementById('settings-live-preview-sub');
+  const pLogo = document.getElementById('settings-live-preview-logo');
+  const pDisc = document.getElementById('settings-live-preview-disclaimer');
+  const pFooter = document.getElementById('settings-live-preview-footer');
+  const currentLogoBox = document.getElementById('settings-branding-logo-current');
+  const removeBtn = document.getElementById('settings-branding-remove-logo-btn');
+
+  if (pName) pName.textContent = companyName;
+  if (pSub) pSub.textContent = companySubtitle;
+  if (pDisc) pDisc.textContent = disclaimer;
+  if (pFooter) pFooter.classList.toggle('hidden', !showCompliance);
+
+  if (pLogo) {
+    if (safeLogo) {
+      pLogo.innerHTML = `<img src="${escapeHtml(safeLogo)}" alt="${escapeHtml(companyName)}" class="max-h-9 max-w-[120px] w-auto object-contain" />`;
+    } else {
+      pLogo.innerHTML = `
+        <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900 text-amber-400 border border-slate-800">
+          <span class="w-5 h-5 rounded bg-amber-500 text-slate-950 font-black text-[9px] inline-flex items-center justify-center">SX</span>
+          <span class="font-black text-[10px] text-white">${escapeHtml(companyName)}</span>
+        </div>
+      `;
+    }
+  }
+
+  if (currentLogoBox) {
+    if (safeLogo) {
+      currentLogoBox.innerHTML = `
+        <div class="flex items-center gap-2.5">
+          <div class="w-12 h-12 rounded-xl bg-white p-1 border border-slate-300 flex items-center justify-center shrink-0">
+            <img src="${escapeHtml(safeLogo)}" alt="شعار" class="max-h-full max-w-full object-contain" />
+          </div>
+          <div class="min-w-0">
+            <span class="block text-xs font-bold text-emerald-300">تم تحميل الشعار المخصص</span>
+            <span class="block text-[10px] text-slate-400">اضغط "حفظ واعتماد الهوية البصرية" لتثبيته</span>
+          </div>
+        </div>
+      `;
+      if (removeBtn) removeBtn.classList.remove('hidden');
+    } else {
+      currentLogoBox.innerHTML = `
+        <div class="flex items-center gap-2.5 text-slate-400">
+          <span class="w-10 h-10 rounded-xl bg-corp-950 border border-corp-700 flex items-center justify-center text-xs font-black text-gold-400 shrink-0">SX</span>
+          <span class="text-xs">تُستخدم شارة SAMX-VM المحايدة حالياً (لا يوجد شعار مرفوع)</span>
+        </div>
+      `;
+      if (removeBtn) removeBtn.classList.add('hidden');
+    }
+  }
 }
 
 /**
@@ -3354,14 +3536,24 @@ export function fitMatrixToSinglePage() {
 
 // ==================== رسم وإدارة واجهة التصدير المجمع (Bulk Export UI Renderer) ====================
 
+export function syncBulkAuditCheckbox(sourceEl, auditId) {
+  if (!sourceEl) return;
+  const checked = Boolean(sourceEl.checked);
+  const mirrors = document.querySelectorAll(`[data-bulk-cb="${CSS.escape ? CSS.escape(String(auditId)) : String(auditId).replace(/"/g, '\\"')}"]`);
+  mirrors.forEach(cb => {
+    if (cb !== sourceEl) cb.checked = checked;
+  });
+  updateBulkExportSelectionCounter();
+}
+
 export function updateBulkExportSelectionCounter() {
   const container = document.getElementById('bulk-selected-counter');
   if (!container) return;
 
   const allAudits = getArchivedAudits();
   const checkedBoxes = document.querySelectorAll('.bulk-audit-checkbox:checked');
-  const selectedIds = Array.from(checkedBoxes).map(cb => cb.dataset.id);
-  const selectedAudits = allAudits.filter(a => selectedIds.includes(a.id));
+  const selectedIdsSet = new Set(Array.from(checkedBoxes).map(cb => cb.dataset.id));
+  const selectedAudits = allAudits.filter(a => selectedIdsSet.has(a.id));
 
   let totalSections = 0;
   let totalPhotos = 0;
@@ -3398,11 +3590,11 @@ export function updateBulkExportSelectionCounter() {
     `;
   } else {
     container.innerHTML = `
-      <span class="text-gold-400 font-bold">${selectedAudits.length} جولات محددة</span>
+      <span class="text-gold-400 font-bold tabular-nums">${selectedAudits.length} جولات محددة</span>
       <span class="text-slate-500">•</span>
-      <span class="text-slate-200">${totalSections} قسماً بالدورة</span>
+      <span class="text-slate-200 tabular-nums">${totalSections} قسماً بالدورة</span>
       <span class="text-slate-500">•</span>
-      <span class="text-emerald-400 font-semibold">${totalPhotos} صورة ميدانية</span>
+      <span class="text-emerald-400 font-semibold tabular-nums">${totalPhotos} صورة ميدانية</span>
     `;
   }
 }
@@ -3415,11 +3607,12 @@ export function renderBulkExportUI() {
   const searchInput = document.getElementById('bulk-search-input');
   if (!listContainer) return;
 
-  const activeUser = getActiveAuthSession() || { username: 'sam', role: 'admin' };
-  let allAudits = getArchivedAudits();
+  const activeUser = getActiveAuthSession() || (isOfflineDraftMode() ? getLocalOfflineDraftProfile() : { username: 'sam', role: 'admin' });
+  const rawAllAudits = getArchivedAudits();
+  let allAudits = rawAllAudits.slice();
 
-  // 1. عزل البيانات: إذا كان المستخدم أخصائياً، لا يرى إلا جولاته الخاصة
-  if (activeUser.role === 'specialist') {
+  // 1. عزل البيانات: إذا كان المستخدم أخصائياً مصادقاً، لا يرى إلا جولاته الخاصة
+  if (activeUser.role === 'specialist' && !activeUser.isOfflineLocalDraft) {
     if (specialistFilterContainer) specialistFilterContainer.style.display = 'none';
     const myUsername = (activeUser.username || '').toLowerCase();
     const myDisplayName = (activeUser.displayName || '').toLowerCase();
@@ -3429,8 +3622,10 @@ export function renderBulkExportUI() {
       const sName = (a.specialistName || '').toLowerCase();
       return oUser === myUsername || aName === myDisplayName || sName === myDisplayName;
     });
+  } else if (activeUser.isOfflineLocalDraft) {
+    if (specialistFilterContainer) specialistFilterContainer.style.display = 'none';
   } else {
-    // مدير النظام sam: إظهار فلتر الأخصائيين وتعبئته بالأسماء المتاحة
+    // مدير النظام: إظهار فلتر الأخصائيين وتعبئته بالأسماء المتاحة
     if (specialistFilterContainer) specialistFilterContainer.style.display = 'block';
     if (specialistFilter) {
       const currentSpecialist = specialistFilter.value || 'all';
@@ -3449,6 +3644,37 @@ export function renderBulkExportUI() {
       if (currentSpecialist && (specialistNames.has(currentSpecialist) || currentSpecialist === 'all')) {
         specialistFilter.value = currentSpecialist;
       }
+    }
+  }
+
+  // 1b. تحديث رادار المزامنة المعلّقة (Offline Sync Outbox)
+  const pendingAudits = getPendingSyncAudits(allAudits);
+  const pendingCount = pendingAudits.length;
+  const pendingCounterEl = document.getElementById('pending-sync-counter');
+  const pendingStatusEl = document.getElementById('pending-sync-status-text');
+  const syncPendingBtn = document.getElementById('btn-sync-pending-tours');
+  const tabPendingPill = document.getElementById('settings-tab-pending-pill');
+
+  if (pendingCounterEl) {
+    pendingCounterEl.textContent = `${pendingCount} معلّقة`;
+    pendingCounterEl.className = pendingCount > 0
+      ? 'px-2 py-0.5 rounded-lg text-[11px] font-black bg-amber-500/15 border border-amber-500/40 text-amber-300 tabular-nums'
+      : 'px-2 py-0.5 rounded-lg text-[11px] font-black bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 tabular-nums';
+  }
+  if (pendingStatusEl) {
+    pendingStatusEl.textContent = pendingCount > 0
+      ? `توجد ${pendingCount} جولة محفوظة محلياً فقط بانتظار المزامنة إلى سحابة Cloudflare D1/R2.`
+      : 'جميع الجولات المؤرشفة متزامنة مع سحابة Cloudflare D1/R2.';
+  }
+  if (syncPendingBtn) {
+    syncPendingBtn.disabled = pendingCount === 0;
+  }
+  if (tabPendingPill) {
+    if (pendingCount > 0) {
+      tabPendingPill.textContent = String(pendingCount);
+      tabPendingPill.classList.remove('hidden');
+    } else {
+      tabPendingPill.classList.add('hidden');
     }
   }
 
@@ -3475,7 +3701,7 @@ export function renderBulkExportUI() {
 
   // 3. تصفية القائمة حسب الشهر والأخصائي والبحث
   const filterMonth = monthFilter ? monthFilter.value : 'all';
-  const filterSpecialist = (specialistFilter && activeUser.role === 'admin') ? specialistFilter.value : 'all';
+  const filterSpecialist = (specialistFilter && activeUser.role === 'admin' && !activeUser.isOfflineLocalDraft) ? specialistFilter.value : 'all';
   const searchTerm = (searchInput ? searchInput.value : '').trim().toLowerCase();
 
   let filtered = allAudits.filter(aud => {
@@ -3506,7 +3732,7 @@ export function renderBulkExportUI() {
 
   if (allAudits.length === 0) {
     listContainer.innerHTML = `
-      <div class="py-12 px-4 text-center border-2 border-dashed border-corp-800 rounded-2xl bg-corp-950/60">
+      <div class="py-10 px-4 text-center border-2 border-dashed border-corp-800 rounded-2xl bg-corp-950/60">
         <div class="w-12 h-12 rounded-2xl bg-gold-500/10 text-gold-400 mx-auto flex items-center justify-center mb-3">
           <i data-lucide="archive" class="w-6 h-6"></i>
         </div>
@@ -3514,9 +3740,9 @@ export function renderBulkExportUI() {
         <p class="text-xs text-slate-400 max-w-md mx-auto mb-4 leading-relaxed">
           لا توجد جولات تدقيق محفوظة في الأرشيف حتى الآن. يمكنك حفظ مسودة الجولة الحالية بعد توثيقها أو استيراد ملفات JSON سابقة.
         </p>
-        <button type="button" onclick="archiveCurrentAuditToStorage()" class="inline-flex items-center gap-2 bg-gradient-to-r from-gold-500 to-amber-600 text-slate-950 font-bold text-xs px-4 py-2 rounded-xl shadow active:scale-95 transition cursor-pointer">
+        <button type="button" onclick="archiveCurrentAuditToStorage()" class="inline-flex items-center gap-2 bg-gradient-to-r from-gold-500 to-amber-600 text-slate-950 font-bold text-xs px-4 py-2.5 rounded-xl shadow active:scale-95 transition cursor-pointer">
           <i data-lucide="bookmark-plus" class="w-4 h-4"></i>
-          <span>حفظ مسودة الجولة الحالية في الأرشيف 💾</span>
+          <span>حفظ مسودة الجولة الحالية في الأرشيف</span>
         </button>
       </div>
     `;
@@ -3529,13 +3755,13 @@ export function renderBulkExportUI() {
 
   if (filtered.length === 0) {
     listContainer.innerHTML = `
-      <div class="py-12 px-4 text-center border-2 border-dashed border-corp-800 rounded-2xl bg-corp-950/60">
+      <div class="py-10 px-4 text-center border-2 border-dashed border-corp-800 rounded-2xl bg-corp-950/60">
         <div class="w-12 h-12 rounded-2xl bg-gold-500/10 text-gold-400 mx-auto flex items-center justify-center mb-3">
           <i data-lucide="folder-search" class="w-6 h-6"></i>
         </div>
         <h4 class="text-sm font-bold text-white mb-1">لا توجد جولات تدقيق مطابقة للبحث أو الفترة المحددة</h4>
-        <p class="text-xs text-slate-400 max-w-md mx-auto mb-4 leading-relaxed">
-          يمكنك تعديل كلمات البحث أو اختيار شهر آخر من القائمة المنسدلة أعلاه.
+        <p class="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
+          يمكنك تعديل كلمات البحث أو اختيار فترة أخرى من القائمة المنسدلة أعلاه.
         </p>
       </div>
     `;
@@ -3546,8 +3772,8 @@ export function renderBulkExportUI() {
     return;
   }
 
-  // 3. رسم عناصر القائمة
-  listContainer.innerHTML = filtered.map((aud, idx) => {
+  // إعداد بيانات الصفوف لمرة واحدة (تُستخدم لجدول الكمبيوتر وبطاقات الجوال)
+  const rowsData = filtered.map(aud => {
     const sections = aud.sections || [];
     const secCount = sections.length;
     let photoCount = 0;
@@ -3558,77 +3784,332 @@ export function renderBulkExportUI() {
     sections.forEach(s => {
       if (s.beforeImg) photoCount++;
       if (s.afterImg) photoCount++;
-      if (s.status === 'store_followup') followupCount++;
-      else if (s.status === 'management_action') actionCount++;
+      const sts = getSectionStatuses(s);
+      if (sts.includes('management_action')) actionCount++;
+      else if (sts.includes('store_followup')) followupCount++;
       else resolvedCount++;
     });
 
-    const jsAudId = encodeJsArg(aud.id);
-    const escAudId = escapeHtml(aud.id);
+    const readiness = calculateReadinessScore(aud);
+    const deltaInfo = computeBranchProgressDelta(aud, rawAllAudits);
+    const isSynced = aud.cloudSynced !== false;
 
-    return `
-      <div class="group p-3.5 bg-corp-950 hover:bg-corp-900/90 border border-corp-800 hover:border-gold-500/40 rounded-xl transition-all shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3" data-audit-row="${escAudId}">
-        
-        <!-- خانة الاختيار وبيانات الجولة الأساسية -->
-        <div class="flex items-start sm:items-center gap-3 min-w-0 flex-1">
-          <label class="cursor-pointer flex items-center pt-1 sm:pt-0 shrink-0">
-            <input type="checkbox" checked data-id="${escAudId}" onchange="updateBulkExportSelectionCounter()" class="bulk-audit-checkbox w-4 h-4 rounded text-gold-500 bg-corp-900 border-corp-700 focus:ring-gold-500 focus:ring-offset-corp-950 cursor-pointer">
-          </label>
+    return {
+      aud,
+      secCount,
+      photoCount,
+      resolvedCount,
+      followupCount,
+      actionCount,
+      readiness,
+      deltaInfo,
+      isSynced,
+      jsAudId: encodeJsArg(aud.id),
+      escAudId: escapeHtml(aud.id)
+    };
+  });
 
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-2 flex-wrap mb-1">
-              <span class="text-xs sm:text-sm font-black text-white hover:text-gold-400 transition">${escapeHtml(aud.branchName || 'معرض غير محدد')}</span>
-              <span class="text-[10px] text-amber-300 bg-amber-500/10 px-2.5 py-0.5 rounded-md border border-amber-500/30 flex items-center gap-1 font-mono font-bold">
-                <i data-lucide="calendar" class="w-3 h-3 text-gold-400"></i>
-                <span>${escapeHtml(aud.auditDate || 'تاريخ غير محدد')}</span>
-              </span>
+  // 4. عرض الكمبيوتر: جدول تنفيذي منظم (hidden lg:block) مع الخانات المعتمدة (.bulk-audit-checkbox)
+  const desktopTableHtml = `
+    <div class="hidden lg:block overflow-x-auto rounded-xl border border-corp-800 bg-corp-950">
+      <table class="w-full text-right border-collapse text-xs">
+        <thead>
+          <tr class="bg-corp-900 border-b border-corp-800 text-[11px] font-bold text-slate-400">
+            <th class="py-2.5 px-3 w-10 text-center">تحديد</th>
+            <th class="py-2.5 px-3">الفرع / المعرض</th>
+            <th class="py-2.5 px-3">التاريخ</th>
+            <th class="py-2.5 px-3">الأخصائي</th>
+            <th class="py-2.5 px-3">الجاهزية والتطوّر</th>
+            <th class="py-2.5 px-3">المزامنة</th>
+            <th class="py-2.5 px-3">الأقسام</th>
+            <th class="py-2.5 px-3 text-left">الإجراءات</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-corp-800/70">
+          ${rowsData.map(r => {
+            const syncBadge = r.isSynced
+              ? '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 whitespace-nowrap">متزامن سحابياً</span>'
+              : '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/15 border border-amber-500/35 text-amber-300 whitespace-nowrap">محلي فقط</span>';
+            const pct = (r.secCount > 0 && r.readiness && Number.isFinite(Number(r.readiness.percent))) ? Math.round(Number(r.readiness.percent)) : null;
+            const scoreBadge = pct !== null
+              ? `<span class="font-black tabular-nums ${pct >= 85 ? 'text-emerald-400' : pct >= 60 ? 'text-amber-400' : 'text-rose-400'}">${pct}%</span>`
+              : '<span class="text-slate-500">—</span>';
+            return `
+              <tr class="hover:bg-corp-900/70 transition-colors" data-audit-row="${r.escAudId}">
+                <td class="py-2.5 px-3 text-center">
+                  <input type="checkbox" checked data-id="${r.escAudId}" data-bulk-cb="${r.escAudId}" onchange="syncBulkAuditCheckbox(this, '${r.jsAudId}')" class="bulk-audit-checkbox w-4 h-4 rounded text-gold-500 bg-corp-900 border-corp-700 focus:ring-gold-500 cursor-pointer">
+                </td>
+                <td class="py-2.5 px-3 font-black text-white">${escapeHtml(r.aud.branchName || 'معرض غير محدد')}</td>
+                <td class="py-2.5 px-3 font-mono text-slate-300 tabular-nums whitespace-nowrap">${escapeHtml(r.aud.auditDate || '--')}</td>
+                <td class="py-2.5 px-3 text-slate-300">${escapeHtml(r.aud.auditorName || 'أخصائي الـ VM')}</td>
+                <td class="py-2.5 px-3">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    ${scoreBadge}
+                    ${renderProgressDeltaBadgeHtml(r.deltaInfo, true)}
+                  </div>
+                </td>
+                <td class="py-2.5 px-3">${syncBadge}</td>
+                <td class="py-2.5 px-3 whitespace-nowrap text-slate-300 tabular-nums">
+                  <span>${r.secCount} قسم</span>
+                  <span class="text-slate-600 mx-1">•</span>
+                  <span class="text-slate-400">${r.photoCount} صورة</span>
+                </td>
+                <td class="py-2.5 px-3">
+                  <div class="flex items-center justify-end gap-1">
+                    <button type="button" onclick="previewArchivedAudit('${r.jsAudId}')" class="px-2 py-1 bg-corp-850 hover:bg-corp-800 text-slate-200 rounded-lg text-[11px] font-bold border border-corp-700 transition cursor-pointer" title="معاينة التقرير">معاينة</button>
+                    <button type="button" onclick="loadArchivedAuditToEditor('${r.jsAudId}')" class="px-2 py-1 bg-corp-850 hover:bg-corp-800 text-amber-300 rounded-lg text-[11px] font-bold border border-amber-500/30 transition cursor-pointer" title="استعادة للتعديل">استعادة</button>
+                    <button type="button" onclick="downloadSingleArchivedAuditJson('${r.jsAudId}')" class="p-1.5 bg-corp-850 hover:bg-corp-800 text-slate-400 hover:text-sky-300 rounded-lg border border-corp-700 transition cursor-pointer" title="تحميل JSON"><i data-lucide="download" class="w-3.5 h-3.5"></i></button>
+                    <button type="button" onclick="confirmDeleteArchivedAudit('${r.jsAudId}')" class="p-1.5 bg-corp-850 hover:bg-rose-950/60 text-slate-400 hover:text-rose-400 rounded-lg border border-corp-700 transition cursor-pointer" title="حذف الجولة"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                  </div>
+                </td>
+              </tr>
+            `;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+
+  // 5. عرض الجوال والتابلت: بطاقات مضغوطة لمسية (lg:hidden) بخانات مرآة (.bulk-audit-checkbox-mirror)
+  const mobileCardsHtml = `
+    <div class="lg:hidden space-y-2.5">
+      ${rowsData.map(r => {
+        const syncBadge = r.isSynced
+          ? '<span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 whitespace-nowrap">متزامن سحابياً</span>'
+          : '<span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/15 border border-amber-500/35 text-amber-300 whitespace-nowrap">محلي فقط</span>';
+        const pct = (r.secCount > 0 && r.readiness && Number.isFinite(Number(r.readiness.percent))) ? Math.round(Number(r.readiness.percent)) : null;
+        const scoreBadge = pct !== null
+          ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-corp-900 border border-corp-700 tabular-nums ${pct >= 85 ? 'text-emerald-400' : pct >= 60 ? 'text-amber-400' : 'text-rose-400'}">جاهزية ${pct}%</span>`
+          : '';
+        return `
+          <div class="p-3.5 bg-corp-950 border border-corp-800 rounded-xl space-y-2.5 shadow-sm" data-audit-card="${r.escAudId}">
+            <div class="flex items-start justify-between gap-2.5">
+              <label class="flex items-start gap-2.5 min-w-0 flex-1 cursor-pointer">
+                <input type="checkbox" checked data-id="${r.escAudId}" data-bulk-cb="${r.escAudId}" onchange="syncBulkAuditCheckbox(this, '${r.jsAudId}')" class="bulk-audit-checkbox-mirror mt-0.5 w-4 h-4 rounded text-gold-500 bg-corp-900 border-corp-700 focus:ring-gold-500 cursor-pointer shrink-0">
+                <div class="min-w-0">
+                  <div class="text-sm font-black text-white truncate">${escapeHtml(r.aud.branchName || 'معرض غير محدد')}</div>
+                  <div class="text-[11px] text-slate-400 flex items-center gap-2 flex-wrap mt-0.5">
+                    <span class="font-mono text-amber-300 tabular-nums">${escapeHtml(r.aud.auditDate || '--')}</span>
+                    <span>•</span>
+                    <span class="truncate">${escapeHtml(r.aud.auditorName || 'أخصائي الـ VM')}</span>
+                  </div>
+                </div>
+              </label>
+              ${syncBadge}
             </div>
 
-            <div class="flex items-center gap-3 text-[11px] text-slate-400 flex-wrap">
-              <span class="flex items-center gap-1">
-                <i data-lucide="user" class="w-3 h-3 text-sky-400"></i>
-                <span class="text-slate-300">${escapeHtml(aud.auditorName || 'أخصائي الـ VM')}</span>
-              </span>
-              <span>•</span>
-              <span class="font-semibold text-slate-300">${secCount} أقسام</span>
-              <span>•</span>
-              <span>${photoCount} صور</span>
-              <span>•</span>
-              <span class="inline-flex items-center gap-1">
-                <span class="text-emerald-400 font-bold">✅ ${resolvedCount}</span>
-                ${followupCount > 0 ? `<span class="text-amber-400 font-bold">⏳ ${followupCount}</span>` : ''}
-                ${actionCount > 0 ? `<span class="text-rose-400 font-bold">⚠️ ${actionCount}</span>` : ''}
-              </span>
+            <div class="flex items-center gap-1.5 flex-wrap text-[11px]">
+              ${scoreBadge}
+              ${renderProgressDeltaBadgeHtml(r.deltaInfo, true)}
+              <span class="px-2 py-0.5 rounded-md bg-corp-900 border border-corp-800 text-slate-300 tabular-nums">${r.secCount} أقسام • ${r.photoCount} صور</span>
+            </div>
+
+            <div class="grid grid-cols-4 gap-1.5 pt-2 border-t border-corp-800/80">
+              <button type="button" onclick="previewArchivedAudit('${r.jsAudId}')" class="min-h-[40px] col-span-1 px-2 py-1.5 bg-corp-850 hover:bg-corp-800 text-slate-200 rounded-lg text-[11px] font-bold border border-corp-700 flex items-center justify-center gap-1 cursor-pointer">معاينة</button>
+              <button type="button" onclick="loadArchivedAuditToEditor('${r.jsAudId}')" class="min-h-[40px] col-span-1 px-2 py-1.5 bg-corp-850 hover:bg-corp-800 text-amber-300 rounded-lg text-[11px] font-bold border border-amber-500/30 flex items-center justify-center gap-1 cursor-pointer">استعادة</button>
+              <button type="button" onclick="downloadSingleArchivedAuditJson('${r.jsAudId}')" class="min-h-[40px] col-span-1 px-2 py-1.5 bg-corp-850 hover:bg-corp-800 text-sky-300 rounded-lg text-[11px] font-bold border border-corp-700 flex items-center justify-center cursor-pointer" title="JSON"><i data-lucide="download" class="w-4 h-4"></i></button>
+              <button type="button" onclick="confirmDeleteArchivedAudit('${r.jsAudId}')" class="min-h-[40px] col-span-1 px-2 py-1.5 bg-corp-850 hover:bg-rose-950/60 text-rose-400 rounded-lg text-[11px] font-bold border border-corp-700 flex items-center justify-center cursor-pointer" title="حذف"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
             </div>
           </div>
+        `;
+      }).join('')}
+    </div>
+  `;
+
+  listContainer.innerHTML = desktopTableHtml + mobileCardsHtml;
+
+  updateBulkExportSelectionCounter();
+  renderOpenActionsRadar();
+
+  if (window.lucide && typeof window.lucide.createIcons === 'function') {
+    try { window.lucide.createIcons(); } catch(e){}
+  }
+}
+
+/**
+ * رسم رادار المتابعات المفتوحة (Open Actions Radar) داخل تبويب الأرشيف بالإعدادات
+ */
+export function renderOpenActionsRadar() {
+  const listEl = document.getElementById('open-actions-radar-list');
+  const totalEl = document.getElementById('radar-total-count');
+  const followupEl = document.getElementById('radar-followup-count');
+  const mgmtEl = document.getElementById('radar-management-count');
+  const branchFilter = document.getElementById('radar-branch-filter');
+  const assigneeFilter = document.getElementById('radar-assignee-filter');
+  const statusFilter = document.getElementById('radar-status-filter');
+  if (!listEl) return;
+
+  const activeUser = getActiveAuthSession() || (isOfflineDraftMode() ? getLocalOfflineDraftProfile() : { username: 'sam', role: 'admin' });
+  let accessibleArchived = getArchivedAudits();
+  if (activeUser.role === 'specialist' && !activeUser.isOfflineLocalDraft) {
+    const myUsername = (activeUser.username || '').toLowerCase();
+    const myDisplayName = (activeUser.displayName || '').toLowerCase();
+    accessibleArchived = accessibleArchived.filter(a => {
+      const oUser = (a.ownerUsername || '').toLowerCase();
+      const aName = (a.auditorName || '').toLowerCase();
+      const sName = (a.specialistName || '').toLowerCase();
+      return oUser === myUsername || aName === myDisplayName || sName === myDisplayName;
+    });
+  }
+
+  const allOpen = extractOpenActions(currentAudit, accessibleArchived);
+
+  // تحديث الفلاتر مع الحفاظ على الاختيار الحالي
+  if (branchFilter) {
+    const curVal = branchFilter.value || 'all';
+    const branches = Array.from(new Set(allOpen.map(x => x.branchName).filter(Boolean)));
+    branchFilter.innerHTML = '<option value="all">جميع الفروع</option>' +
+      branches.map(b => `<option value="${escapeHtml(b)}" ${curVal === b ? 'selected' : ''}>${escapeHtml(b)}</option>`).join('');
+    if (curVal === 'all' || branches.includes(curVal)) branchFilter.value = curVal;
+  }
+
+  if (assigneeFilter) {
+    const curVal = assigneeFilter.value || 'all';
+    const assignees = Array.from(new Set(allOpen.map(x => x.assignee || 'غير محدد')));
+    assigneeFilter.innerHTML = '<option value="all">جميع جهات التكليف</option>' +
+      assignees.map(a => `<option value="${escapeHtml(a)}" ${curVal === a ? 'selected' : ''}>${escapeHtml(a)}</option>`).join('');
+    if (curVal === 'all' || assignees.includes(curVal)) assigneeFilter.value = curVal;
+  }
+
+  const selBranch = branchFilter ? branchFilter.value : 'all';
+  const selAssignee = assigneeFilter ? assigneeFilter.value : 'all';
+  const selStatus = statusFilter ? statusFilter.value : 'all';
+
+  const filtered = allOpen.filter(item => {
+    if (selBranch !== 'all' && item.branchName !== selBranch) return false;
+    if (selAssignee !== 'all' && (item.assignee || 'غير محدد') !== selAssignee) return false;
+    if (selStatus !== 'all' && !item.statuses.includes(selStatus)) return false;
+    return true;
+  });
+
+  const followupCount = filtered.filter(i => i.statuses.includes('store_followup')).length;
+  const mgmtCount = filtered.filter(i => i.statuses.includes('management_action')).length;
+
+  if (totalEl) totalEl.textContent = String(filtered.length);
+  if (followupEl) followupEl.textContent = String(followupCount);
+  if (mgmtEl) mgmtEl.textContent = String(mgmtCount);
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `
+      <div class="py-8 px-4 text-center rounded-xl border border-dashed border-corp-800 bg-corp-900/40">
+        <p class="text-xs font-bold text-emerald-400">لا توجد متابعات مفتوحة مطابقة حالياً</p>
+        <p class="text-[11px] text-slate-400 mt-1">جميع الأقسام ضمن الفلتر الحالي مغلقة أو مكتملة المعالجة.</p>
+      </div>
+    `;
+    return;
+  }
+
+  listEl.innerHTML = filtered.map(item => {
+    const isMgmt = item.statuses.includes('management_action');
+    const isFollow = item.statuses.includes('store_followup');
+    const jsSource = encodeJsArg(item.source);
+    const jsAuditId = encodeJsArg(item.auditId);
+    const jsSecId = encodeJsArg(item.sectionId);
+    const subChips = (item.subOptions || []).slice(0, 4).map(opt =>
+      `<span class="px-2 py-0.5 rounded bg-corp-900 border border-corp-700 text-[10px] text-slate-300">${escapeHtml(opt)}</span>`
+    ).join('');
+
+    return `
+      <div class="p-3.5 rounded-xl bg-corp-900/70 border ${isMgmt ? 'border-rose-500/35' : 'border-amber-500/35'} flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div class="min-w-0 flex-1 space-y-1.5">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-xs font-black text-white">${escapeHtml(item.branchName)}</span>
+            <span class="text-slate-600">•</span>
+            <span class="text-xs font-bold text-gold-400">${escapeHtml(item.sectionTitle)}</span>
+            <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${item.source === 'active' ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30' : 'bg-corp-850 text-slate-400 border border-corp-700'}">
+              ${item.source === 'active' ? 'الجولة النشطة' : 'الأرشيف'}
+            </span>
+            ${isFollow ? '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">متابعة الفرع</span>' : ''}
+            ${isMgmt ? '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30">صيانة / إدارة</span>' : ''}
+          </div>
+
+          <div class="flex items-center gap-3 flex-wrap text-[11px] text-slate-400">
+            <span>جهة التكليف: <strong class="text-slate-200">${escapeHtml(item.assignee || 'غير محدد')}</strong></span>
+            ${item.dueDate ? `<span>الموعد: <strong class="font-mono text-amber-300 tabular-nums">${escapeHtml(item.dueDate)}</strong></span>` : ''}
+            <span>تاريخ الزيارة: <strong class="font-mono text-slate-300 tabular-nums">${escapeHtml(item.auditDate || '--')}</strong></span>
+          </div>
+
+          ${subChips ? `<div class="flex items-center gap-1 flex-wrap">${subChips}</div>` : ''}
+          ${item.notes ? `<p class="text-[11px] text-slate-300 line-clamp-2 leading-relaxed">${escapeHtml(item.notes)}</p>` : ''}
         </div>
 
-        <!-- أزرار الإجراءات السريعة للجولة -->
-        <div class="flex items-center gap-1.5 shrink-0 justify-end border-t md:border-t-0 border-corp-800/80 pt-2 md:pt-0">
-          <button type="button" onclick="previewArchivedAudit('${jsAudId}')" class="px-2.5 py-1.5 bg-corp-850 hover:bg-corp-800 text-slate-300 hover:text-white rounded-lg text-xs font-semibold border border-corp-700/60 transition flex items-center gap-1 cursor-pointer" title="معاينة وطباعة تقرير هذه الجولة">
-            <i data-lucide="printer" class="w-3.5 h-3.5 text-gold-400"></i>
-            <span class="hidden sm:inline">معاينة</span>
-          </button>
-          <button type="button" onclick="loadArchivedAuditToEditor('${jsAudId}')" class="px-2.5 py-1.5 bg-corp-850 hover:bg-corp-800 text-amber-300 hover:text-amber-200 rounded-lg text-xs font-semibold border border-amber-500/30 transition flex items-center gap-1 cursor-pointer" title="استعادة الجولة للتعديل كمسودة نشطة">
-            <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
-            <span class="hidden sm:inline">استعادة</span>
-          </button>
-          <button type="button" onclick="downloadSingleArchivedAuditJson('${jsAudId}')" class="p-1.5 bg-corp-850 hover:bg-corp-800 text-slate-400 hover:text-sky-300 rounded-lg border border-corp-700/60 transition cursor-pointer" title="تحميل ملف JSON لهذه الجولة">
-            <i data-lucide="download" class="w-3.5 h-3.5"></i>
-          </button>
-          <button type="button" onclick="confirmDeleteArchivedAudit('${jsAudId}')" class="p-1.5 bg-corp-850 hover:bg-rose-950/60 text-slate-400 hover:text-rose-400 rounded-lg border border-corp-700/60 hover:border-rose-500/40 transition cursor-pointer" title="حذف الجولة من الأرشيف">
-            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+        <div class="flex items-center justify-end shrink-0">
+          <button type="button" onclick="openActionAuditTarget('${jsSource}', '${jsAuditId}', '${jsSecId}')" class="min-h-[38px] px-3 py-1.5 rounded-lg bg-corp-850 hover:bg-corp-800 border border-gold-500/35 text-gold-300 text-xs font-bold flex items-center gap-1.5 transition active:scale-95 cursor-pointer whitespace-nowrap">
+            <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
+            <span>فتح للمتابعة</span>
           </button>
         </div>
-
       </div>
     `;
   }).join('');
 
-  updateBulkExportSelectionCounter();
-
   if (window.lucide && typeof window.lucide.createIcons === 'function') {
     try { window.lucide.createIcons(); } catch(e){}
+  }
+}
+
+/**
+ * رسم محتوى التبويب الفرعي 3 في #view-settings (المعايير، الوسوم، جهات التكليف، والحالات الفرعية)
+ */
+export function renderSettingsStandardsPanel() {
+  const secCountEl = document.getElementById('settings-standards-sections-count');
+  const rulesCountEl = document.getElementById('settings-standards-rules-count');
+  const tagsListEl = document.getElementById('settings-quick-tags-list');
+  const assigneesListEl = document.getElementById('settings-quick-assignees-list');
+  const subOptSelect = document.getElementById('settings-subopt-status-select');
+  const subOptListEl = document.getElementById('settings-subopt-list');
+
+  const sections = getStoreSections();
+  const totalRules = sections.reduce((acc, secName) => {
+    const arr = getSectionStandards(secName);
+    return acc + (Array.isArray(arr) ? arr.length : 0);
+  }, 0);
+
+  if (secCountEl) secCountEl.textContent = `${sections.length} أقسام`;
+  if (rulesCountEl) rulesCountEl.textContent = `يحتوي الدليل حالياً على ${sections.length} قسماً معرفاً و${totalRules} معياراً فنياً معتمداً للتقييم الميداني.`;
+
+  if (tagsListEl) {
+    const tags = getQuickTags();
+    tagsListEl.innerHTML = tags.map(t => {
+      const jsTag = encodeJsArg(t);
+      return `
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-corp-900 border border-corp-700 text-xs text-slate-200 font-semibold">
+          <span>${escapeHtml(t)}</span>
+          <button type="button" onclick="removeQuickTagFromSettings('${jsTag}')" class="text-slate-400 hover:text-rose-400 font-black leading-none cursor-pointer" title="حذف الوسم">×</button>
+        </span>
+      `;
+    }).join('');
+  }
+
+  if (assigneesListEl) {
+    const assignees = getQuickAssignees();
+    assigneesListEl.innerHTML = assignees.map(a => {
+      const jsAssignee = encodeJsArg(a);
+      return `
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-corp-900 border border-corp-700 text-xs text-slate-200 font-semibold">
+          <span>${escapeHtml(a)}</span>
+          <button type="button" onclick="removeQuickAssigneeFromSettings('${jsAssignee}')" class="text-slate-400 hover:text-rose-400 font-black leading-none cursor-pointer" title="حذف جهة التكليف">×</button>
+        </span>
+      `;
+    }).join('');
+  }
+
+  if (subOptListEl) {
+    const statusKey = subOptSelect ? subOptSelect.value : 'resolved';
+    const subOptsMap = getStatusSubOptions();
+    const subOpts = Array.isArray(subOptsMap)
+      ? subOptsMap
+      : (Array.isArray(subOptsMap?.[statusKey]) ? subOptsMap[statusKey] : []);
+    const jsStatus = encodeJsArg(statusKey);
+    subOptListEl.innerHTML = subOpts.map(opt => {
+      const jsOpt = encodeJsArg(opt);
+      return `
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-corp-900 border border-corp-700 text-xs text-slate-200 font-semibold">
+          <span>${escapeHtml(opt)}</span>
+          <button type="button" onclick="removeStatusSubOptionFromSettings('${jsStatus}', '${jsOpt}')" class="text-slate-400 hover:text-rose-400 font-black leading-none cursor-pointer" title="حذف الحالة الفرعية">×</button>
+        </span>
+      `;
+    }).join('');
   }
 }
 
@@ -3787,73 +4268,133 @@ export async function renderTeamManagementUI() {
     countBadge.innerText = `${users.length} حسابات مسجلة`;
   }
 
-  // 3. رسم كروت المستخدمين بدون أي كلمات مرور أو أزرار كشف
-  membersListContainer.innerHTML = users.map(user => {
-    const isAdmin = user.role === 'admin';
-    const isSam = user.username === 'sam';
-    const branches = Array.isArray(user.assignedBranches) ? user.assignedBranches : ['*'];
-    const isAllBranches = branches.includes('*');
-    const jsUsername = encodeJsArg(user.username);
-
-    return `
-      <div class="bg-corp-950 p-4 rounded-xl border ${isAdmin ? 'border-amber-500/40 shadow-lg shadow-amber-500/5' : 'border-corp-800'} flex flex-col justify-between gap-3">
-        <div class="flex items-start justify-between gap-2">
-          <div class="flex items-center gap-2.5">
-            <div class="w-10 h-10 rounded-xl ${isAdmin ? 'bg-gradient-to-br from-amber-500/20 to-gold-500/10 text-amber-400 border border-amber-500/30' : 'bg-sky-500/10 text-sky-400 border border-sky-500/20'} flex items-center justify-center text-lg font-black shrink-0">
-              ${isAdmin ? '👑' : '👤'}
-            </div>
-            <div>
-              <div class="flex items-center gap-2">
-                <h4 class="text-xs md:text-sm font-black text-white">${escapeHtml(user.displayName || user.username)}</h4>
-                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${isAdmin ? 'bg-amber-400/10 text-amber-300 border border-amber-400/20' : 'bg-sky-400/10 text-sky-300 border border-sky-400/20'}">
-                  ${isAdmin ? 'مدير النظام' : 'أخصائي VM'}
-                </span>
-              </div>
-              <div class="flex items-center gap-2 mt-0.5 text-[11px] text-slate-400 font-mono">
-                <span>اسم الدخول: <strong class="text-slate-200">@${escapeHtml(user.username)}</strong></span>
-              </div>
-            </div>
-          </div>
-
-          <div class="flex items-center gap-1.5 bg-corp-900 border border-corp-800 px-2.5 py-1 rounded-lg text-[11px]">
-            <span class="text-emerald-300 font-bold">محمية ومشفرة 🔒</span>
-          </div>
-        </div>
-
-        <!-- الفروع المخصصة -->
-        <div class="space-y-1">
-          <span class="text-[10px] text-slate-500 font-bold">الفروع المخصصة للمعاينة:</span>
-          <div class="flex flex-wrap gap-1">
-            ${isAllBranches ? `
-              <span class="text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded-md">
-                كافة الفروع والمناطق (*)
-              </span>
-            ` : branches.length > 0 ? branches.map(b => `
-              <span class="text-[10px] font-semibold bg-corp-900 text-slate-300 border border-corp-750 px-2 py-0.5 rounded-md">
-                ${escapeHtml(b)}
-              </span>
-            `).join('') : `
-              <span class="text-[10px] text-rose-400 font-bold">لم تُحدد فروع بعد</span>
-            `}
-          </div>
-        </div>
-
-        <!-- إجراءات الأخصائي -->
-        <div class="flex items-center justify-end gap-2 pt-2 border-t border-corp-850">
-          <button type="button" onclick="editSpecialistUser('${jsUsername}')" class="px-2.5 py-1 text-xs font-bold text-amber-400 bg-amber-400/10 hover:bg-amber-400/20 border border-amber-400/30 rounded-lg transition active:scale-95 flex items-center gap-1 cursor-pointer">
-            <i data-lucide="edit-2" class="w-3 h-3"></i>
-            <span>تعديل</span>
-          </button>
-          ${isSam ? '' : `
-            <button type="button" onclick="deleteSpecialistUserPrompt('${jsUsername}')" class="px-2.5 py-1 text-xs font-bold text-rose-400 bg-rose-400/10 hover:bg-rose-400/20 border border-rose-400/30 rounded-lg transition active:scale-95 flex items-center gap-1 cursor-pointer">
-              <i data-lucide="trash-2" class="w-3 h-3"></i>
-              <span>حذف</span>
-            </button>
-          `}
-        </div>
+  // 3. فصل العرض: جدول تنفيذي للكمبيوتر (>= 1024px) وبطاقات لمسية مضغوطة للجوال (< 1024px) بدون أي كلمات مرور
+  if (!users || users.length === 0) {
+    membersListContainer.innerHTML = `
+      <div class="py-10 px-4 text-center rounded-xl border border-dashed border-corp-800 bg-corp-950/60 text-xs text-slate-400">
+        لا توجد حسابات مسجلة حالياً.
       </div>
     `;
-  }).join('');
+    return;
+  }
+
+  const desktopTeamTableHtml = `
+    <div class="hidden lg:block overflow-x-auto rounded-xl border border-corp-800 bg-corp-950">
+      <table class="w-full text-right border-collapse text-xs">
+        <thead>
+          <tr class="bg-corp-900 border-b border-corp-800 text-[11px] font-bold text-slate-400">
+            <th class="py-2.5 px-3.5">الاسم</th>
+            <th class="py-2.5 px-3.5">اسم المستخدم</th>
+            <th class="py-2.5 px-3.5">الدور</th>
+            <th class="py-2.5 px-3.5">الفروع المخصّصة</th>
+            <th class="py-2.5 px-3.5 text-left">الإجراءات</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-corp-800/70">
+          ${users.map(user => {
+            const isAdmin = user.role === 'admin';
+            const isSam = user.username === 'sam';
+            const branches = Array.isArray(user.assignedBranches) ? user.assignedBranches : ['*'];
+            const isAllBranches = branches.includes('*');
+            const jsUsername = encodeJsArg(user.username);
+
+            const branchBadgesHtml = isAllBranches
+              ? '<span class="inline-flex items-center text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded-md">كافة الفروع (*)</span>'
+              : branches.length > 0
+              ? branches.map(b => `<span class="inline-flex items-center text-[10px] font-semibold bg-corp-900 text-slate-300 border border-corp-700 px-2 py-0.5 rounded-md">${escapeHtml(b)}</span>`).join(' ')
+              : '<span class="text-[10px] text-rose-400 font-bold">غير محدد</span>';
+
+            return `
+              <tr class="hover:bg-corp-900/60 transition-colors">
+                <td class="py-3 px-3.5 font-black text-white whitespace-nowrap">${escapeHtml(user.displayName || user.username)}</td>
+                <td class="py-3 px-3.5 font-mono text-slate-300 whitespace-nowrap" dir="ltr">@${escapeHtml(user.username)}</td>
+                <td class="py-3 px-3.5 whitespace-nowrap">
+                  <span class="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded-md ${isAdmin ? 'bg-amber-400/15 text-amber-300 border border-amber-400/30' : 'bg-sky-400/15 text-sky-300 border border-sky-400/30'}">
+                    ${isAdmin ? 'مدير النظام' : 'أخصائي VM'}
+                  </span>
+                </td>
+                <td class="py-3 px-3.5">
+                  <div class="flex flex-wrap gap-1">${branchBadgesHtml}</div>
+                </td>
+                <td class="py-3 px-3.5">
+                  <div class="flex items-center justify-end gap-1.5">
+                    <button type="button" onclick="editSpecialistUser('${jsUsername}')" class="px-2.5 py-1.5 text-xs font-bold text-amber-400 bg-amber-400/10 hover:bg-amber-400/20 border border-amber-400/30 rounded-lg transition active:scale-95 inline-flex items-center gap-1 cursor-pointer">
+                      <i data-lucide="edit-2" class="w-3.5 h-3.5"></i>
+                      <span>تعديل</span>
+                    </button>
+                    ${isSam ? '' : `
+                      <button type="button" onclick="deleteSpecialistUserPrompt('${jsUsername}')" class="px-2.5 py-1.5 text-xs font-bold text-rose-400 bg-rose-400/10 hover:bg-rose-400/20 border border-rose-400/30 rounded-lg transition active:scale-95 inline-flex items-center gap-1 cursor-pointer">
+                        <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                        <span>حذف</span>
+                      </button>
+                    `}
+                  </div>
+                </td>
+              </tr>
+            `;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+
+  const mobileTeamCardsHtml = `
+    <div class="lg:hidden grid grid-cols-1 sm:grid-cols-2 gap-3">
+      ${users.map(user => {
+        const isAdmin = user.role === 'admin';
+        const isSam = user.username === 'sam';
+        const branches = Array.isArray(user.assignedBranches) ? user.assignedBranches : ['*'];
+        const isAllBranches = branches.includes('*');
+        const jsUsername = encodeJsArg(user.username);
+
+        return `
+          <div class="bg-corp-950 p-4 rounded-xl border ${isAdmin ? 'border-amber-500/40' : 'border-corp-800'} flex flex-col justify-between gap-3">
+            <div class="flex items-start justify-between gap-2 min-w-0">
+              <div class="min-w-0">
+                <h4 class="text-sm font-black text-white truncate">${escapeHtml(user.displayName || user.username)}</h4>
+                <div class="text-xs text-slate-400 font-mono mt-0.5 truncate">@${escapeHtml(user.username)}</div>
+              </div>
+              <span class="shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-md ${isAdmin ? 'bg-amber-400/15 text-amber-300 border border-amber-400/30' : 'bg-sky-400/15 text-sky-300 border border-sky-400/30'}">
+                ${isAdmin ? 'مدير النظام' : 'أخصائي VM'}
+              </span>
+            </div>
+
+            <div class="space-y-1">
+              <span class="text-[10px] text-slate-400 font-bold">الفروع المخصّصة:</span>
+              <div class="flex flex-wrap gap-1">
+                ${isAllBranches ? `
+                  <span class="text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded-md">
+                    كافة الفروع (*)
+                  </span>
+                ` : branches.length > 0 ? branches.map(b => `
+                  <span class="text-[10px] font-semibold bg-corp-900 text-slate-300 border border-corp-700 px-2 py-0.5 rounded-md">
+                    ${escapeHtml(b)}
+                  </span>
+                `).join('') : `
+                  <span class="text-[10px] text-rose-400 font-bold">لم تُحدد فروع بعد</span>
+                `}
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 pt-2 border-t border-corp-850">
+              <button type="button" onclick="editSpecialistUser('${jsUsername}')" class="flex-1 min-h-[44px] px-3 py-2 text-xs font-bold text-amber-400 bg-amber-400/10 hover:bg-amber-400/20 border border-amber-400/30 rounded-xl transition active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer">
+                <i data-lucide="edit-2" class="w-3.5 h-3.5"></i>
+                <span>تعديل</span>
+              </button>
+              ${isSam ? '' : `
+                <button type="button" onclick="deleteSpecialistUserPrompt('${jsUsername}')" class="flex-1 min-h-[44px] px-3 py-2 text-xs font-bold text-rose-400 bg-rose-400/10 hover:bg-rose-400/20 border border-rose-400/30 rounded-xl transition active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer">
+                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                  <span>حذف</span>
+                </button>
+              `}
+            </div>
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
+
+  membersListContainer.innerHTML = desktopTeamTableHtml + mobileTeamCardsHtml;
 
   if (window.lucide && typeof window.lucide.createIcons === 'function') {
     try { window.lucide.createIcons(); } catch(e){}
@@ -3885,8 +4426,14 @@ if (typeof window !== 'undefined') {
   window.renderQuickAssigneesList = renderQuickAssigneesList;
   window.syncBrandingUI = syncBrandingUI;
   window.updateBrandingLivePreview = updateBrandingLivePreview;
+  window.updateSettingsBrandingLivePreview = updateSettingsBrandingLivePreview;
+  window.renderProgressDeltaBadgeHtml = renderProgressDeltaBadgeHtml;
+  window.syncPreviewContextBar = syncPreviewContextBar;
+  window.syncBulkAuditCheckbox = syncBulkAuditCheckbox;
   window.updateBulkExportSelectionCounter = updateBulkExportSelectionCounter;
   window.renderBulkExportUI = renderBulkExportUI;
+  window.renderOpenActionsRadar = renderOpenActionsRadar;
+  window.renderSettingsStandardsPanel = renderSettingsStandardsPanel;
   window.renderTeamManagementUI = renderTeamManagementUI;
   window.openArchivedAuditPreview = openArchivedAuditPreview;
   window.closeArchivedAuditPreview = closeArchivedAuditPreview;

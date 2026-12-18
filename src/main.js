@@ -1,6 +1,6 @@
 /**
  * SAMX-VM Main Controller & Boot Layer
- * Version: 1.8.3
+ * Version: 1.8.4
  * Architecture: ES Modules Coordinator
  */
 
@@ -13,6 +13,10 @@ import {
   modalState,
   STATUS_MAP,
   calculateReadinessScore,
+  computeBranchProgressDelta,
+  extractOpenActions,
+  markArchivedAuditCloudSynced,
+  getPendingSyncAudits,
   loadMetadata,
   getBranches,
   getSpecialists,
@@ -67,6 +71,7 @@ import {
   STORAGE_KEY_USERS_REGISTRY
 } from './store.js';
 
+import { getStorageQuotaInfo } from './idb.js';
 import { optimizeImage } from './imageOptimizer.js';
 
 import {
@@ -82,7 +87,14 @@ import {
   authenticateWithDeviceBiometric,
   applyUserRolePermissions,
   syncUserHeaderUI,
-  getUsersRegistry
+  getUsersRegistry,
+  isOfflineDraftMode,
+  setServerUnreachable,
+  isServerUnreachable,
+  getLocalOfflineDraftProfile,
+  hasLocalOfflineDraft,
+  enterLocalOfflineDraftMode,
+  exitLocalOfflineDraftMode
 } from './auth.js';
 
 import {
@@ -92,6 +104,11 @@ import {
   syncQuickDisplays,
   syncBrandingUI,
   updateBrandingLivePreview,
+  updateSettingsBrandingLivePreview,
+  syncPreviewContextBar,
+  syncBulkAuditCheckbox,
+  renderOpenActionsRadar,
+  renderSettingsStandardsPanel,
   refreshMainSelects,
   refreshBranchesUI,
   refreshSpecialistsUI,
@@ -836,6 +853,116 @@ export function initRememberMe() {
   }
 }
 
+export function updateSplashConnectionBadge() {
+  const online = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+  const badge = document.getElementById('splash-conn-badge');
+  const dot = document.getElementById('splash-conn-dot');
+  const text = document.getElementById('splash-conn-text');
+  if (badge && dot && text) {
+    if (online) {
+      badge.className = 'inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-300 bg-emerald-950/50 px-2.5 py-1 rounded-lg border border-emerald-500/30';
+      dot.className = 'w-2 h-2 rounded-full bg-emerald-400 shrink-0';
+      text.textContent = 'متصل';
+    } else {
+      badge.className = 'inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-300 bg-amber-950/60 px-2.5 py-1 rounded-lg border border-amber-500/40';
+      dot.className = 'w-2 h-2 rounded-full bg-amber-400 shrink-0';
+      text.textContent = 'أوفلاين';
+    }
+  }
+
+  const bannerHint = document.getElementById('offline-banner-conn-hint');
+  if (bannerHint) {
+    bannerHint.textContent = online
+      ? 'تم رصد عودة الاتصال بالإنترنت. يمكنك تسجيل الدخول الآن لمزامنة جولاتك المحلية مع السحابة.'
+      : 'يُحفظ عملك وصورك محلياً في IndexedDB فقط دون جلسة سحابية. فور عودة الإنترنت يمكنك تسجيل الدخول لمزامنة الجولات.';
+  }
+}
+
+export async function refreshOfflineDraftButton() {
+  const box = document.getElementById('offline-draft-continuation-box');
+  if (!box) return false;
+
+  const hasToken = Boolean(getAuthToken());
+  const offlineOrUnreachable = (typeof navigator !== 'undefined' && navigator.onLine === false) || isServerUnreachable();
+  if (hasToken || !offlineOrUnreachable) {
+    box.classList.add('hidden');
+    return false;
+  }
+
+  const hasDraft = await hasLocalOfflineDraft();
+  if (hasDraft) {
+    box.classList.remove('hidden');
+    if (window.lucide && typeof window.lucide.createIcons === 'function') {
+      try { window.lucide.createIcons(); } catch (_) {}
+    }
+    return true;
+  }
+
+  box.classList.add('hidden');
+  return false;
+}
+
+export async function continueOfflineDraftMode() {
+  const hasDraft = await hasLocalOfflineDraft();
+  if (!hasDraft) {
+    showToast('لا توجد مسودة نشطة محفوظة محلياً للاستكمال أوفلاين', 'warning');
+    return;
+  }
+
+  const offlineProfile = enterLocalOfflineDraftMode();
+  applyUserRolePermissions(offlineProfile);
+  syncUserHeaderUI(null);
+
+  const banner = document.getElementById('offline-draft-banner');
+  if (banner) banner.classList.remove('hidden');
+  updateSplashConnectionBadge();
+
+  try { await loadAuditFromStorage(); } catch (_) {}
+  try { bindMetaInputs(); } catch (_) {}
+  try { syncBrandingUI(); } catch (_) {}
+  try { renderAuditCards(); } catch (_) {}
+  try { renderBulkExportUI(); } catch (_) {}
+
+  // التأكد من عدم فتح شاشة الفريق في الوضع المحلي
+  const teamView = document.getElementById('view-team');
+  if (teamView && !teamView.classList.contains('hidden')) {
+    switchTab('audit');
+  }
+
+  dismissSplashScreen();
+  showToast('تم فتح المسودة في الوضع المحلي المحدود (IndexedDB) — يمكنك استكمال التوثيق بدون إنترنت', 'info');
+}
+
+export function openLoginForSync() {
+  const splash = document.getElementById('samx-splash');
+  if (!splash) return;
+
+  if (splash._dismissTimer) {
+    clearTimeout(splash._dismissTimer);
+    splash._dismissTimer = null;
+  }
+
+  splash.style.display = 'flex';
+  splash.classList.remove('hide');
+  splash.classList.add('is-login-mode');
+  syncBrandingUI();
+  updateSplashConnectionBadge();
+  syncSplashPortalMode();
+  syncBiometricStatusUI();
+  initRememberMe();
+  refreshOfflineDraftButton();
+
+  const passInp = document.getElementById('login-password');
+  if (passInp) passInp.value = '';
+  const errorMsg = document.getElementById('login-error-msg');
+  if (errorMsg) errorMsg.classList.add('hidden');
+
+  setTimeout(() => {
+    const userInp = document.getElementById('login-username');
+    if (userInp) userInp.focus();
+  }, 120);
+}
+
 async function syncSplashPortalMode() {
   const loginCard = document.getElementById('login-portal-card');
   const bootstrapCard = document.getElementById('admin-bootstrap-card');
@@ -844,25 +971,38 @@ async function syncSplashPortalMode() {
   if (!loginCard) return;
 
   try {
-    const status = await samxApi.getBootstrapStatusCloud();
-    if (status && status.needsAdminSetup === true && bootstrapCard) {
-      if (passcodeWrap) {
-        if (status.requiresAdminPasscode) {
-          passcodeWrap.classList.remove('hidden');
-          if (passcodeInp) passcodeInp.required = true;
-        } else {
-          passcodeWrap.classList.add('hidden');
-          if (passcodeInp) passcodeInp.required = false;
-        }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setServerUnreachable(true);
+    } else {
+      const status = await samxApi.getBootstrapStatusCloud();
+      if (!status || status.success === false || status._networkError) {
+        setServerUnreachable(true);
+      } else {
+        setServerUnreachable(false);
       }
-      loginCard.classList.add('hidden');
-      bootstrapCard.classList.remove('hidden');
-      return;
+      if (status && status.needsAdminSetup === true && bootstrapCard) {
+        if (passcodeWrap) {
+          if (status.requiresAdminPasscode) {
+            passcodeWrap.classList.remove('hidden');
+            if (passcodeInp) passcodeInp.required = true;
+          } else {
+            passcodeWrap.classList.add('hidden');
+            if (passcodeInp) passcodeInp.required = false;
+          }
+        }
+        loginCard.classList.add('hidden');
+        bootstrapCard.classList.remove('hidden');
+        await refreshOfflineDraftButton();
+        return;
+      }
     }
-  } catch (e) {}
+  } catch (e) {
+    setServerUnreachable(true);
+  }
 
   if (bootstrapCard) bootstrapCard.classList.add('hidden');
   loginCard.classList.remove('hidden');
+  await refreshOfflineDraftButton();
 }
 
 async function syncPostAuthCloudMetadata() {
@@ -895,6 +1035,9 @@ export function initSplashScreen() {
     initLoginKeyboardAdaptation();
   } catch (e) {}
 
+  try { syncBrandingUI(); } catch (_) {}
+  try { updateSplashConnectionBadge(); } catch (_) {}
+
   if (splash._dismissTimer) {
     clearTimeout(splash._dismissTimer);
     splash._dismissTimer = null;
@@ -904,6 +1047,8 @@ export function initSplashScreen() {
 
   // الحالة 1: المستخدم مسجل دخوله بالفعل مسبقاً خلال هذه الجلسة
   if (session) {
+    const banner = document.getElementById('offline-draft-banner');
+    if (banner) banner.classList.add('hidden');
     applyUserRolePermissions(session);
     syncUserHeaderUI(session);
 
@@ -924,8 +1069,11 @@ export function initSplashScreen() {
     await bootstrapPromise;
     // المرحلة 2: التحول السلس في نفس الشاشة إلى بوابة تسجيل الدخول أو إعداد المدير الأول
     splash.classList.add('is-login-mode');
+    syncBrandingUI();
+    updateSplashConnectionBadge();
     syncBiometricStatusUI();
     initRememberMe();
+    await refreshOfflineDraftButton();
   }, 2000);
 }
 
@@ -959,6 +1107,8 @@ export function replaySplashScreen() {
 
   splash.style.display = 'flex';
   splash.classList.remove('hide', 'is-login-mode');
+  syncBrandingUI();
+  updateSplashConnectionBadge();
 
   const session = getActiveAuthSession();
   if (session) {
@@ -1027,7 +1177,10 @@ export async function handleAdminBootstrapSubmit() {
       activationCode: needsActivationCode ? activationCode : undefined
     });
     if (res && res.success && res.user && res.token) {
+      exitLocalOfflineDraftMode();
       activateAuthenticatedUser(res.user, res.token);
+      const banner = document.getElementById('offline-draft-banner');
+      if (banner) banner.classList.add('hidden');
       const loginCard = document.getElementById('login-portal-card');
       const bootstrapCard = document.getElementById('admin-bootstrap-card');
       if (bootstrapCard) bootstrapCard.classList.add('hidden');
@@ -1042,6 +1195,8 @@ export async function handleAdminBootstrapSubmit() {
       setErr(res?.error || res?.message || 'تعذر إنشاء حساب المدير الأول.');
     }
   } catch (err) {
+    setServerUnreachable(true);
+    await refreshOfflineDraftButton();
     setErr(err?.message || 'حدث خطأ أثناء تهيئة حساب المدير الأول.');
   } finally {
     if (submitBtn) submitBtn.disabled = false;
@@ -1060,6 +1215,10 @@ export async function handleLoginSubmit() {
   const authResult = await authenticateWithCredentials(username, password);
 
   if (authResult.success) {
+    exitLocalOfflineDraftMode();
+    const banner = document.getElementById('offline-draft-banner');
+    if (banner) banner.classList.add('hidden');
+
     try {
       const rememberCheckbox = document.getElementById('login-remember-me');
       if (rememberCheckbox && rememberCheckbox.checked) {
@@ -1078,9 +1237,13 @@ export async function handleLoginSubmit() {
     applyUserRolePermissions(authResult.user);
     syncUserHeaderUI(authResult.user);
     await syncPostAuthCloudMetadata();
+    renderBulkExportUI();
     showToast(`✅ مرحباً بك! تم تسجيل الدخول بنجاح (${authResult.user.displayName})`, 'success');
     dismissSplashScreen();
   } else {
+    if (authResult.networkError) {
+      await refreshOfflineDraftButton();
+    }
     if (errorMsg) {
       errorMsg.innerText = authResult.message || 'بيانات الدخول غير صحيحة، يرجى التأكد من اسم المستخدم وكلمة المرور';
       errorMsg.classList.remove('hidden');
@@ -1109,6 +1272,10 @@ export async function handleBiometricLogin() {
   const result = await authenticateWithDeviceBiometric();
 
   if (result.success) {
+    exitLocalOfflineDraftMode();
+    const banner = document.getElementById('offline-draft-banner');
+    if (banner) banner.classList.add('hidden');
+
     if (ring) {
       ring.style.borderColor = '#10b981';
       ring.style.boxShadow = '0 0 45px #10b981';
@@ -1116,6 +1283,7 @@ export async function handleBiometricLogin() {
     applyUserRolePermissions(result.user);
     syncUserHeaderUI(result.user);
     await syncPostAuthCloudMetadata();
+    renderBulkExportUI();
     showToast(`✅ مرحباً بك! تم التحقق من بصمة الجهاز بنجاح (${result.user.displayName})`, 'success');
     setTimeout(() => {
       dismissSplashScreen();
@@ -1130,6 +1298,7 @@ export async function handleBiometricLogin() {
       const userInp = document.getElementById('login-username');
       if (userInp) userInp.focus();
     } else {
+      await refreshOfflineDraftButton();
       showToast(result.message || 'فشل التحقق من البصمة البيومترية', 'error');
     }
   }
@@ -1159,10 +1328,14 @@ export async function promptRegisterBiometric() {
 }
 
 export function lockOrLogoutSession() {
-  if (!confirm('هل ترغب في قفل الشاشة وتسجيل الخروج؟')) return;
+  const wasOfflineDraft = isOfflineDraftMode();
+  if (!wasOfflineDraft && !confirm('هل ترغب في قفل الشاشة وتسجيل الخروج؟')) return;
 
   clearActiveAuthSession();
   syncUserHeaderUI(null);
+
+  const banner = document.getElementById('offline-draft-banner');
+  if (banner) banner.classList.add('hidden');
 
   hideModal('user-settings-modal');
 
@@ -1171,6 +1344,8 @@ export function lockOrLogoutSession() {
     splash.style.display = 'flex';
     splash.classList.remove('hide');
     splash.classList.add('is-login-mode');
+    syncBrandingUI();
+    updateSplashConnectionBadge();
     syncSplashPortalMode();
 
     const passInp = document.getElementById('login-password');
@@ -1180,6 +1355,7 @@ export function lockOrLogoutSession() {
 
     syncBiometricStatusUI();
     initRememberMe();
+    refreshOfflineDraftButton();
   }
 
   showToast('تم قفل الشاشة بنجاح. بيانات التدقيق محفوظة بأمان 🔒', 'info');
@@ -1188,6 +1364,11 @@ export function lockOrLogoutSession() {
 export function openUserSettingsModal() {
   const modal = document.getElementById('user-settings-modal');
   if (!modal) return;
+
+  if (isOfflineDraftMode()) {
+    openLoginForSync();
+    return;
+  }
 
   const session = getActiveAuthSession();
   if (!session) {
@@ -1298,12 +1479,14 @@ export async function bootApp() {
   try { autoMigrateActiveTourToArchive(); } catch(e) {}
   try { bindMetaInputs(); } catch(e) {}
   try { syncBrandingUI(); } catch(e) {}
+  try { initSettingsBrandingForm(); } catch(e) {}
   try { setupBrandingRealtimeListeners(); } catch(e) {}
   try { setupTextAutocorrectListeners(); } catch(e) {}
   try { renderAuditCards(); } catch(e) {}
   try { setupNetworkStatusListener(); } catch(e) {}
   try { initSpeechRecognition(); } catch(e) {}
   try { wireButtonListeners(); } catch(e) {}
+  try { initReportPreviewScaler(); } catch(e) {}
   try {
     if (window.lucide && typeof lucide.createIcons === 'function') {
       lucide.createIcons();
@@ -1312,6 +1495,8 @@ export async function bootApp() {
 
   try { populateSectionTypeSelect(); } catch(e) {}
   try { renderBulkExportUI(); } catch(e) {}
+  try { syncPreviewContextBar(); } catch(e) {}
+  try { await refreshOfflineDraftButton(); } catch(e) {}
 
   // 2. تحديث واجهات الاختيار والقوائم بعد اكتمال المزامنة السحابية
   try {
@@ -1326,6 +1511,9 @@ export async function bootApp() {
     if (session) {
       applyUserRolePermissions(session);
       syncUserHeaderUI(session);
+    } else if (isOfflineDraftMode()) {
+      applyUserRolePermissions(getLocalOfflineDraftProfile());
+      syncUserHeaderUI(null);
     }
 
     // 3. تفعيل وإعداد نمط التشغيل المستقل والتثبيت PWA
@@ -3947,6 +4135,14 @@ export function confirmProceedAnyway() {
 
 // التنقل بين التبويبات
 export function switchTab(tabId) {
+  if (tabId === 'team') {
+    const activeSession = getActiveAuthSession();
+    if (!activeSession || activeSession.role !== 'admin' || isOfflineDraftMode()) {
+      showToast('لوحة إدارة الفريق والفروع متاحة لمدير النظام فقط', 'warning');
+      return;
+    }
+  }
+
   if (tabId === 'preview' && !modalState.isBypassingValidation) {
     const passed = validateAuditQuality(() => {
       switchTab('preview');
@@ -3986,11 +4182,15 @@ export function switchTab(tabId) {
 
   if (tabId === 'preview') {
     renderPrintSections();
+    syncPreviewContextBar();
     toggleReportFooter();
     toggleReadinessScore();
     wireButtonListeners();
+    requestAnimationFrame(() => {
+      applyReportPreviewScale();
+    });
   } else if (tabId === 'settings') {
-    renderBulkExportUI();
+    switchSettingsSubTab(activeSettingsSubTab || 'branding');
   } else if (tabId === 'team') {
     if (typeof window.renderTeamManagementUI === 'function') {
       window.renderTeamManagementUI();
@@ -4279,11 +4479,156 @@ export async function uploadJsonToArchive(event) {
 export function toggleSelectAllArchivedAudits() {
   const selectAll = document.getElementById('bulk-select-all-checkbox');
   const isChecked = selectAll ? selectAll.checked : true;
-  const checkboxes = document.querySelectorAll('.bulk-audit-checkbox');
-  checkboxes.forEach(cb => {
+  document.querySelectorAll('.bulk-audit-checkbox, .bulk-audit-checkbox-mirror').forEach(cb => {
     cb.checked = isChecked;
   });
   updateBulkExportSelectionCounter();
+}
+
+export async function syncPendingOfflineTours() {
+  const pending = getPendingSyncAudits();
+  if (pending.length === 0) {
+    showToast('جميع الجولات المؤرشفة متزامنة سحابياً بالفعل ✅', 'success');
+    renderBulkExportUI();
+    return { synced: 0, failed: 0 };
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    showToast('لا يوجد اتصال بالإنترنت حالياً. يرجى المحاولة فور عودة الشبكة.', 'warning');
+    return { synced: 0, failed: pending.length };
+  }
+
+  if (!getAuthToken() || isOfflineDraftMode()) {
+    showToast('يلزم تسجيل الدخول أولاً لمزامنة الجولات المحلية مع السحابة', 'info');
+    openLoginForSync();
+    return { synced: 0, failed: pending.length };
+  }
+
+  const btn = document.getElementById('btn-sync-pending-tours');
+  const origHtml = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i><span>جارٍ المزامنة (${pending.length})...</span>`;
+    if (window.lucide && typeof window.lucide.createIcons === 'function') {
+      try { window.lucide.createIcons(); } catch (_) {}
+    }
+  }
+
+  let synced = 0;
+  let failed = 0;
+  try {
+    for (const tour of pending) {
+      try {
+        const res = await samxApi.saveTourCloud(tour);
+        if (res && res.success) {
+          markArchivedAuditCloudSynced(tour.id, true);
+          synced++;
+        } else {
+          failed++;
+        }
+      } catch (_) {
+        failed++;
+      }
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = origHtml;
+      if (window.lucide && typeof window.lucide.createIcons === 'function') {
+        try { window.lucide.createIcons(); } catch (_) {}
+      }
+    }
+  }
+
+  renderBulkExportUI();
+  if (synced > 0 && failed === 0) {
+    showToast(`✅ تمت مزامنة ${synced} جولة معلّقة بنجاح مع السحابة`, 'success');
+  } else if (synced > 0 && failed > 0) {
+    showToast(`تمت مزامنة ${synced} جولة وتعذّر رفع ${failed} جولات، يمكنك إعادة المحاولة لاحقاً`, 'warning');
+  } else {
+    showToast('تعذّرت مزامنة الجولات المعلّقة حالياً، تحقق من الاتصال أو الجلسة', 'error');
+  }
+  return { synced, failed };
+}
+
+export async function exportSelectedArchivedPptx() {
+  const checkedBoxes = Array.from(document.querySelectorAll('.bulk-audit-checkbox:checked'));
+  if (checkedBoxes.length === 0) {
+    showToast('يرجى تحديد جولة واحدة على الأقل لتصدير PowerPoint', 'warning');
+    return;
+  }
+
+  const auditsToExport = checkedBoxes
+    .map(cb => getArchivedAuditById(cb.dataset.id || cb.value))
+    .filter(Boolean);
+
+  if (auditsToExport.length === 0) {
+    showToast('تعذر العثور على بيانات الجولات المحددة في الأرشيف', 'error');
+    return;
+  }
+
+  const btn = document.getElementById('btn-export-bulk-pptx');
+  const origHtml = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i><span>جارٍ التوليد (${auditsToExport.length})...</span>`;
+    if (window.lucide && typeof window.lucide.createIcons === 'function') {
+      try { window.lucide.createIcons(); } catch (_) {}
+    }
+  }
+
+  const snapshot = JSON.parse(JSON.stringify(currentAudit));
+  try {
+    for (const targetAudit of auditsToExport) {
+      const cloned = JSON.parse(JSON.stringify(targetAudit));
+      Object.keys(currentAudit).forEach(k => { delete currentAudit[k]; });
+      Object.assign(currentAudit, cloned);
+      await exportAuditToPptxA4();
+    }
+    showToast(`✅ تم تصدير ${auditsToExport.length} عرض PowerPoint بنجاح`, 'success');
+  } catch (err) {
+    console.error('exportSelectedArchivedPptx error:', err);
+    showToast('تعذر تصدير بعض عروض PowerPoint المحددة', 'error');
+  } finally {
+    Object.keys(currentAudit).forEach(k => { delete currentAudit[k]; });
+    Object.assign(currentAudit, snapshot);
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = origHtml;
+      if (window.lucide && typeof window.lucide.createIcons === 'function') {
+        try { window.lucide.createIcons(); } catch (_) {}
+      }
+    }
+  }
+}
+
+export function openActionAuditTarget(source, auditId, sectionId) {
+  if (source === 'active' || (currentAudit && currentAudit.id === auditId)) {
+    switchTab('audit');
+    setTimeout(() => {
+      scrollToAuditSection(sectionId);
+    }, 140);
+    return;
+  }
+
+  const archived = getArchivedAuditById(auditId);
+  if (!archived) {
+    showToast('تعذر العثور على الجولة المطلوبة في الأرشيف', 'error');
+    return;
+  }
+
+  const cloned = JSON.parse(JSON.stringify(archived));
+  applyLoadedAuditData(cloned);
+  bindMetaInputs();
+  saveAuditToStorage();
+  flushAuditSaveToIDB();
+  renderAuditCards();
+  renderExecutiveMatrixPage();
+  switchTab('audit');
+  setTimeout(() => {
+    scrollToAuditSection(sectionId);
+  }, 180);
+  showToast(`تم فتح القسم المطلوب من جولة (${cloned.branchName || 'المعرض'}) لمتابعة الإغلاق`, 'info');
 }
 
 export function confirmDeleteArchivedAudit(id) {
@@ -4968,6 +5313,427 @@ export function setupTextAutocorrectListeners() {
 }
 
 
+// ==================== لوحة الإعدادات المستقلة بـ 4 تبويبات + قياس التقرير القياسي (Phase 4A v1.8.4) ====================
+let activeSettingsSubTab = 'branding';
+let reportPreviewScaleMode = 'fit'; // 'fit' | 'actual'
+let reportPreviewResizeObserver = null;
+
+export function switchSettingsSubTab(subTabId = 'branding') {
+  const validTabs = ['branding', 'archive', 'standards', 'storage'];
+  const target = validTabs.includes(subTabId) ? subTabId : 'branding';
+  activeSettingsSubTab = target;
+
+  validTabs.forEach((id) => {
+    const btn = document.getElementById(`settings-tab-btn-${id}`);
+    const panel = document.getElementById(`settings-panel-${id}`);
+    const isActive = id === target;
+    if (btn) {
+      btn.classList.toggle('is-active', isActive);
+      btn.setAttribute('aria-selected', String(isActive));
+    }
+    if (panel) {
+      panel.classList.toggle('hidden', !isActive);
+    }
+  });
+
+  if (target === 'branding') {
+    initSettingsBrandingForm();
+  } else if (target === 'archive') {
+    renderBulkExportUI();
+    renderOpenActionsRadar();
+  } else if (target === 'standards') {
+    renderSettingsStandardsPanel();
+  } else if (target === 'storage') {
+    refreshStorageQuotaMeter();
+  }
+
+  if (window.lucide && typeof window.lucide.createIcons === 'function') {
+    try { window.lucide.createIcons(); } catch (_) {}
+  }
+}
+
+export function initSettingsBrandingForm() {
+  const saved = getBrandingSettings();
+  const nameInp = document.getElementById('settings-branding-company-name');
+  const subInp = document.getElementById('settings-branding-subtitle');
+  const discInp = document.getElementById('settings-branding-disclaimer');
+  const showCompInp = document.getElementById('settings-branding-show-compliance');
+
+  if (nameInp) nameInp.value = saved.companyName || '';
+  if (subInp) subInp.value = saved.companySubtitle || '';
+  if (discInp) discInp.value = saved.footerDisclaimer || '';
+  if (showCompInp) showCompInp.checked = saved.showFooterCompliance !== false;
+
+  if (typeof window !== 'undefined') {
+    window.__samxSettingsTempLogo = saved.logoData || '';
+  }
+  updateSettingsBrandingLivePreview(saved.logoData || '');
+}
+
+export function handleSettingsBrandingLogoUpload(event) {
+  const file = event?.target?.files?.[0];
+  if (!file) return;
+
+  const allowedTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+  const fileNameLower = String(file.name || '').toLowerCase();
+  if (!allowedTypes.includes(file.type) || fileNameLower.endsWith('.svg')) {
+    showToast('يرجى اختيار ملف صورة نقطية صالح (PNG, JPEG, WebP, GIF) — لا يُسمح بملفات SVG', 'error');
+    if (event.target) event.target.value = '';
+    return;
+  }
+
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    const rawData = e.target.result;
+    const img = new Image();
+    img.onload = function() {
+      const maxDim = 800;
+      let w = img.width;
+      let h = img.height;
+      if (w > maxDim || h > maxDim) {
+        if (w > h) {
+          h = Math.round((h * maxDim) / w);
+          w = maxDim;
+        } else {
+          w = Math.round((w * maxDim) / h);
+          h = maxDim;
+        }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+      const optimizedData = canvas.toDataURL(file.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.9);
+      window.__samxSettingsTempLogo = optimizedData;
+      updateSettingsBrandingLivePreview(optimizedData);
+      showToast('تم تحميل الشعار وتحديث المعاينة الحية فوراً — اضغط حفظ لاعتماده', 'success');
+    };
+    img.onerror = function() {
+      const validated = safeImgSrc(rawData, '');
+      if (!validated) {
+        showToast('تعذر قراءة ملف الصورة المرفق أو الصيغة غير مدعومة', 'error');
+        return;
+      }
+      window.__samxSettingsTempLogo = validated;
+      updateSettingsBrandingLivePreview(validated);
+    };
+    img.src = rawData;
+  };
+  reader.readAsDataURL(file);
+}
+
+export function removeSettingsBrandingLogo() {
+  window.__samxSettingsTempLogo = '';
+  const inp = document.getElementById('settings-branding-logo-input');
+  if (inp) inp.value = '';
+  updateSettingsBrandingLivePreview('');
+  showToast('تمت إزالة الشعار من المعاينة — اضغط حفظ لتطبيق التغيير', 'info');
+}
+
+export function saveBrandingFromSettings() {
+  const nameInp = document.getElementById('settings-branding-company-name');
+  const subInp = document.getElementById('settings-branding-subtitle');
+  const discInp = document.getElementById('settings-branding-disclaimer');
+  const showCompInp = document.getElementById('settings-branding-show-compliance');
+
+  const companyName = (nameInp?.value || '').trim() || DEFAULT_BRANDING.companyName;
+  const companySubtitle = (subInp?.value || '').trim() || DEFAULT_BRANDING.companySubtitle;
+  const footerDisclaimer = (discInp?.value || '').trim() || DEFAULT_BRANDING.footerDisclaimer;
+  const showFooterCompliance = showCompInp ? showCompInp.checked : true;
+  const logoData = typeof window.__samxSettingsTempLogo === 'string'
+    ? window.__samxSettingsTempLogo
+    : (getBrandingSettings().logoData || '');
+
+  saveBrandingSettings({
+    companyName,
+    companySubtitle,
+    logoData,
+    footerDisclaimer,
+    showFooterCompliance
+  });
+
+  syncBrandingUI();
+  syncQuickDisplays();
+  renderPrintSections();
+  showToast('✅ تم حفظ الهوية البصرية وتطبيقها على التقرير وبوابة الدخول بنجاح!', 'success');
+}
+
+export function resetBrandingFromSettings() {
+  if (!confirm('هل ترغب في استعادة الهوية البصرية الافتراضية لـ SAMX-VM؟')) return;
+  resetBrandingSettings();
+  initSettingsBrandingForm();
+  syncBrandingUI();
+  syncQuickDisplays();
+  renderPrintSections();
+  showToast('تمت استعادة الهوية البصرية الافتراضية بنجاح', 'info');
+}
+
+export function addQuickTagFromSettings() {
+  const inp = document.getElementById('settings-new-tag-input');
+  const val = (inp?.value || '').trim();
+  if (!val) {
+    showToast('يرجى كتابة نص الوسم أولاً', 'warning');
+    return;
+  }
+  const ok = addQuickTag(val);
+  if (ok) {
+    if (inp) inp.value = '';
+    renderSettingsStandardsPanel();
+    renderQuickTagsList();
+    showToast(`تمت إضافة الوسم «${val}» بنجاح`, 'success');
+  } else {
+    showToast('هذا الوسم موجود بالفعل أو غير صالح', 'warning');
+  }
+}
+
+export function removeQuickTagFromSettings(tag) {
+  if (!tag) return;
+  deleteQuickTag(tag);
+  renderSettingsStandardsPanel();
+  renderQuickTagsList();
+  showToast('تم حذف الوسم بنجاح', 'info');
+}
+
+export function resetQuickTagsFromSettings() {
+  if (!confirm('استعادة قائمة الوسوم السريعة الافتراضية؟')) return;
+  resetQuickTags();
+  renderSettingsStandardsPanel();
+  renderQuickTagsList();
+  showToast('تمت استعادة الوسوم الافتراضية', 'info');
+}
+
+export function addQuickAssigneeFromSettings() {
+  const inp = document.getElementById('settings-new-assignee-input');
+  const val = (inp?.value || '').trim();
+  if (!val) {
+    showToast('يرجى كتابة اسم جهة التكليف أولاً', 'warning');
+    return;
+  }
+  const ok = addQuickAssignee(val);
+  if (ok) {
+    if (inp) inp.value = '';
+    renderSettingsStandardsPanel();
+    renderQuickAssigneesList();
+    showToast(`تمت إضافة جهة التكليف «${val}» بنجاح`, 'success');
+  } else {
+    showToast('جهة التكليف موجودة بالفعل أو غير صالحة', 'warning');
+  }
+}
+
+export function removeQuickAssigneeFromSettings(name) {
+  if (!name) return;
+  deleteQuickAssignee(name);
+  renderSettingsStandardsPanel();
+  renderQuickAssigneesList();
+  showToast('تم حذف جهة التكليف بنجاح', 'info');
+}
+
+export function resetQuickAssigneesFromSettings() {
+  if (!confirm('استعادة قائمة جهات التكليف الافتراضية؟')) return;
+  resetQuickAssignees();
+  renderSettingsStandardsPanel();
+  renderQuickAssigneesList();
+  showToast('تمت استعادة جهات التكليف الافتراضية', 'info');
+}
+
+export function addStatusSubOptionFromSettings() {
+  const statusSelect = document.getElementById('settings-subopt-status-select');
+  const inp = document.getElementById('settings-new-subopt-input');
+  const statusKey = statusSelect?.value || 'store_followup';
+  const val = (inp?.value || '').trim();
+  if (!val) {
+    showToast('يرجى كتابة نص الحالة الفرعية أولاً', 'warning');
+    return;
+  }
+  const ok = addStatusSubOption(statusKey, val);
+  if (ok) {
+    if (inp) inp.value = '';
+    renderSettingsStandardsPanel();
+    showToast(`تمت إضافة الحالة الفرعية «${val}» بنجاح`, 'success');
+  } else {
+    showToast('هذه الحالة الفرعية موجودة بالفعل', 'warning');
+  }
+}
+
+export function removeStatusSubOptionFromSettings(statusKey, optText) {
+  if (!statusKey || !optText) return;
+  deleteStatusSubOption(statusKey, optText);
+  renderSettingsStandardsPanel();
+  showToast('تم حذف الحالة الفرعية بنجاح', 'info');
+}
+
+function formatStorageBytes(bytes) {
+  const num = Number(bytes);
+  if (!Number.isFinite(num) || num < 0) return '—';
+  if (num < 1024 * 1024) return `${(num / 1024).toFixed(0)} KB`;
+  if (num < 1024 * 1024 * 1024) return `${(num / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(num / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+export async function refreshStorageQuotaMeter() {
+  const percentEl = document.getElementById('idb-quota-percent');
+  const barEl = document.getElementById('idb-quota-bar');
+  const usedEl = document.getElementById('idb-quota-used-text');
+  const availEl = document.getElementById('idb-quota-available-text');
+  const totalEl = document.getElementById('idb-quota-total-text');
+  const alertEl = document.getElementById('idb-quota-alert');
+  if (!percentEl || !barEl) return null;
+
+  const info = await getStorageQuotaInfo();
+  if (!info || !Number.isFinite(info.quotaBytes) || info.quotaBytes <= 0) {
+    percentEl.textContent = 'غير متاح';
+    percentEl.className = 'text-sm font-black text-slate-400 tabular-nums font-mono';
+    barEl.style.width = '0%';
+    if (usedEl) usedEl.textContent = '—';
+    if (availEl) availEl.textContent = '—';
+    if (totalEl) totalEl.textContent = '—';
+    if (alertEl) alertEl.classList.add('hidden');
+    return null;
+  }
+
+  const pct = Math.max(0, Math.min(100, Number(info.usagePercent) || 0));
+  const availBytes = Math.max(0, info.quotaBytes - info.usageBytes);
+
+  percentEl.textContent = `${pct.toFixed(1)}%`;
+  barEl.style.width = `${Math.max(pct, 1.5).toFixed(1)}%`;
+
+  if (usedEl) usedEl.textContent = formatStorageBytes(info.usageBytes);
+  if (availEl) availEl.textContent = formatStorageBytes(availBytes);
+  if (totalEl) totalEl.textContent = formatStorageBytes(info.quotaBytes);
+
+  if (pct >= 90) {
+    percentEl.className = 'text-sm font-black text-rose-400 tabular-nums font-mono';
+    barEl.className = 'h-full bg-rose-500 transition-all duration-300 rounded-full';
+    if (alertEl) {
+      alertEl.className = 'rounded-xl px-3.5 py-2.5 text-xs font-bold flex items-center gap-2 bg-rose-950/60 border border-rose-500/50 text-rose-200';
+      alertEl.innerHTML = `<i data-lucide="alert-octagon" class="w-4 h-4 text-rose-400 shrink-0"></i><span>تحذير حرج: استهلاك التخزين المحلي تجاوز 90%. يُنصح بتصدير نسخة JSON وحذف الجولات المتزامنة القديمة فوراً.</span>`;
+    }
+  } else if (pct >= 75) {
+    percentEl.className = 'text-sm font-black text-amber-400 tabular-nums font-mono';
+    barEl.className = 'h-full bg-amber-500 transition-all duration-300 rounded-full';
+    if (alertEl) {
+      alertEl.className = 'rounded-xl px-3.5 py-2.5 text-xs font-bold flex items-center gap-2 bg-amber-950/50 border border-amber-500/45 text-amber-200';
+      alertEl.innerHTML = `<i data-lucide="alert-triangle" class="w-4 h-4 text-amber-400 shrink-0"></i><span>تنبيه استباقي: استهلاك مساحة التخزين المحلي تجاوز 75%. يُفضل مزامنة الجولات المعلّقة وأخذ نسخة احتياطية قريباً.</span>`;
+    }
+  } else {
+    percentEl.className = 'text-sm font-black text-emerald-400 tabular-nums font-mono';
+    barEl.className = 'h-full bg-emerald-500 transition-all duration-300 rounded-full';
+    if (alertEl) {
+      alertEl.className = 'hidden rounded-xl px-3.5 py-2.5 text-xs font-bold flex items-center gap-2';
+      alertEl.innerHTML = '';
+    }
+  }
+
+  if (window.lucide && typeof window.lucide.createIcons === 'function') {
+    try { window.lucide.createIcons(); } catch (_) {}
+  }
+  return info;
+}
+
+// ==================== قياس ورقة التقرير القياسي (ResizeObserver + transform: scale) ====================
+export function applyReportPreviewScale() {
+  const viewport = document.getElementById('report-preview-viewport');
+  const stage = document.getElementById('report-preview-scale-stage');
+  const sheet = document.getElementById('print-sheet-wrapper');
+  const controls = document.getElementById('preview-scale-controls');
+  const toggleLabel = document.getElementById('preview-scale-toggle-label');
+  if (!viewport || !stage || !sheet) return;
+
+  const BASE_SHEET_WIDTH = 1123;
+  const availableWidth = viewport.clientWidth;
+  if (!availableWidth || availableWidth <= 0) return;
+
+  if (availableWidth >= BASE_SHEET_WIDTH) {
+    if (controls) controls.classList.add('hidden');
+    viewport.classList.remove('is-actual-size');
+    sheet.style.transform = '';
+    sheet.style.transformOrigin = '';
+    stage.style.width = `${BASE_SHEET_WIDTH}px`;
+    stage.style.height = '';
+    return;
+  }
+
+  if (controls) controls.classList.remove('hidden');
+
+  if (reportPreviewScaleMode === 'actual') {
+    viewport.classList.add('is-actual-size');
+    sheet.style.transform = 'none';
+    sheet.style.transformOrigin = 'top right';
+    stage.style.width = `${BASE_SHEET_WIDTH}px`;
+    stage.style.height = '';
+    if (toggleLabel) toggleLabel.textContent = 'ملاءمة للشاشة';
+    return;
+  }
+
+  // وضع الملاءمة القياسية (Fit-to-Screen)
+  viewport.classList.remove('is-actual-size');
+  const scale = Math.max(0.24, Math.min(1, availableWidth / BASE_SHEET_WIDTH));
+  sheet.style.transformOrigin = 'top right';
+  sheet.style.transform = `scale(${scale.toFixed(4)})`;
+  stage.style.width = `${Math.floor(availableWidth)}px`;
+
+  // حساب الارتفاع المصغّر بدقة لإزالة أي فراغ سفلي
+  const naturalHeight = sheet.offsetHeight || sheet.scrollHeight || 0;
+  stage.style.height = naturalHeight > 0 ? `${Math.ceil(naturalHeight * scale)}px` : '';
+
+  if (toggleLabel) toggleLabel.textContent = 'تكبير 100%';
+}
+
+export function setReportPreviewScaleMode(mode = 'fit') {
+  reportPreviewScaleMode = mode === 'actual' ? 'actual' : 'fit';
+  applyReportPreviewScale();
+}
+
+export function toggleReportPreviewScaleMode() {
+  reportPreviewScaleMode = reportPreviewScaleMode === 'fit' ? 'actual' : 'fit';
+  applyReportPreviewScale();
+}
+
+export function initReportPreviewScaler() {
+  const viewport = document.getElementById('report-preview-viewport');
+  const sheet = document.getElementById('print-sheet-wrapper');
+  if (!viewport || !sheet) return;
+
+  if (reportPreviewResizeObserver) {
+    try { reportPreviewResizeObserver.disconnect(); } catch (_) {}
+    reportPreviewResizeObserver = null;
+  }
+
+  if (typeof ResizeObserver !== 'undefined') {
+    let rafId = null;
+    reportPreviewResizeObserver = new ResizeObserver(() => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        applyReportPreviewScale();
+      });
+    });
+    reportPreviewResizeObserver.observe(viewport);
+    reportPreviewResizeObserver.observe(sheet);
+  }
+
+  if (!window.__samxPreviewScalerListenersBound) {
+    window.__samxPreviewScalerListenersBound = true;
+    window.addEventListener('resize', () => {
+      requestAnimationFrame(() => applyReportPreviewScale());
+    });
+    window.addEventListener('beforeprint', () => {
+      const stage = document.getElementById('report-preview-scale-stage');
+      const sheetEl = document.getElementById('print-sheet-wrapper');
+      if (sheetEl) sheetEl.style.transform = 'none';
+      if (stage) {
+        stage.style.width = '100%';
+        stage.style.height = 'auto';
+      }
+    });
+    window.addEventListener('afterprint', () => {
+      requestAnimationFrame(() => applyReportPreviewScale());
+    });
+  }
+
+  applyReportPreviewScale();
+}
+
 export function printReport() {
   if (!modalState.isBypassingValidation) {
     const passed = validateAuditQuality(() => {
@@ -4977,10 +5743,21 @@ export function printReport() {
   }
   syncBrandingUI();
   renderPrintSections();
+  syncPreviewContextBar();
   toggleReportFooter();
   toggleReadinessScore();
   relocatePrintFooterDisclaimer();
   fitMatrixToSinglePage();
+
+  // تعطيل مؤقت لتحجيم المعاينة قبل استدعاء الطباعة لضمان A4 landscape سليم 100%
+  const stage = document.getElementById('report-preview-scale-stage');
+  const sheet = document.getElementById('print-sheet-wrapper');
+  if (sheet) sheet.style.transform = 'none';
+  if (stage) {
+    stage.style.width = '100%';
+    stage.style.height = 'auto';
+  }
+
   const cleanBranch = (currentAudit.branchName || 'تقرير_VM').replace(/[/\\?%*:|"<>]/g, '_');
   const cleanDate = (currentAudit.auditDate || '').replace(/[/\\?%*:|"<>]/g, '_');
   const originalTitle = document.title;
@@ -4988,11 +5765,29 @@ export function printReport() {
   window.print();
   setTimeout(() => {
     document.title = originalTitle;
+    applyReportPreviewScale();
   }, 1000);
 }
 
 export async function exportPdfReport() {
   printReport();
+}
+
+export async function exportPdfReportDirect() {
+  if (!modalState.isBypassingValidation) {
+    const passed = validateAuditQuality(() => {
+      exportPdfReportDirect();
+    });
+    if (!passed) return;
+  }
+  syncBrandingUI();
+  renderPrintSections();
+  syncPreviewContextBar();
+  toggleReportFooter();
+  toggleReadinessScore();
+  relocatePrintFooterDisclaimer();
+  fitMatrixToSinglePage();
+  await exportAuditToPdf();
 }
 
 export async function exportPptxReport() {
@@ -5034,7 +5829,7 @@ export async function exportPptxA4Report() {
     if (!passed) return;
   }
 
-  const btn = document.getElementById('btn-export-pptx-a4');
+  const btn = document.getElementById('btn-preview-export-pptx') || document.getElementById('btn-export-pptx-a4');
   const originalHtml = btn ? btn.innerHTML : '';
   if (btn) {
     btn.disabled = true;
@@ -5115,6 +5910,14 @@ export function setupNetworkStatusListener() {
         : "absolute -bottom-0.5 -left-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 border-2 border-slate-950";
       mobileDot.title = online ? "متصل" : "أوفلاين";
     }
+
+    if (!online) {
+      setServerUnreachable(true);
+    } else {
+      setServerUnreachable(false);
+    }
+    updateSplashConnectionBadge();
+    refreshOfflineDraftButton();
   };
 
   window.addEventListener('online', updateNetBadge);
@@ -5488,6 +6291,10 @@ export async function checkForPWAUpdates(manual = false) {
   return foundUpdate;
 }
 
+export async function checkAppUpdatesManually() {
+  return checkForPWAUpdates(true);
+}
+
 export function initPWAInstallation() {
   try {
     // 1. تسجيل Service Worker مع updateViaCache: 'none' ومراقبة دورة حياة التحديث التلقائي الفوري
@@ -5848,6 +6655,40 @@ if (typeof window !== 'undefined') {
   window.setAuditStatusFilter = setAuditStatusFilter;
   window.scrollToAuditSection = scrollToAuditSection;
   window.quickCaptureSectionImage = quickCaptureSectionImage;
+  window.updateSplashConnectionBadge = updateSplashConnectionBadge;
+  window.refreshOfflineDraftButton = refreshOfflineDraftButton;
+  window.continueOfflineDraftMode = continueOfflineDraftMode;
+  window.openLoginForSync = openLoginForSync;
+  window.switchSettingsSubTab = switchSettingsSubTab;
+  window.initSettingsBrandingForm = initSettingsBrandingForm;
+  window.handleSettingsBrandingLogoUpload = handleSettingsBrandingLogoUpload;
+  window.removeSettingsBrandingLogo = removeSettingsBrandingLogo;
+  window.saveBrandingFromSettings = saveBrandingFromSettings;
+  window.resetBrandingFromSettings = resetBrandingFromSettings;
+  window.addQuickTagFromSettings = addQuickTagFromSettings;
+  window.removeQuickTagFromSettings = removeQuickTagFromSettings;
+  window.resetQuickTagsFromSettings = resetQuickTagsFromSettings;
+  window.addQuickAssigneeFromSettings = addQuickAssigneeFromSettings;
+  window.removeQuickAssigneeFromSettings = removeQuickAssigneeFromSettings;
+  window.resetQuickAssigneesFromSettings = resetQuickAssigneesFromSettings;
+  window.addStatusSubOptionFromSettings = addStatusSubOptionFromSettings;
+  window.removeStatusSubOptionFromSettings = removeStatusSubOptionFromSettings;
+  window.refreshStorageQuotaMeter = refreshStorageQuotaMeter;
+  window.syncPendingOfflineTours = syncPendingOfflineTours;
+  window.exportSelectedArchivedPptx = exportSelectedArchivedPptx;
+  window.openActionAuditTarget = openActionAuditTarget;
+  window.applyReportPreviewScale = applyReportPreviewScale;
+  window.setReportPreviewScaleMode = setReportPreviewScaleMode;
+  window.toggleReportPreviewScaleMode = toggleReportPreviewScaleMode;
+  window.initReportPreviewScaler = initReportPreviewScaler;
+  window.exportPdfReportDirect = exportPdfReportDirect;
+  window.checkAppUpdatesManually = checkAppUpdatesManually;
+  window.getAuthToken = getAuthToken;
+  window.isOfflineDraftMode = isOfflineDraftMode;
+  window.setServerUnreachable = setServerUnreachable;
+  window.exitLocalOfflineDraftMode = exitLocalOfflineDraftMode;
+  window.saveActiveAuthSession = saveActiveAuthSession;
+  window.clearActiveAuthSession = clearActiveAuthSession;
   window.bootApp = bootApp;
 }
 

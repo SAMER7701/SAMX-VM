@@ -1,11 +1,11 @@
 /**
  * SAMX-VM Enterprise Service Worker
- * Version: 1.8.3
- * Cache Version: samx-vm-v1.8.3
+ * Version: 1.8.4
+ * Cache Version: samx-vm-v1.8.4
  * Strategy: Network-First for HTML/Control files, Cache-First + SWR for hashed/static assets, instant SKIP_WAITING
  */
 
-const CACHE_NAME = 'samx-vm-v1.8.3';
+const CACHE_NAME = 'samx-vm-v1.8.4';
 
 const CORE_ASSETS = [
   './',

@@ -1,10 +1,10 @@
 /**
  * SAMX-VM Core Data & State Store
- * Version: 1.8.3
+ * Version: 1.8.4
  * Architecture: IndexedDB-First + Memory Cache + User-Scoped Offline Cache + R2 Cloud Sync
  */
 
-export const APP_VERSION = '1.8.3';
+export const APP_VERSION = '1.8.4';
 
 import { ALSHIAK_LOGO_BASE64 } from './logo.js';
 export { ALSHIAK_LOGO_BASE64 };
@@ -1610,6 +1610,7 @@ export function archiveCurrentAudit() {
     monthKey,
     monthName,
     savedAt: new Date().toISOString(),
+    cloudSynced: false,
     sections: JSON.parse(JSON.stringify(currentAudit.sections || [])),
     visitSummary: currentAudit.visitSummary || ''
   };
@@ -1646,7 +1647,16 @@ export function archiveCurrentAudit() {
   try {
     import('./api.js').then(api => {
       if (api && typeof api.saveTourCloud === 'function') {
-        api.saveTourCloud(auditCopy).catch(err => console.warn('[SAMX Cloud Sync] Auto tour offload error:', err));
+        api.saveTourCloud(auditCopy)
+          .then((res) => {
+            if (res && res.success) {
+              markArchivedAuditCloudSynced(auditCopy.id, true);
+              if (typeof window !== 'undefined' && typeof window.renderBulkExportUI === 'function') {
+                try { window.renderBulkExportUI(); } catch (_) {}
+              }
+            }
+          })
+          .catch(err => console.warn('[SAMX Cloud Sync] Auto tour offload error:', err));
       }
     }).catch(() => {});
   } catch (_) {}
@@ -1807,6 +1817,151 @@ export function getArchivedAuditById(id) {
   return list.find(a => a.id === id) || null;
 }
 
+/**
+ * تحديث حالة المزامنة السحابية لجولة مؤرشفة (في الذاكرة و IndexedDB)
+ */
+export function markArchivedAuditCloudSynced(auditId, synced = true) {
+  if (!auditId) return false;
+  const list = getArchivedAudits();
+  const idx = list.findIndex(a => a && a.id === auditId);
+  if (idx === -1) return false;
+  list[idx] = {
+    ...list[idx],
+    cloudSynced: Boolean(synced),
+    syncedAt: synced ? new Date().toISOString() : list[idx].syncedAt
+  };
+  saveArchivedAudits(list);
+  saveArchivedTourIDB(list[idx]).catch(() => {});
+  return true;
+}
+
+/**
+ * استخراج الجولات المؤرشفة غير المتزامنة سحابياً (Offline Sync Outbox)
+ */
+export function getPendingSyncAudits(auditsList = null) {
+  const list = Array.isArray(auditsList) ? auditsList : getArchivedAudits();
+  return list.filter(a => a && a.cloudSynced === false);
+}
+
+/**
+ * مؤشر التطوّر التاريخي بين الزيارات (دالة مساعدة نقية)
+ * تقارن مؤشر جاهزية الجولة الحالية بأحدث زيارة سابقة محفوظة لنفس الفرع
+ */
+export function computeBranchProgressDelta(audit, archivedList = null) {
+  if (!audit || typeof audit !== 'object') return null;
+  const branch = String(audit.branchName || '').trim();
+  if (!branch || branch === 'لم يتم تحديد الفرع' || branch === 'معرض غير محدد') return null;
+  if (!Array.isArray(audit.sections) || audit.sections.length === 0) return null;
+
+  const list = Array.isArray(archivedList) ? archivedList : getArchivedAudits();
+  if (!Array.isArray(list) || list.length === 0) return null;
+
+  const parseAuditTimestamp = (item) => {
+    const dateVal = item?.auditDate ? Date.parse(item.auditDate) : NaN;
+    const savedVal = item?.savedAt ? Date.parse(item.savedAt) : NaN;
+    if (!Number.isNaN(dateVal)) return dateVal;
+    if (!Number.isNaN(savedVal)) return savedVal;
+    return 0;
+  };
+
+  const currentTs = parseAuditTimestamp(audit);
+  const currentId = audit.id || null;
+
+  const sameBranchCandidates = list
+    .filter(item => {
+      if (!item || typeof item !== 'object') return false;
+      if (currentId && item.id === currentId) return false;
+      const itemBranch = String(item.branchName || '').trim();
+      if (itemBranch !== branch) return false;
+      if (!Array.isArray(item.sections) || item.sections.length === 0) return false;
+      const itemTs = parseAuditTimestamp(item);
+      if (currentTs > 0 && itemTs > currentTs) return false;
+      return true;
+    })
+    .sort((a, b) => {
+      const diff = parseAuditTimestamp(b) - parseAuditTimestamp(a);
+      if (diff !== 0) return diff;
+      const savedDiff = (Date.parse(b.savedAt || 0) || 0) - (Date.parse(a.savedAt || 0) || 0);
+      return savedDiff;
+    });
+
+  if (sameBranchCandidates.length === 0) return null;
+
+  const previousAudit = sameBranchCandidates[0];
+  const currentScoreObj = calculateReadinessScore(audit);
+  const previousScoreObj = calculateReadinessScore(previousAudit);
+  const currentScore = Number(currentScoreObj?.percent);
+  const previousScore = Number(previousScoreObj?.percent);
+  if (!Number.isFinite(currentScore) || !Number.isFinite(previousScore)) return null;
+
+  const delta = Math.round(currentScore - previousScore);
+  const direction = delta > 0 ? 'up' : (delta < 0 ? 'down' : 'same');
+
+  return {
+    delta,
+    currentScore: Math.round(currentScore),
+    previousScore: Math.round(previousScore),
+    previousDate: previousAudit.auditDate || '',
+    previousAuditId: previousAudit.id || '',
+    direction
+  };
+}
+
+/**
+ * رادار المتابعات المفتوحة (دالة مساعدة نقية)
+ * تستخرج جميع الأقسام ذات حالة store_followup أو management_action من الجولة النشطة والأرشيف
+ */
+export function extractOpenActions(activeAuditObj = null, archivedList = null) {
+  const results = [];
+  const seenAuditIds = new Set();
+
+  const collectFromAudit = (auditObj, source) => {
+    if (!auditObj || typeof auditObj !== 'object' || !Array.isArray(auditObj.sections)) return;
+    const aId = auditObj.id || `${source}_${auditObj.branchName || ''}_${auditObj.auditDate || ''}`;
+    if (seenAuditIds.has(aId)) return;
+    seenAuditIds.add(aId);
+
+    const branchName = String(auditObj.branchName || '').trim() || 'معرض غير محدد';
+    const auditDate = auditObj.auditDate || '';
+    const weekNumber = Number(auditObj.weekNumber) || 1;
+
+    auditObj.sections.forEach((sec) => {
+      if (!sec || typeof sec !== 'object') return;
+      const statuses = getSectionStatuses(sec);
+      const hasStoreFollowup = statuses.includes('store_followup');
+      const hasManagementAction = statuses.includes('management_action');
+      if (!hasStoreFollowup && !hasManagementAction) return;
+
+      const subOptions = Array.from(new Set([
+        ...(hasStoreFollowup ? getSectionSubOptions(sec, 'store_followup') : []),
+        ...(hasManagementAction ? getSectionSubOptions(sec, 'management_action') : [])
+      ]));
+      results.push({
+        source,
+        auditId: aId,
+        branchName,
+        auditDate,
+        weekNumber,
+        sectionId: sec.id || '',
+        sectionTitle: sec.title || 'قسم بدون عنوان',
+        statuses,
+        hasStoreFollowup,
+        hasManagementAction,
+        subOptions,
+        assignee: String(sec.assignee || '').trim() || 'غير محدد',
+        dueDate: sec.dueDate || '',
+        notes: String(sec.notes || '').trim()
+      });
+    });
+  };
+
+  collectFromAudit(activeAuditObj !== null ? activeAuditObj : currentAudit, 'active');
+  const archived = Array.isArray(archivedList) ? archivedList : getArchivedAudits();
+  archived.forEach((item) => collectFromAudit(item, 'archive'));
+
+  return results;
+}
+
 // تصدير الحالة لدوال النطاق العام (Global Scope Protection)
 if (typeof window !== 'undefined') {
   window.APP_VERSION = APP_VERSION;
@@ -1874,6 +2029,10 @@ if (typeof window !== 'undefined') {
   window.deleteArchivedAudit = deleteArchivedAudit;
   window.resetArchivedAuditsToDefault = resetArchivedAuditsToDefault;
   window.getArchivedAuditById = getArchivedAuditById;
+  window.markArchivedAuditCloudSynced = markArchivedAuditCloudSynced;
+  window.getPendingSyncAudits = getPendingSyncAudits;
+  window.computeBranchProgressDelta = computeBranchProgressDelta;
+  window.extractOpenActions = extractOpenActions;
   window.initStorageEngine = initStorageEngine;
   window.getStorageQuotaInfo = getStorageQuotaInfo;
   window.STORAGE_KEY_SAVED_TOURS = STORAGE_KEY_SAVED_TOURS;
