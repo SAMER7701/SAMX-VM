@@ -182,6 +182,9 @@
     #badge-total-items,
     #quick-audit-date,
     #input-date,
+    #mobile-readiness-pill,
+    #audit-status-filter-bar,
+    #desktop-sections-index,
     #print-header-date,
     #print-header-count,
     #print-header-readiness-score,
@@ -212,28 +215,214 @@
       border-color: var(--brand-accent);
     }
 
-    /* ربط الهيدر وشريط التنقل بالمتغيرات وخريطة الطبقات */
-    .samx-header {
+    /* ==================== الغلاف التكيّفي ثلاثي المقاسات (Adaptive 3-Tier RTL Shell - v1.8.1) ==================== */
+    .samx-app-shell {
+      display: flex;
+      min-height: 100vh;
+      width: 100%;
+      max-width: 100vw;
+      position: relative;
+    }
+
+    .samx-main-column {
+      flex: 1 1 0%;
+      min-width: 0;
+      max-width: 100%;
+      display: flex;
+      flex-direction: column;
+    }
+
+    #desktop-sidebar {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      max-height: 100vh;
+      width: 256px;
+      background-color: var(--surface-card);
+      border-inline-end: 1px solid var(--border-subtle);
+      z-index: var(--z-sticky);
+      transition: width 0.2s ease, background-color 0.2s ease, border-color 0.2s ease;
+      overflow-x: hidden;
+    }
+
+    /* وضع شريط الأيقونات التلقائي للأجهزة اللوحية (Tablet Navigation Rail: 768px - 1023px) */
+    @media (min-width: 768px) and (max-width: 1023.98px) {
+      #desktop-sidebar {
+        width: 72px;
+      }
+      #desktop-sidebar .samx-sidebar-label,
+      #desktop-sidebar .samx-sidebar-brand-text,
+      #desktop-sidebar .samx-sidebar-status-text,
+      #desktop-sidebar .samx-sidebar-collapse-btn {
+        display: none !important;
+      }
+      #desktop-sidebar .samx-sidebar-brand-row,
+      #desktop-sidebar .samx-sidebar-nav-btn,
+      #desktop-sidebar .samx-sidebar-status-capsule {
+        justify-content: center;
+        padding-inline: 0;
+      }
+    }
+
+    /* وضع الطي الاختياري لسطح المكتب (>= 1024px) */
+    @media (min-width: 1024px) {
+      #desktop-sidebar.is-collapsed {
+        width: 72px;
+      }
+      #desktop-sidebar.is-collapsed .samx-sidebar-label,
+      #desktop-sidebar.is-collapsed .samx-sidebar-brand-text,
+      #desktop-sidebar.is-collapsed .samx-sidebar-status-text {
+        display: none !important;
+      }
+      #desktop-sidebar.is-collapsed .samx-sidebar-brand-row {
+        flex-direction: column;
+        gap: 0.5rem;
+        justify-content: center;
+        padding-inline: 0.5rem;
+      }
+      #desktop-sidebar.is-collapsed .samx-sidebar-nav-btn,
+      #desktop-sidebar.is-collapsed .samx-sidebar-status-capsule {
+        justify-content: center;
+        padding-inline: 0;
+      }
+      #desktop-sidebar.is-collapsed .samx-sidebar-collapse-icon {
+        transform: rotate(180deg);
+      }
+    }
+
+    .samx-sidebar-nav-btn {
+      width: 100%;
+      min-height: var(--touch-min);
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      padding-inline: 0.875rem;
+      padding-block: 0.625rem;
+      border-radius: 0.875rem;
+      border: 1px solid transparent;
+      font-size: 0.8125rem;
+      font-weight: 700;
+      color: var(--text-secondary);
+      background-color: transparent;
+      transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+      cursor: pointer;
+      text-align: start;
+    }
+    .samx-sidebar-nav-btn:hover {
+      background-color: var(--surface-elevated);
+      color: var(--text-primary);
+    }
+    .samx-sidebar-nav-btn.is-active {
+      background-color: var(--brand-accent-soft);
+      color: var(--brand-accent);
+      border-color: rgba(245, 158, 11, 0.35);
+    }
+    html.light .samx-sidebar-nav-btn.is-active {
+      border-color: rgba(180, 83, 9, 0.32);
+    }
+
+    /* ربط الشريط العلوي وشريط التنقل بالمتغيرات وخريطة الطبقات */
+    .samx-header,
+    .samx-topbar {
       background-color: var(--surface-card);
       border-bottom-color: var(--border-subtle);
       z-index: var(--z-sticky);
       padding-block-start: var(--safe-top);
     }
-    #mobile-tour-context-bar,
-    .samx-desktop-subnav {
-      background-color: var(--surface-elevated);
-      border-top-color: var(--border-subtle);
-    }
     .samx-bottom-nav {
       background-color: var(--surface-card);
       border-top-color: var(--border-subtle);
       z-index: var(--z-nav);
-      padding-block-end: calc(0.375rem + var(--safe-bottom));
+      padding-block-end: calc(6px + var(--safe-bottom));
       inset-inline: 0;
     }
     #inline-management-drawer {
       position: relative;
       z-index: var(--z-dropdown);
+    }
+
+    /* شريط الفلترة السريع وفهرس الأقسام الثابت وصندوق الالتقاط المباشر */
+    #audit-status-filter-bar {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      overflow-x: auto;
+      padding-block: 0.25rem;
+      scrollbar-width: none;
+    }
+    #audit-status-filter-bar::-webkit-scrollbar {
+      display: none;
+    }
+    .samx-filter-pill {
+      min-height: 38px;
+      padding-inline: 0.875rem;
+      padding-block: 0.375rem;
+      border-radius: 9999px;
+      border: 1px solid var(--border-subtle);
+      background-color: var(--surface-card);
+      color: var(--text-secondary);
+      font-size: 0.75rem;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.375rem;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+    }
+    .samx-filter-pill:hover {
+      background-color: var(--surface-elevated);
+      color: var(--text-primary);
+    }
+    .samx-filter-pill.is-active {
+      background-color: var(--brand-accent-soft);
+      color: var(--brand-accent);
+      border-color: var(--brand-accent);
+    }
+    .samx-filter-pill[data-filter="resolved"].is-active {
+      background-color: rgba(16, 185, 129, 0.16);
+      color: var(--status-resolved);
+      border-color: var(--status-resolved);
+    }
+    .samx-filter-pill[data-filter="store_followup"].is-active {
+      background-color: rgba(245, 158, 11, 0.16);
+      color: var(--status-followup);
+      border-color: var(--status-followup);
+    }
+    .samx-filter-pill[data-filter="management_action"].is-active {
+      background-color: rgba(244, 63, 94, 0.16);
+      color: var(--status-action);
+      border-color: var(--status-action);
+    }
+
+    #desktop-sections-index {
+      position: sticky;
+      top: 72px;
+      max-height: calc(100vh - 92px);
+      background-color: var(--surface-card);
+      border-color: var(--border-subtle);
+    }
+
+    .samx-quick-capture-box {
+      border: 2px dashed var(--border-strong);
+      background-color: var(--surface-elevated);
+      color: var(--text-secondary);
+      transition: border-color 0.2s ease, background-color 0.2s ease, color 0.2s ease;
+    }
+    .samx-quick-capture-box:hover {
+      border-color: var(--brand-accent);
+      background-color: var(--brand-accent-soft);
+      color: var(--text-primary);
+    }
+
+    @keyframes samxCardHighlight {
+      0% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.55); }
+      70% { box-shadow: 0 0 0 10px rgba(245, 158, 11, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0); }
+    }
+    .samx-card-pulse {
+      animation: samxCardHighlight 0.9s ease-out;
+      border-color: var(--brand-accent) !important;
     }
 
     /* دعم الوضع الفاتح الكامل على البطاقات والنوافذ والمدخلات دون المساس بالتقرير المطبوع أو شاشة الترحيب */
@@ -242,49 +431,46 @@
       color: var(--text-primary) !important;
     }
     html.light .samx-header,
+    html.light .samx-topbar,
+    html.light #desktop-sidebar,
     html.light .samx-bottom-nav {
       background-color: var(--surface-card) !important;
       border-color: var(--border-subtle) !important;
       box-shadow: 0 4px 20px -4px rgba(15, 23, 42, 0.08);
     }
-    html.light #mobile-tour-context-bar,
-    html.light .samx-desktop-subnav {
-      background-color: var(--surface-elevated) !important;
-      border-color: var(--border-subtle) !important;
-    }
-    html.light :is(main, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.bg-corp-900, .bg-corp-900\/95, .bg-corp-900\/70, .bg-corp-900\/60, .bg-corp-900\/50, .bg-corp-900\/40, .from-corp-900) {
+    html.light :is(aside, main, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.bg-corp-900, .bg-corp-900\/95, .bg-corp-900\/70, .bg-corp-900\/60, .bg-corp-900\/50, .bg-corp-900\/40, .from-corp-900) {
       background-color: var(--surface-card) !important;
       background-image: none !important;
     }
-    html.light :is(main, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.bg-corp-950, .bg-corp-950\/95, .bg-corp-950\/90, .bg-corp-950\/80, .bg-corp-950\/70, .bg-corp-950\/60, .bg-corp-950\/40, .bg-corp-850, .bg-corp-850\/80, .bg-slate-900\/60, .from-corp-950) {
+    html.light :is(aside, main, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.bg-corp-950, .bg-corp-950\/95, .bg-corp-950\/90, .bg-corp-950\/80, .bg-corp-950\/70, .bg-corp-950\/60, .bg-corp-950\/40, .bg-corp-850, .bg-corp-850\/80, .bg-slate-900\/60, .from-corp-950) {
       background-color: var(--surface-elevated) !important;
       background-image: none !important;
     }
-    html.light :is(main, header, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.bg-corp-800, .bg-corp-850):not(.samx-preserve-dark) {
+    html.light :is(aside, main, header, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.bg-corp-800, .bg-corp-850):not(.samx-preserve-dark) {
       background-color: var(--surface-subtle) !important;
     }
-    html.light :is(header, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.border-corp-800, .border-corp-850, .border-corp-700, .border-corp-800\/80, .border-corp-700\/60, .divide-corp-800, .divide-corp-800\/60) {
+    html.light :is(header, aside, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.border-corp-800, .border-corp-850, .border-corp-700, .border-corp-800\/80, .border-corp-700\/60, .divide-corp-800, .divide-corp-800\/60) {
       border-color: var(--border-subtle) !important;
     }
-    html.light :is(header, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.text-white, .text-slate-100):not(#print-sheet-wrapper *):not(.samx-paper-preview *):not(.samx-preserve-white):not([class*="from-emerald-"]):not([class*="from-teal-"]):not([class*="from-sky-"]):not([class*="from-indigo-"]):not([class*="bg-rose-600"]):not([class*="bg-emerald-600"]):not([class*="bg-sky-600"]):not([class*="bg-indigo-600"]) {
+    html.light :is(header, aside, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.text-white, .text-slate-100):not(#print-sheet-wrapper *):not(.samx-paper-preview *):not(.samx-preserve-white):not([class*="from-emerald-"]):not([class*="from-teal-"]):not([class*="from-sky-"]):not([class*="from-indigo-"]):not([class*="bg-rose-600"]):not([class*="bg-emerald-600"]):not([class*="bg-sky-600"]):not([class*="bg-indigo-600"]) {
       color: var(--text-primary) !important;
     }
-    html.light :is(header, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.text-slate-200, .text-slate-300):not(#print-sheet-wrapper *):not(.samx-paper-preview *):not(.samx-preserve-white) {
+    html.light :is(header, aside, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.text-slate-200, .text-slate-300):not(#print-sheet-wrapper *):not(.samx-paper-preview *):not(.samx-preserve-white) {
       color: var(--text-secondary) !important;
     }
-    html.light :is(header, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.text-slate-400, .text-slate-500):not(#print-sheet-wrapper *):not(.samx-paper-preview *) {
+    html.light :is(header, aside, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.text-slate-400, .text-slate-500):not(#print-sheet-wrapper *):not(.samx-paper-preview *) {
       color: var(--text-muted) !important;
     }
-    html.light :is(header, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.text-gold-400, .text-gold-300, .text-amber-400, .text-amber-300):not(#print-sheet-wrapper *):not(.samx-paper-preview *):not(.samx-preserve-dark *):not([class*="from-sky-"]):not([class*="from-indigo-"]) {
+    html.light :is(header, aside, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.text-gold-400, .text-gold-300, .text-amber-400, .text-amber-300):not(#print-sheet-wrapper *):not(.samx-paper-preview *):not(.samx-preserve-dark *):not([class*="from-sky-"]):not([class*="from-indigo-"]) {
       color: var(--brand-accent) !important;
     }
-    html.light :is(header, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.text-emerald-400, .text-emerald-300):not(#print-sheet-wrapper *):not(.samx-paper-preview *) {
+    html.light :is(header, aside, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.text-emerald-400, .text-emerald-300):not(#print-sheet-wrapper *):not(.samx-paper-preview *) {
       color: var(--status-resolved) !important;
     }
-    html.light :is(header, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.text-rose-400, .text-rose-300, .text-rose-200):not(#print-sheet-wrapper *):not(.samx-paper-preview *):not([class*="bg-rose-600"]) {
+    html.light :is(header, aside, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.text-rose-400, .text-rose-300, .text-rose-200):not(#print-sheet-wrapper *):not(.samx-paper-preview *):not([class*="bg-rose-600"]) {
       color: var(--status-action) !important;
     }
-    html.light :is(header, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.text-cyan-400, .text-cyan-300, .text-sky-400, .text-sky-300, .text-indigo-400, .text-indigo-300):not(#print-sheet-wrapper *):not(.samx-paper-preview *) {
+    html.light :is(header, aside, main, nav, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.text-cyan-400, .text-cyan-300, .text-sky-400, .text-sky-300, .text-indigo-400, .text-indigo-300):not(#print-sheet-wrapper *):not(.samx-paper-preview *) {
       color: #0369a1 !important;
     }
     html.light :is(main, #section-modal, #management-modal, #branding-modal, #visit-summary-modal, #smart-auditor-modal, #section-manager-modal, #validation-check-modal, #archived-audit-preview-modal, #user-settings-modal) :is(.bg-emerald-950\/80, .bg-emerald-950\/90) {
@@ -333,7 +519,8 @@
     nav[class*="fixed bottom-0"] {
       box-sizing: border-box !important;
       max-width: 100vw !important;
-      overflow-x: hidden !important;
+      overflow-x: clip !important;
+      overflow-y: visible !important;
     }
     nav[class*="fixed bottom-0"] button[id^="mobile-nav-"] {
       padding-inline: 0.25rem !important;
@@ -362,7 +549,7 @@
       background: var(--brand-accent);
     }
 
-    /* تحسينات الطباعة والتصدير كـ PDF بنظام العرض الأفقي التنفيذي الصارم (Strict A4 Landscape & Zero Clipping - v1.8.0) */
+    /* تحسينات الطباعة والتصدير كـ PDF بنظام العرض الأفقي التنفيذي الصارم (Strict A4 Landscape & Zero Clipping - v1.8.1) */
     @page {
       size: A4 landscape;
       margin: 8mm;
@@ -392,7 +579,7 @@
       }
 
       /* 1. Reset all root wrappers so nothing pushes Page 1 down and lock landscape canvas */
-      html, body, #app, main, .app-container, .report-wrapper, #print-root, #view-preview, #print-sheet-wrapper, #print-sections-container, .report-preview-container, .report-page-container, .report-preview-viewport, #report-preview-scale-wrapper, #report-scale-stage {
+      html, body, #app, main, .samx-app-shell, .samx-main-column, .app-container, .report-wrapper, #print-root, #view-preview, #print-sheet-wrapper, #print-sections-container, .report-preview-container, .report-page-container, .report-preview-viewport, #report-preview-scale-wrapper, #report-scale-stage {
         height: auto !important;
         min-height: 0 !important;
         max-height: none !important;
@@ -406,6 +593,13 @@
         -webkit-print-color-adjust: exact !important;
         print-color-adjust: exact !important;
         transform: none !important;
+      }
+
+      .samx-app-shell,
+      .samx-main-column {
+        display: block !important;
+        width: 100% !important;
+        max-width: 100% !important;
       }
 
       body, .report-preview-container, .report-page-container, #print-sheet-wrapper, #view-preview, html {
@@ -422,7 +616,17 @@
         max-width: 100% !important;
       }
 
-      .no-print, header, nav, #toast-container, .modal-backdrop {
+      .no-print,
+      header,
+      nav,
+      aside,
+      #desktop-sidebar,
+      #desktop-sections-index,
+      #audit-status-filter-bar,
+      .samx-topbar,
+      .samx-bottom-nav,
+      #toast-container,
+      .modal-backdrop {
         display: none !important;
       }
       .print-only {
@@ -1069,7 +1273,7 @@
             <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
             <span class="text-xs font-black text-amber-300">بوابة الدخول الموحد</span>
           </div>
-          <span class="text-[10px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">v1.8.0</span>
+          <span class="text-[10px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">v1.8.1</span>
         </div>
 
         <form id="login-form" onsubmit="event.preventDefault(); handleLoginSubmit();" class="space-y-3">
@@ -1142,7 +1346,7 @@
             <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
             <span class="text-xs font-black text-emerald-300">إعداد حساب المدير الأول</span>
           </div>
-          <span class="text-[10px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">v1.8.0</span>
+          <span class="text-[10px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">v1.8.1</span>
         </div>
 
         <p class="text-[11px] text-slate-300 leading-relaxed mb-3">
@@ -1183,128 +1387,135 @@
     </div>
   </div>
 
-  <!-- ==================== رأس النظام الفاخر (EXECUTIVE HEADER) ==================== -->
-  <header class="samx-header no-print backdrop-blur-md border-b sticky top-0 shadow-xl">
-    <div class="w-full max-w-[96vw] mx-auto px-3 sm:px-6 py-2.5 flex items-center justify-between gap-2 sm:gap-4">
-      
-      <!-- شعار النظام وهوية SAMX-VM بدون أي تداخل مع منع التفاف النص نهائياً -->
-      <div class="flex items-center gap-2.5 sm:gap-3 cursor-pointer select-none group shrink-0" onclick="replaySplashScreen()" title="إعادة تشغيل شاشة الترحيب السينمائية">
-        <!-- مربع الشعار الأيقوني 40px × 40px مع إبراز SX و VM بنقاء تام دون أي تداخل -->
-        <div class="samx-preserve-dark relative flex items-center justify-center w-10 h-10 rounded-xl bg-gradient-to-br from-gold-500 via-amber-500 to-amber-700 text-slate-950 font-black text-lg shadow-lg shadow-gold-500/15 tracking-normal group-hover:scale-105 transition-transform shrink-0">
-          <span class="font-black tracking-tighter">SX</span>
-          <span class="absolute -top-1.5 -left-1.5 bg-slate-950 border border-gold-500/60 text-gold-400 text-[8px] font-black px-1 py-0.5 rounded shadow-md leading-none">VM</span>
-        </div>
-        <div class="min-w-0">
-          <div class="flex items-center gap-1.5 whitespace-nowrap">
-            <h1 class="text-base sm:text-lg md:text-xl font-black text-white tracking-wide whitespace-nowrap" style="letter-spacing: 0.5px; white-space: nowrap;">
-              <span>SAMX-VM</span>
-            </h1>
-            <span class="bg-corp-800 border border-corp-700 text-gold-400 text-[10px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap tabular-nums">v1.8.0</span>
+  <!-- ==================== الغلاف التكيّفي ثلاثي المقاسات (ADAPTIVE 3-TIER RTL SHELL - v1.8.1) ==================== -->
+  <div class="samx-app-shell">
+
+    <!-- 1. القائمة الجانبية اليمنى للكمبيوتر (256px / 72px) وشريط الأيقونات للتابلت (72px) -->
+    <aside id="desktop-sidebar" class="no-print hidden md:flex flex-col shrink-0 select-none" aria-label="التنقل الرئيسي">
+      <!-- ترويسة الشعار الديناميكي + شارة الإصدار + زر الطي -->
+      <div class="samx-sidebar-brand-row flex items-center justify-between gap-2 px-3.5 py-3 border-b border-corp-800 min-h-[56px]">
+        <div class="flex items-center gap-2.5 min-w-0 cursor-pointer group" onclick="replaySplashScreen()" title="SAMX-VM — إعادة تشغيل شاشة الترحيب">
+          <div id="sidebar-brand-logo" class="samx-preserve-dark relative flex items-center justify-center w-9 h-9 rounded-xl bg-gradient-to-br from-gold-500 via-amber-500 to-amber-700 text-slate-950 font-black text-base shadow-md shadow-gold-500/15 group-hover:scale-105 transition-transform shrink-0">
+            <span class="font-black tracking-tighter">SX</span>
+            <span class="absolute -top-1 -left-1 bg-slate-950 border border-gold-500/60 text-gold-400 text-[7px] font-black px-1 py-0.5 rounded shadow leading-none">VM</span>
           </div>
-          <p class="text-[11px] text-slate-400 hidden md:block whitespace-nowrap">العرض المرئي والتنسيق التجاري</p>
-        </div>
-      </div>
-
-      <!-- مؤشرات الحالة وأزرار الإجراءات السريعة والمستخدم النشط -->
-      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
-        <!-- زر تبديل الوضع الداكن / الفاتح (Calm Dark / Light Switch) -->
-        <button type="button" id="btn-header-theme-toggle" onclick="toggleUiTheme()" class="samx-theme-toggle-btn rounded-xl flex items-center justify-center gap-1.5 active:scale-95 cursor-pointer shrink-0" aria-label="تبديل الوضع الداكن والفاتح" title="تبديل المظهر (داكن / فاتح)">
-          <span id="header-theme-icon" class="text-sm leading-none" aria-hidden="true">☀️</span>
-          <span id="header-theme-label" class="hidden lg:inline text-[11px] font-bold whitespace-nowrap">فاتح</span>
-        </button>
-
-        <!-- شارة زر المستخدم النشط وإعدادات الحساب (تفتح نافذة إعدادات المستخدم) -->
-        <div id="header-user-badge" class="hidden whitespace-nowrap shrink-0">
-          <!-- تُملأ ديناميكياً بواسطة syncUserHeaderUI -->
-        </div>
-
-        <!-- مؤشر الحفظ التلقائي (نص رقيق بدون إطار مع نقطة مضيئة 6px على الشاشات الكبيرة) -->
-        <div class="hidden xl:flex items-center gap-1.5 text-xs text-slate-400 select-none whitespace-nowrap px-1">
-          <span class="w-1.5 h-1.5 rounded-full bg-amber-400 shadow-sm shadow-amber-400/50"></span>
-          <span id="save-status-indicator" class="text-[11px] text-slate-300 font-medium whitespace-nowrap">جاهز للتوثيق</span>
-        </div>
-
-        <!-- زر حفظ في سجل الجولات (سطح المكتب) -->
-        <button type="button" onclick="saveCurrentTourToArchive()" class="hidden md:flex bg-corp-850 hover:bg-corp-800 text-amber-300 hover:text-amber-200 border border-amber-500/30 font-bold text-xs px-2.5 py-1.5 rounded-lg shadow transition items-center gap-1.5 active:scale-95 cursor-pointer whitespace-nowrap" title="حفظ وتحديث الجولة الحالية في سجل الجولات والأرشيف">
-          <i data-lucide="bookmark-plus" class="w-3.5 h-3.5 text-amber-400"></i>
-          <span class="whitespace-nowrap">حفظ</span>
-        </button>
-
-        <!-- زر بدء جولة جديدة (سطح المكتب) -->
-        <button type="button" onclick="startNewTourPrompt()" class="hidden md:flex bg-corp-850 hover:bg-corp-800 text-emerald-300 hover:text-emerald-200 border border-emerald-500/30 font-bold text-xs px-2.5 py-1.5 rounded-lg shadow transition items-center gap-1.5 active:scale-95 cursor-pointer whitespace-nowrap" title="حفظ الجولة الحالية وبدء جولة تدقيق جديدة فارغة">
-          <i data-lucide="plus-circle" class="w-3.5 h-3.5 text-emerald-400"></i>
-          <span class="whitespace-nowrap">جديدة</span>
-        </button>
-
-        <!-- زر التقرير السريع (سطح المكتب) -->
-        <button onclick="switchTab('preview')" class="hidden md:flex bg-gradient-to-r from-gold-500 to-amber-600 hover:from-gold-400 hover:to-amber-500 text-slate-950 font-bold text-xs px-3.5 py-1.5 rounded-lg shadow-md transition items-center gap-1.5 active:scale-95 cursor-pointer whitespace-nowrap">
-          <i data-lucide="printer" class="w-4 h-4"></i>
-          <span class="whitespace-nowrap">التقرير</span>
-        </button>
-      </div>
-
-    </div>
-
-    <!-- شريط سياق الجولة النشطة وإجراءاتها السريعة للجوال (Mobile Active Tour Context Bar) -->
-    <div id="mobile-tour-context-bar" class="md:hidden border-t px-3 py-1.5 flex items-center justify-between gap-2 text-xs select-none">
-      <!-- اسم المعرض يتسع بالكامل مع أيقونة المعرض -->
-      <div class="flex items-center gap-1.5 min-w-0 text-slate-200 font-bold flex-1 truncate">
-        <span class="text-amber-400 shrink-0 text-xs">🏠</span>
-        <span id="mobile-context-branch" class="truncate text-xs text-white font-black">معرض غير محدد</span>
-      </div>
-
-      <!-- أزرار الإجراءات السريعة الحصرية للشريط العلوي على الجوال -->
-      <div class="flex items-center gap-1 shrink-0">
-        <button type="button" onclick="saveCurrentTourToArchive()" class="bg-corp-850 hover:bg-corp-800 text-amber-300 border border-amber-500/30 text-[11px] font-bold px-2.5 py-1 rounded-lg transition active:scale-95 flex items-center gap-1 cursor-pointer whitespace-nowrap" title="حفظ الجولة الحالية">
-          <span>💾</span>
-          <span>حفظ</span>
-        </button>
-        <button type="button" onclick="startNewTourPrompt()" class="bg-corp-850 hover:bg-corp-800 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold px-2.5 py-1 rounded-lg transition active:scale-95 flex items-center gap-1 cursor-pointer whitespace-nowrap" title="بدء جولة جديدة">
-          <span>➕</span>
-          <span>جديدة</span>
-        </button>
-      </div>
-    </div>
-
-    <!-- شريط التنقل العلوي للشاشات المتوسطة والكبيرة -->
-    <div class="samx-desktop-subnav hidden md:block border-t px-4 sm:px-6">
-      <div class="w-full max-w-[96vw] mx-auto flex items-center justify-between text-xs">
-        <div class="flex items-center gap-1">
-          <button onclick="switchTab('audit')" id="tab-nav-audit" class="px-4 py-2.5 font-bold border-b-2 border-gold-500 text-gold-400 flex items-center gap-2 transition">
-            <i data-lucide="camera" class="w-4 h-4"></i>
-            <span>الجولة الميدانية والتصوير</span>
-          </button>
-          <button onclick="switchTab('preview')" id="tab-nav-preview" class="px-4 py-2.5 font-bold border-b-2 border-transparent text-slate-400 hover:text-slate-200 flex items-center gap-2 transition">
-            <i data-lucide="file-text" class="w-4 h-4"></i>
-            <span>التقرير التنفيذي النهائي</span>
-          </button>
-          <button onclick="switchTab('settings')" id="tab-nav-settings" class="px-4 py-2.5 font-bold border-b-2 border-transparent text-slate-400 hover:text-slate-200 flex items-center gap-2 transition">
-            <i data-lucide="database" class="w-4 h-4"></i>
-            <span>النسخ الاحتياطي والأدوات</span>
-          </button>
-          <button onclick="switchTab('team')" id="tab-nav-team" style="display: none;" class="px-4 py-2.5 font-bold border-b-2 border-transparent text-amber-400 hover:text-amber-300 flex items-center gap-2 transition" title="إدارة فريق أخصائيي الـ VM والفروع (خاص بالمدير)">
-            <i data-lucide="shield-check" class="w-4 h-4 text-amber-400"></i>
-            <span>🛡️ إدارة الفريق والفروع</span>
-          </button>
-        </div>
-
-        <!-- معلومات المعرض السريعة -->
-        <div class="flex items-center gap-4 text-slate-400 text-[11px]">
-          <div class="flex items-center gap-1.5">
-            <i data-lucide="store" class="w-3.5 h-3.5 text-gold-500"></i>
-            <span class="text-slate-200 font-semibold" id="quick-store-name">لم يتم تحديد الفرع</span>
+          <div class="samx-sidebar-brand-text min-w-0">
+            <div class="flex items-center gap-1.5 whitespace-nowrap">
+              <span id="sidebar-brand-title" class="text-sm font-black text-white tracking-wide truncate">SAMX-VM</span>
+              <span class="bg-corp-800 border border-corp-700 text-gold-400 text-[10px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap tabular-nums">v1.8.1</span>
+            </div>
+            <p id="sidebar-brand-subtitle" class="text-[10px] text-slate-400 truncate">العرض المرئي والتنسيق التجاري</p>
           </div>
-          <div class="flex items-center gap-1.5">
-            <i data-lucide="calendar" class="w-3.5 h-3.5 text-gold-500"></i>
-            <span class="text-slate-200 font-mono" id="quick-audit-date">--</span>
+        </div>
+
+        <button type="button" id="btn-sidebar-collapse" onclick="toggleDesktopSidebar()" class="samx-sidebar-collapse-btn hidden lg:inline-flex items-center justify-center w-8 h-8 rounded-lg bg-corp-850 hover:bg-corp-800 border border-corp-700/70 text-slate-300 hover:text-gold-400 transition shrink-0 cursor-pointer" aria-expanded="true" aria-label="طي أو توسيع القائمة الجانبية" title="طي / توسيع القائمة الجانبية">
+          <i data-lucide="panel-right-close" class="samx-sidebar-collapse-icon w-4 h-4 transition-transform duration-200"></i>
+        </button>
+      </div>
+
+      <!-- أزرار التنقل الرئيسية الأربعة -->
+      <nav class="flex-1 px-2.5 py-3 space-y-1.5 overflow-y-auto" aria-label="أقسام النظام">
+        <button type="button" onclick="switchTab('audit')" id="tab-nav-audit" class="samx-sidebar-nav-btn is-active" title="الجولة الميدانية والتصوير">
+          <i data-lucide="camera" class="w-5 h-5 shrink-0"></i>
+          <span class="samx-sidebar-label truncate">الجولة الميدانية والتصوير</span>
+        </button>
+
+        <button type="button" onclick="switchTab('preview')" id="tab-nav-preview" class="samx-sidebar-nav-btn" title="التقرير التنفيذي النهائي">
+          <i data-lucide="file-text" class="w-5 h-5 shrink-0"></i>
+          <span class="samx-sidebar-label truncate">التقرير التنفيذي النهائي</span>
+        </button>
+
+        <button type="button" onclick="switchTab('settings')" id="tab-nav-settings" class="samx-sidebar-nav-btn" title="النسخ الاحتياطي والأدوات">
+          <i data-lucide="database" class="w-5 h-5 shrink-0"></i>
+          <span class="samx-sidebar-label truncate">النسخ الاحتياطي والأدوات</span>
+        </button>
+
+        <button type="button" onclick="switchTab('team')" id="tab-nav-team" style="display: none;" class="samx-sidebar-nav-btn text-amber-400" title="إدارة الفريق والفروع (خاص بالمدير)">
+          <i data-lucide="shield-check" class="w-5 h-5 shrink-0 text-amber-400"></i>
+          <span class="samx-sidebar-label truncate">إدارة الفريق والفروع</span>
+        </button>
+      </nav>
+
+      <!-- كبسولة الحالة الموحدة أسفل القائمة الجانبية (الاتصال + الحفظ المحلي) -->
+      <div class="p-2.5 border-t border-corp-800">
+        <div id="sidebar-status-capsule" class="samx-sidebar-status-capsule flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-corp-950/80 border border-corp-800 text-xs" title="حالة الاتصال والحفظ المحلي">
+          <span id="sidebar-conn-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-sm shadow-emerald-400/50 shrink-0"></span>
+          <div class="samx-sidebar-status-text min-w-0 flex-1 leading-tight">
+            <span id="sidebar-conn-text" class="block text-[11px] font-bold text-emerald-400 truncate">متصل • جاهز أوفلاين</span>
+            <span id="save-status-indicator" class="block text-[10px] text-slate-400 font-medium truncate">جاهز للتوثيق</span>
           </div>
         </div>
       </div>
-    </div>
-  </header>
+    </aside>
 
-  <!-- ==================== المحتوى الرئيسي (MAIN VIEWS) ==================== -->
-  <main class="w-full max-w-full overflow-x-hidden box-border mx-auto px-3 sm:px-6 py-4 md:py-6 flex-1 flex flex-col gap-5">
+    <!-- 2. العمود الرئيسي: الشريط العلوي الرشيق + منطقة المحتوى -->
+    <div class="samx-main-column">
+
+      <!-- الشريط العلوي الموحد (~56px للكمبيوتر والتابلت | سطر واحد فائق الرشاقة للجوال) -->
+      <header class="samx-header samx-topbar no-print backdrop-blur-md border-b sticky top-0 shadow-sm">
+        <div class="w-full px-3 sm:px-5 h-14 flex items-center justify-between gap-2">
+
+          <!-- أ) سياق الجوال فقط (< 768px): الشعار + نقطة الاتصال يميناً | اسم المعرض + كبسولة الجاهزية وسطاً -->
+          <div class="flex md:hidden items-center gap-2 min-w-0 flex-1">
+            <button type="button" onclick="replaySplashScreen()" class="samx-preserve-dark relative flex items-center justify-center w-9 h-9 rounded-xl bg-gradient-to-br from-gold-500 via-amber-500 to-amber-700 text-slate-950 font-black text-sm shadow shrink-0 cursor-pointer" aria-label="شعار SAMX-VM" title="SAMX-VM">
+              <span class="font-black tracking-tighter">SX</span>
+              <span id="mobile-conn-dot" class="absolute -bottom-0.5 -left-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-slate-950" title="حالة الاتصال"></span>
+            </button>
+
+            <div class="flex items-center gap-1.5 min-w-0 flex-1">
+              <span id="mobile-context-branch" class="truncate text-xs font-black text-white">اسم المعرض</span>
+              <button type="button" id="mobile-readiness-pill" onclick="openSmartAuditorModal()" class="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black border border-corp-700 bg-corp-950 text-slate-300 tabular-nums cursor-pointer" title="مؤشر جاهزية المعرض — اضغط للمدقق الذكي">—</button>
+            </div>
+          </div>
+
+          <!-- ب) سياق الكمبيوتر والتابلت (>= 768px): اسم المعرض وتاريخ الجولة يميناً -->
+          <div class="hidden md:flex items-center gap-4 min-w-0 flex-1">
+            <div class="flex items-center gap-2 min-w-0">
+              <i data-lucide="store" class="w-4 h-4 text-gold-500 shrink-0"></i>
+              <span class="text-sm text-white font-black truncate" id="quick-store-name">اسم المعرض</span>
+            </div>
+            <span class="text-corp-700 select-none">|</span>
+            <div class="flex items-center gap-1.5 text-slate-400 text-xs shrink-0">
+              <i data-lucide="calendar" class="w-3.5 h-3.5 text-gold-500"></i>
+              <span class="text-slate-200 font-mono font-bold tabular-nums" id="quick-audit-date">--</span>
+            </div>
+          </div>
+
+          <!-- ج) الإجراءات السريعة والمظهر وشارة المستخدم النشط يساراً -->
+          <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <!-- أزرار الإجراءات السريعة للكمبيوتر والتابلت -->
+            <button type="button" onclick="saveCurrentTourToArchive()" class="hidden md:flex bg-corp-850 hover:bg-corp-800 text-amber-300 hover:text-amber-200 border border-amber-500/30 font-bold text-xs px-2.5 py-1.5 rounded-xl shadow-xs transition items-center gap-1.5 active:scale-95 cursor-pointer whitespace-nowrap" title="حفظ وتحديث الجولة الحالية في سجل الجولات والأرشيف">
+              <i data-lucide="bookmark-plus" class="w-3.5 h-3.5 text-amber-400"></i>
+              <span>حفظ</span>
+            </button>
+
+            <button type="button" onclick="startNewTourPrompt()" class="hidden md:flex bg-corp-850 hover:bg-corp-800 text-emerald-300 hover:text-emerald-200 border border-emerald-500/30 font-bold text-xs px-2.5 py-1.5 rounded-xl shadow-xs transition items-center gap-1.5 active:scale-95 cursor-pointer whitespace-nowrap" title="حفظ الجولة الحالية وبدء جولة تدقيق جديدة فارغة">
+              <i data-lucide="plus-circle" class="w-3.5 h-3.5 text-emerald-400"></i>
+              <span>جديدة</span>
+            </button>
+
+            <button type="button" onclick="switchTab('preview')" class="hidden md:flex bg-gradient-to-r from-gold-500 to-amber-600 hover:from-gold-400 hover:to-amber-500 text-slate-950 font-black text-xs px-3.5 py-1.5 rounded-xl shadow-md transition items-center gap-1.5 active:scale-95 cursor-pointer whitespace-nowrap">
+              <i data-lucide="printer" class="w-4 h-4"></i>
+              <span>التقرير</span>
+            </button>
+
+            <!-- زر تبديل الوضع الداكن / الفاتح (مساحة لمس >= 44px) -->
+            <button type="button" id="btn-header-theme-toggle" onclick="toggleUiTheme()" class="samx-theme-toggle-btn rounded-xl flex items-center justify-center gap-1.5 active:scale-95 cursor-pointer shrink-0" aria-label="تبديل الوضع الداكن والفاتح" title="تبديل المظهر (داكن / فاتح)">
+              <span id="header-theme-icon" class="text-sm leading-none" aria-hidden="true">☀️</span>
+              <span id="header-theme-label" class="hidden lg:inline text-[11px] font-bold whitespace-nowrap">فاتح</span>
+            </button>
+
+            <!-- شارة زر المستخدم النشط (معرّف فريد واحد يخدم الجوال والكمبيوتر) -->
+            <div id="header-user-badge" class="hidden whitespace-nowrap shrink-0">
+              <!-- تُملأ ديناميكياً بواسطة syncUserHeaderUI -->
+            </div>
+          </div>
+
+        </div>
+      </header>
+
+      <!-- ==================== المحتوى الرئيسي (MAIN VIEWS) ==================== -->
+      <main class="w-full max-w-full overflow-x-clip box-border mx-auto px-3 sm:px-5 lg:px-6 py-4 md:py-5 flex-1 flex flex-col gap-5">
 
     <!-- ==================== 1. تبويب الجولة الميدانية (AUDIT VIEW) ==================== -->
     <section id="view-audit" class="space-y-5">
@@ -1467,26 +1678,60 @@
         </div>
       </div>
 
-      <!-- قائمة بطاقات الأقسام الموثقة -->
-      <div id="audit-cards-container" class="space-y-4">
-        <!-- يتم ملؤها ديناميكياً بواسطة JavaScript -->
+      <!-- شريط الفلترة السريع بحالات الأقسام (عدادات عربية حية) -->
+      <div id="audit-status-filter-bar" class="no-print" role="tablist" aria-label="تصفية الأقسام حسب الحالة">
+        <button type="button" data-filter="all" onclick="setAuditStatusFilter('all')" class="samx-filter-pill is-active" aria-selected="true">
+          <span>الكل</span>
+          <span class="tabular-nums opacity-85" id="filter-count-all">(0)</span>
+        </button>
+        <button type="button" data-filter="resolved" onclick="setAuditStatusFilter('resolved')" class="samx-filter-pill" aria-selected="false">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
+          <span>منجز</span>
+          <span class="tabular-nums opacity-85" id="filter-count-resolved">(0)</span>
+        </button>
+        <button type="button" data-filter="store_followup" onclick="setAuditStatusFilter('store_followup')" class="samx-filter-pill" aria-selected="false">
+          <span class="w-2 h-2 rounded-full bg-amber-400 shrink-0"></span>
+          <span>متابعة</span>
+          <span class="tabular-nums opacity-85" id="filter-count-followup">(0)</span>
+        </button>
+        <button type="button" data-filter="management_action" onclick="setAuditStatusFilter('management_action')" class="samx-filter-pill" aria-selected="false">
+          <span class="w-2 h-2 rounded-full bg-rose-400 shrink-0"></span>
+          <span>صيانة</span>
+          <span class="tabular-nums opacity-85" id="filter-count-action">(0)</span>
+        </button>
       </div>
 
-      <!-- الحالة الفارغة (Empty State) -->
-      <div id="audit-empty-state" class="hidden text-center py-16 bg-corp-900/40 rounded-2xl border-2 border-dashed border-corp-800 p-6">
-        <div class="w-16 h-16 rounded-2xl bg-gold-500/10 text-gold-500 flex items-center justify-center mx-auto mb-3 shadow-inner">
-          <i data-lucide="camera" class="w-8 h-8"></i>
+      <!-- لوحة العمل ثنائية العمود للكمبيوتر (بطاقات الأقسام + فهرس الأقسام الثابت) -->
+      <div class="flex flex-col xl:flex-row items-start gap-5 w-full">
+        <!-- العمود الرئيسي: بطاقات الأقسام والحالة الفارغة -->
+        <div class="flex-1 min-w-0 w-full space-y-4">
+          <!-- قائمة بطاقات الأقسام الموثقة -->
+          <div id="audit-cards-container" class="space-y-4">
+            <!-- يتم ملؤها ديناميكياً بواسطة JavaScript -->
+          </div>
+
+          <!-- الحالة الفارغة (Empty State) -->
+          <div id="audit-empty-state" class="hidden text-center py-16 bg-corp-900/40 rounded-2xl border-2 border-dashed border-corp-800 p-6">
+            <div class="w-16 h-16 rounded-2xl bg-gold-500/10 text-gold-500 flex items-center justify-center mx-auto mb-3 shadow-inner">
+              <i data-lucide="camera" class="w-8 h-8"></i>
+            </div>
+            <h3 class="text-base font-bold text-white mb-1">لم تبدأ توثيق هذا المعرض بعد</h3>
+            <p class="text-xs text-slate-400 max-w-sm mx-auto mb-5 leading-relaxed">
+              ابدأ جولتك بالتقاط صورة الواجهة الرئيسية أو نقطة الجذب الأولى (Focal Point) مع وسوم المعالجة المقترحة.
+            </p>
+            <div class="flex flex-wrap items-center justify-center gap-3">
+              <button type="button" id="btn-add-first-section" onclick="addNewSection()" class="bg-gold-500 hover:bg-gold-400 text-slate-950 font-black text-xs px-5 py-2.5 rounded-xl shadow inline-flex items-center gap-2 transition active:scale-95">
+                <i data-lucide="plus" class="w-4 h-4"></i>
+                <span>إضافة وتصوير القسم الأول</span>
+              </button>
+            </div>
+          </div>
         </div>
-        <h3 class="text-base font-bold text-white mb-1">لم تبدأ توثيق هذا المعرض بعد</h3>
-        <p class="text-xs text-slate-400 max-w-sm mx-auto mb-5 leading-relaxed">
-          ابدأ جولتك بالتقاط صورة الواجهة الرئيسية أو نقطة الجذب الأولى (Focal Point) مع وسوم المعالجة المقترحة.
-        </p>
-        <div class="flex flex-wrap items-center justify-center gap-3">
-          <button type="button" id="btn-add-first-section" onclick="addNewSection()" class="bg-gold-500 hover:bg-gold-400 text-slate-950 font-black text-xs px-5 py-2.5 rounded-xl shadow inline-flex items-center gap-2 transition active:scale-95">
-            <i data-lucide="plus" class="w-4 h-4"></i>
-            <span>إضافة وتصوير القسم الأول</span>
-          </button>
-        </div>
+
+        <!-- فهرس الأقسام الثابت لشاشات سطح المكتب (>= 1280px) -->
+        <aside id="desktop-sections-index" class="no-print hidden xl:flex flex-col w-72 shrink-0 rounded-2xl border border-corp-800 bg-corp-900 p-4 shadow-lg space-y-3" aria-label="فهرس أقسام الجولة">
+          <!-- يُملأ ديناميكياً بواسطة renderDesktopSectionsIndex() -->
+        </aside>
       </div>
 
     </section>
@@ -2060,35 +2305,36 @@
       </div>
     </section>
 
-  </main>
+      </main>
+    </div>
+  </div>
 
-  <!-- ==================== شريط التنقل السفلي للجوال (BOTTOM NAVIGATION) ==================== -->
-  <nav class="samx-bottom-nav no-print md:hidden fixed bottom-0 left-0 right-0 w-full max-w-full backdrop-blur-md border-t px-1 py-1.5 box-border overflow-hidden">
+  <!-- ==================== شريط التنقل السفلي للجوال (BOTTOM NAVIGATION - 5 BALANCED SLOTS) ==================== -->
+  <nav class="samx-bottom-nav no-print md:hidden fixed bottom-0 left-0 right-0 w-full max-w-full backdrop-blur-md border-t px-1 pt-1.5 box-border overflow-visible" aria-label="التنقل السفلي">
     <div class="flex items-center justify-between w-full max-w-full gap-0.5 box-border">
       
-      <button onclick="switchTab('audit')" id="mobile-nav-audit" class="flex flex-col items-center gap-1 py-1 px-1.5 flex-1 min-w-0 text-gold-400 font-bold text-[11px] transition">
-        <i data-lucide="layers" class="w-5 h-5"></i>
-        <span>الأقسام</span>
+      <button type="button" onclick="switchTab('audit')" id="mobile-nav-audit" class="flex flex-col items-center justify-center gap-0.5 py-1 px-1 flex-1 min-w-0 min-h-[44px] text-gold-400 font-bold text-[10px] transition cursor-pointer">
+        <i data-lucide="layers" class="w-5 h-5 shrink-0"></i>
+        <span class="truncate">الأقسام</span>
       </button>
 
-      <button onclick="openEntryModal()" class="flex flex-col items-center gap-1 py-1 px-2.5 text-[10.5px] shrink-0 text-slate-950 bg-gradient-to-r from-gold-500 to-amber-500 font-black rounded-xl shadow-lg -translate-y-2 active:scale-90 transition whitespace-nowrap">
-        <i data-lucide="plus-circle" class="w-5 h-5"></i>
-        <span>+ قسم جديد</span>
+      <button type="button" onclick="switchTab('preview')" id="mobile-nav-preview" class="flex flex-col items-center justify-center gap-0.5 py-1 px-1 flex-1 min-w-0 min-h-[44px] text-slate-400 font-medium text-[10px] hover:text-slate-200 transition cursor-pointer">
+        <i data-lucide="file-text" class="w-5 h-5 shrink-0"></i>
+        <span class="truncate">التقرير</span>
       </button>
 
-      <button onclick="switchTab('preview')" id="mobile-nav-preview" class="flex flex-col items-center gap-1 py-1 px-1.5 flex-1 min-w-0 text-slate-400 font-medium text-[11px] hover:text-slate-200 transition">
-        <i data-lucide="file-text" class="w-5 h-5"></i>
-        <span>التقرير</span>
+      <button type="button" onclick="openEntryModal()" class="samx-preserve-dark flex items-center justify-center w-12 h-12 shrink-0 text-slate-950 bg-gradient-to-br from-gold-400 via-gold-500 to-amber-600 font-black rounded-2xl shadow-lg shadow-gold-500/30 border-2 border-slate-950 -translate-y-2.5 active:scale-90 transition cursor-pointer" aria-label="توثيق قسم جديد" title="توثيق قسم جديد">
+        <i data-lucide="plus" class="w-6 h-6 stroke-[2.75]"></i>
       </button>
 
-      <button onclick="switchTab('settings')" id="mobile-nav-settings" class="flex flex-col items-center gap-1 py-1 px-1.5 flex-1 min-w-0 text-slate-400 font-medium text-[11px] hover:text-slate-200 transition">
-        <i data-lucide="settings" class="w-5 h-5"></i>
-        <span>الأدوات</span>
+      <button type="button" onclick="switchTab('settings')" id="mobile-nav-settings" class="flex flex-col items-center justify-center gap-0.5 py-1 px-1 flex-1 min-w-0 min-h-[44px] text-slate-400 font-medium text-[10px] hover:text-slate-200 transition cursor-pointer">
+        <i data-lucide="settings" class="w-5 h-5 shrink-0"></i>
+        <span class="truncate">الأدوات</span>
       </button>
 
-      <button onclick="switchTab('team')" id="mobile-nav-team" style="display: none;" class="flex flex-col items-center gap-1 py-1 px-1.5 flex-1 min-w-0 text-amber-400 font-medium text-[11px] hover:text-amber-300 transition">
-        <i data-lucide="shield-check" class="w-5 h-5 text-amber-400"></i>
-        <span>الفريق</span>
+      <button type="button" onclick="switchTab('team')" id="mobile-nav-team" style="display: none;" class="flex flex-col items-center justify-center gap-0.5 py-1 px-1 flex-1 min-w-0 min-h-[44px] text-amber-400 font-medium text-[10px] hover:text-amber-300 transition cursor-pointer">
+        <i data-lucide="shield-check" class="w-5 h-5 shrink-0 text-amber-400"></i>
+        <span class="truncate">الفريق</span>
       </button>
 
     </div>
@@ -3428,7 +3674,7 @@
               <span class="text-amber-400 text-base">⚡</span>
               <h5 class="font-bold text-xs text-white">نظام التخزين والمزامنة السحابية</h5>
             </div>
-            <span class="text-[10px] font-mono text-gold-400 font-bold bg-gold-500/10 border border-gold-500/30 px-2 py-0.5 rounded tabular-nums">v1.8.0</span>
+            <span class="text-[10px] font-mono text-gold-400 font-bold bg-gold-500/10 border border-gold-500/30 px-2 py-0.5 rounded tabular-nums">v1.8.1</span>
           </div>
           
           <div class="space-y-1.5 text-[11px] text-slate-300 bg-corp-900/60 p-2.5 rounded-xl border border-corp-850">

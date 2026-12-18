@@ -1,6 +1,6 @@
 /**
  * SAMX-VM UI Renderers Layer
- * Version: 1.8.0
+ * Version: 1.8.1
  * Architecture: Decoupled UI Rendering Routines + Smart Semantic Engine
  */
 
@@ -1313,10 +1313,30 @@ export function syncQuickDisplays() {
   const printCount = document.getElementById('print-header-count');
   if (printCount) printCount.innerText = (currentAudit.sections ? currentAudit.sections.length : 0) + ' أقسام';
 
+  const score = calculateReadinessScore(currentAudit);
+  const sectionsCount = currentAudit.sections ? currentAudit.sections.length : 0;
+
+  // تحديث كبسولة الجاهزية المدمجة في الشريط العلوي للجوال
+  const mobileReadinessPill = document.getElementById('mobile-readiness-pill');
+  if (mobileReadinessPill) {
+    if (sectionsCount === 0) {
+      mobileReadinessPill.innerText = '—';
+      mobileReadinessPill.className = 'shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black border border-corp-700 bg-corp-950 text-slate-400 tabular-nums cursor-pointer';
+    } else {
+      let pillColors = 'bg-rose-500/15 text-rose-400 border-rose-500/40';
+      if (score.percent >= 88) {
+        pillColors = 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40';
+      } else if (score.percent >= 75) {
+        pillColors = 'bg-amber-500/15 text-amber-400 border-amber-500/40';
+      }
+      mobileReadinessPill.innerText = `${score.percent}%`;
+      mobileReadinessPill.className = `shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black border tabular-nums cursor-pointer ${pillColors}`;
+    }
+  }
+
   const printScore = document.getElementById('print-header-readiness-score');
   if (printScore) {
-    const score = calculateReadinessScore(currentAudit);
-    if ((currentAudit.sections || []).length === 0) {
+    if (sectionsCount === 0) {
       printScore.innerText = '—';
       printScore.className = 'font-black text-[10px] px-1.5 py-0.5 rounded border bg-slate-100 text-slate-600 border-slate-300';
     } else {
@@ -1327,6 +1347,7 @@ export function syncQuickDisplays() {
 
   syncBrandingUI();
   updateKPIs();
+  renderDesktopSectionsIndex();
 }
 
 /**
@@ -1428,7 +1449,21 @@ export function syncBrandingUI() {
     }
   }
 
-  // 4. التذييل والملاحظات القانونية الرسمية مع التحكم بخيار الإظهار/الإخفاء وتثبيته أسفل آخر صفحة محتوى
+  // 4. مزامنة شعار وهوية القائمة الجانبية للكمبيوتر والتابلت (#desktop-sidebar)
+  const sidebarTitle = document.getElementById('sidebar-brand-title');
+  if (sidebarTitle) sidebarTitle.innerText = branding.companyName || 'SAMX-VM';
+  const sidebarSub = document.getElementById('sidebar-brand-subtitle');
+  if (sidebarSub) sidebarSub.innerText = branding.companySubtitle || 'العرض المرئي والتنسيق التجاري';
+  const sidebarLogo = document.getElementById('sidebar-brand-logo');
+  if (sidebarLogo) {
+    if (safeLogoUrl) {
+      sidebarLogo.innerHTML = `<img src="${escapeHtml(safeLogoUrl)}" alt="${escapeHtml(branding.companyName || 'SAMX-VM')}" class="w-full h-full object-contain rounded-lg bg-white p-0.5" />`;
+    } else {
+      sidebarLogo.innerHTML = `<span class="font-black tracking-tighter">SX</span><span class="absolute -top-1 -left-1 bg-slate-950 border border-gold-500/60 text-gold-400 text-[7px] font-black px-1 py-0.5 rounded shadow leading-none">VM</span>`;
+    }
+  }
+
+  // 5. التذييل والملاحظات القانونية الرسمية مع التحكم بخيار الإظهار/الإخفاء وتثبيته أسفل آخر صفحة محتوى
   const showCompliance = branding.showFooterCompliance !== false;
   const toggleComplianceInput = document.getElementById('toggle-print-compliance');
   if (toggleComplianceInput) {
@@ -1436,10 +1471,10 @@ export function syncBrandingUI() {
   }
   relocatePrintFooterDisclaimer();
 
-  // 5. رسم ملخص إنجازات وتعديلات الزيارة الميدانية
+  // 6. رسم ملخص إنجازات وتعديلات الزيارة الميدانية
   renderVisitSummary();
 
-  // 6. تحديث نافذة المعاينة الحية إن كانت مفتوحة
+  // 7. تحديث نافذة المعاينة الحية إن كانت مفتوحة
   updateBrandingLivePreview();
 }
 
@@ -2211,6 +2246,149 @@ export function getImageTransformStyle(cfg) {
   return `transform: scale(${scale}); transform-origin: ${pos}; object-position: ${pos};`;
 }
 
+// تحديث شريط الفلترة السريع بحالات الأقسام وعداداته العربية الحية دون تعديل بيانات الجولة
+export function renderAuditStatusFilterBar(sectionsList = null) {
+  const bar = document.getElementById('audit-status-filter-bar');
+  if (!bar) return;
+
+  const sections = Array.isArray(sectionsList) ? sectionsList : (currentAudit.sections || []);
+  let resolvedCount = 0;
+  let followupCount = 0;
+  let actionCount = 0;
+
+  sections.forEach(sec => {
+    const statuses = getSectionStatuses(sec);
+    if (statuses.includes('resolved')) resolvedCount++;
+    if (statuses.includes('store_followup')) followupCount++;
+    if (statuses.includes('management_action')) actionCount++;
+  });
+
+  const countAllEl = document.getElementById('filter-count-all');
+  const countResEl = document.getElementById('filter-count-resolved');
+  const countFolEl = document.getElementById('filter-count-followup');
+  const countActEl = document.getElementById('filter-count-action');
+
+  if (countAllEl) countAllEl.innerText = `(${sections.length})`;
+  if (countResEl) countResEl.innerText = `(${resolvedCount})`;
+  if (countFolEl) countFolEl.innerText = `(${followupCount})`;
+  if (countActEl) countActEl.innerText = `(${actionCount})`;
+
+  const activeFilter = modalState.auditStatusFilter || 'all';
+  bar.querySelectorAll('.samx-filter-pill').forEach(btn => {
+    const isMatch = btn.getAttribute('data-filter') === activeFilter;
+    btn.classList.toggle('is-active', isMatch);
+    btn.setAttribute('aria-selected', isMatch ? 'true' : 'false');
+  });
+}
+
+// رسم فهرس الأقسام الثابت لشاشات سطح المكتب (>= 1280px) مع ملخص الجاهزية والمتابعات المفتوحة
+export function renderDesktopSectionsIndex() {
+  const indexEl = document.getElementById('desktop-sections-index');
+  if (!indexEl) return;
+
+  const sections = currentAudit.sections || [];
+  const score = calculateReadinessScore(currentAudit);
+  let followupCount = 0;
+  let actionCount = 0;
+
+  sections.forEach(sec => {
+    const statuses = getSectionStatuses(sec);
+    if (statuses.includes('store_followup')) followupCount++;
+    if (statuses.includes('management_action')) actionCount++;
+  });
+
+  const pendingTotal = followupCount + actionCount;
+  let scoreToneClass = 'text-slate-400';
+  let scoreBarClass = 'bg-slate-600';
+  if (sections.length > 0) {
+    if (score.percent >= 88) {
+      scoreToneClass = 'text-emerald-400';
+      scoreBarClass = 'bg-emerald-500';
+    } else if (score.percent >= 75) {
+      scoreToneClass = 'text-amber-400';
+      scoreBarClass = 'bg-amber-500';
+    } else {
+      scoreToneClass = 'text-rose-400';
+      scoreBarClass = 'bg-rose-500';
+    }
+  }
+
+  const listHtml = sections.length === 0
+    ? `<div class="text-center py-6 px-3 rounded-xl bg-corp-950/60 border border-dashed border-corp-800 text-[11px] text-slate-400 leading-relaxed">لا توجد أقسام موثقة بعد في هذه الجولة.</div>`
+    : sections.map((sec, idx) => {
+        const statuses = getSectionStatuses(sec);
+        const hasAction = statuses.includes('management_action');
+        const hasFollowup = statuses.includes('store_followup');
+        const dotColor = hasAction
+          ? 'bg-rose-400'
+          : (hasFollowup ? 'bg-amber-400' : 'bg-emerald-400');
+        const dotTitle = hasAction
+          ? 'صيانة / تدخل إداري'
+          : (hasFollowup ? 'متابعة للفرع' : 'منجز');
+        const secIdArg = encodeJsArg(sec.id);
+        const secTitle = escapeHtml(sec.title || `القسم ${idx + 1}`);
+        return `
+          <button type="button" onclick="scrollToAuditSection('${secIdArg}')" class="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-corp-950/60 hover:bg-corp-850 border border-corp-800/80 hover:border-gold-500/40 text-right transition cursor-pointer group" title="${secTitle}">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="w-2 h-2 rounded-full ${dotColor} shrink-0" title="${dotTitle}"></span>
+              <span class="text-[10px] font-mono font-bold text-slate-400 shrink-0 tabular-nums">#${idx + 1}</span>
+              <span class="text-xs font-bold text-slate-200 group-hover:text-white truncate">${secTitle}</span>
+            </div>
+            <span class="text-[10px] text-slate-500 group-hover:text-gold-400 shrink-0">↙</span>
+          </button>
+        `;
+      }).join('');
+
+  indexEl.innerHTML = `
+    <div class="flex items-center justify-between pb-2.5 border-b border-corp-800">
+      <div class="flex items-center gap-2">
+        <i data-lucide="list-tree" class="w-4 h-4 text-gold-500"></i>
+        <h3 class="text-xs font-black text-white">فهرس أقسام الجولة</h3>
+      </div>
+      <span class="px-2 py-0.5 rounded-full bg-corp-950 border border-corp-800 text-[10px] font-black text-gold-400 tabular-nums">${sections.length}</span>
+    </div>
+
+    <!-- ملخص جاهزية المعرض الحي -->
+    <div class="p-3 rounded-xl bg-corp-950/80 border border-corp-800 space-y-2">
+      <div class="flex items-center justify-between text-[11px]">
+        <span class="text-slate-400 font-bold">جاهزية المعرض الحية</span>
+        <span class="font-black text-sm tabular-nums ${scoreToneClass}">${sections.length > 0 ? `${score.percent}%` : '—'}</span>
+      </div>
+      <div class="w-full h-1.5 rounded-full bg-corp-800 overflow-hidden">
+        <div class="h-full rounded-full transition-all duration-300 ${scoreBarClass}" style="width: ${sections.length > 0 ? score.percent : 0}%;"></div>
+      </div>
+      <div class="flex items-center justify-between gap-2 pt-0.5">
+        <span class="text-[10px] text-slate-400 truncate">${sections.length > 0 ? escapeHtml(score.label) : 'بانتظار توثيق الأقسام'}</span>
+        <button type="button" onclick="openSmartAuditorModal()" class="text-[10px] font-bold text-gold-400 hover:underline shrink-0 cursor-pointer">المدقق الذكي</button>
+      </div>
+    </div>
+
+    <!-- ملخص بنود المتابعة المفتوحة -->
+    <div class="grid grid-cols-2 gap-2 text-center">
+      <button type="button" onclick="setAuditStatusFilter('store_followup')" class="p-2 rounded-xl bg-amber-950/30 border border-amber-500/25 hover:border-amber-400/60 transition cursor-pointer">
+        <span class="block text-[10px] text-amber-300 font-bold">متابعة فرع</span>
+        <span class="text-sm font-black text-amber-400 tabular-nums">${followupCount}</span>
+      </button>
+      <button type="button" onclick="setAuditStatusFilter('management_action')" class="p-2 rounded-xl bg-rose-950/30 border border-rose-500/25 hover:border-rose-400/60 transition cursor-pointer">
+        <span class="block text-[10px] text-rose-300 font-bold">صيانة / تدخل</span>
+        <span class="text-sm font-black text-rose-400 tabular-nums">${actionCount}</span>
+      </button>
+    </div>
+
+    ${pendingTotal > 0 ? `
+      <div class="text-[10.5px] font-bold text-amber-300 bg-corp-950/70 border border-corp-800 rounded-lg px-2.5 py-1.5 flex items-center justify-between">
+        <span>إجمالي البنود المفتوحة</span>
+        <span class="tabular-nums text-amber-400 font-black">${pendingTotal}</span>
+      </div>
+    ` : ''}
+
+    <!-- قائمة التنقل السريع بين الأقسام -->
+    <div class="flex-1 overflow-y-auto space-y-1.5 pe-0.5 max-h-[46vh]">
+      ${listHtml}
+    </div>
+  `;
+}
+
 // عرض بطاقات الأقسام في شاشة الجولة الميدانية
 export function renderAuditCards(customSections = null) {
   const container = document.getElementById('audit-cards-container');
@@ -2219,6 +2397,8 @@ export function renderAuditCards(customSections = null) {
   container.innerHTML = '';
 
   const sections = Array.isArray(customSections) ? customSections : (currentAudit.sections || []);
+  renderAuditStatusFilterBar(sections);
+  renderDesktopSectionsIndex();
 
   if (sections.length === 0) {
     if (emptyState) emptyState.classList.remove('hidden');
@@ -2228,8 +2408,31 @@ export function renderAuditCards(customSections = null) {
 
   if (emptyState) emptyState.classList.add('hidden');
 
-  sections.forEach((sec, idx) => {
+  const activeFilter = modalState.auditStatusFilter || 'all';
+  const filteredEntries = sections
+    .map((sec, origIdx) => ({ sec, origIdx }))
+    .filter(({ sec }) => {
+      if (activeFilter === 'all') return true;
+      return getSectionStatuses(sec).includes(activeFilter);
+    });
+
+  if (filteredEntries.length === 0) {
+    container.innerHTML = `
+      <div class="text-center py-12 px-6 bg-corp-900/60 rounded-2xl border border-dashed border-corp-800 space-y-3">
+        <p class="text-sm font-bold text-white">لا توجد أقسام مطابقة لهذا الفلتر حالياً</p>
+        <p class="text-xs text-slate-400">يمكنك عرض كافة أقسام الجولة بالضغط على الزر أدناه.</p>
+        <button type="button" onclick="setAuditStatusFilter('all')" class="bg-gold-500 hover:bg-gold-400 text-slate-950 font-black text-xs px-4 py-2 rounded-xl shadow transition active:scale-95 cursor-pointer">
+          عرض الكل (${sections.length})
+        </button>
+      </div>
+    `;
+    updateKPIs();
+    return;
+  }
+
+  filteredEntries.forEach(({ sec, origIdx: idx }) => {
     const card = document.createElement('div');
+    card.id = `audit-card-${sec.id}`;
     card.className = "bg-corp-900 border border-corp-800 rounded-2xl p-4 md:p-5 shadow-md hover:border-corp-700 transition";
     
     const tagsHtml = (sec.tags || []).map(t => `
@@ -2424,7 +2627,7 @@ export function renderAuditCards(customSections = null) {
           </div>
         </div>
       ` : `
-        <!-- مقارنة جانبية افتراضية مع شارات خارجية فوق كل صورة تماماً -->
+        <!-- مقارنة جانبية افتراضية مع شارات خارجية والتقاط مباشر للصور الناقصة -->
         <div class="grid grid-cols-2 gap-3.5 mb-3.5">
           <!-- اليمين: قبل التعديل -->
           <div class="flex flex-col">
@@ -2433,13 +2636,22 @@ export function renderAuditCards(customSections = null) {
                 <span>Before</span>
               </div>
             </div>
-            <div class="relative rounded-2xl overflow-hidden border border-rose-500/40 bg-corp-950 aspect-[16/10] sm:aspect-[4/3] group cursor-pointer shadow-md" onclick="openLightbox('${jsBefore}', '${jsTitle} - Before')">
-              <img src="${escBefore || 'https://placehold.co/600x400/0f172a/94a3b8?text=No+Image'}" style="${beforeStyle}" class="w-full h-full object-cover transition duration-300">
-              <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-semibold gap-1">
-                <i data-lucide="zoom-in" class="w-4 h-4"></i>
-                <span>تكبير الصورة</span>
+            ${safeBefore && !safeBefore.includes('placehold.co') ? `
+              <div class="relative rounded-2xl overflow-hidden border border-rose-500/40 bg-corp-950 aspect-[16/10] sm:aspect-[4/3] group cursor-pointer shadow-md" onclick="openLightbox('${jsBefore}', '${jsTitle} - Before')">
+                <img src="${escBefore}" style="${beforeStyle}" class="w-full h-full object-cover transition duration-300">
+                <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-semibold gap-1">
+                  <i data-lucide="zoom-in" class="w-4 h-4"></i>
+                  <span>تكبير الصورة</span>
+                </div>
               </div>
-            </div>
+            ` : `
+              <label class="samx-quick-capture-box relative rounded-2xl aspect-[16/10] sm:aspect-[4/3] flex flex-col items-center justify-center gap-1.5 p-3 cursor-pointer text-center select-none shadow-sm" title="التقاط أو اختيار صورة قبل التعديل مباشرة">
+                <input type="file" accept="image/*" capture="environment" class="sr-only" onchange="quickCaptureSectionImage('${jsSecId}', 'before', event)">
+                <span class="w-10 h-10 rounded-xl bg-rose-500/15 text-rose-400 border border-rose-500/30 flex items-center justify-center text-base">📷</span>
+                <span class="text-xs font-black text-white">📷 التقاط قبل</span>
+                <span class="text-[10px] text-slate-400 hidden sm:inline">التقاط مباشر من الكاميرا أو المعرض</span>
+              </label>
+            `}
           </div>
 
           <!-- اليسار: بعد التنفيذ والتعديل -->
@@ -2449,13 +2661,22 @@ export function renderAuditCards(customSections = null) {
                 <span>After</span>
               </div>
             </div>
-            <div class="relative rounded-2xl overflow-hidden border border-emerald-500/40 bg-corp-950 aspect-[16/10] sm:aspect-[4/3] group cursor-pointer shadow-md" onclick="openLightbox('${jsAfter}', '${jsTitle} - After')">
-              <img src="${escAfter || 'https://placehold.co/600x400/0f172a/94a3b8?text=No+Image'}" style="${afterStyle}" class="w-full h-full object-cover transition duration-300">
-              <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-semibold gap-1">
-                <i data-lucide="zoom-in" class="w-4 h-4"></i>
-                <span>تكبير الصورة</span>
+            ${safeAfter && !safeAfter.includes('placehold.co') ? `
+              <div class="relative rounded-2xl overflow-hidden border border-emerald-500/40 bg-corp-950 aspect-[16/10] sm:aspect-[4/3] group cursor-pointer shadow-md" onclick="openLightbox('${jsAfter}', '${jsTitle} - After')">
+                <img src="${escAfter}" style="${afterStyle}" class="w-full h-full object-cover transition duration-300">
+                <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-xs font-semibold gap-1">
+                  <i data-lucide="zoom-in" class="w-4 h-4"></i>
+                  <span>تكبير الصورة</span>
+                </div>
               </div>
-            </div>
+            ` : `
+              <label class="samx-quick-capture-box relative rounded-2xl aspect-[16/10] sm:aspect-[4/3] flex flex-col items-center justify-center gap-1.5 p-3 cursor-pointer text-center select-none shadow-sm" title="التقاط أو اختيار صورة بعد التعديل مباشرة">
+                <input type="file" accept="image/*" capture="environment" class="sr-only" onchange="quickCaptureSectionImage('${jsSecId}', 'after', event)">
+                <span class="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center justify-center text-base">📷</span>
+                <span class="text-xs font-black text-white">📷 التقاط بعد</span>
+                <span class="text-[10px] text-slate-400 hidden sm:inline">التقاط مباشر من الكاميرا أو المعرض</span>
+              </label>
+            `}
           </div>
         </div>
       `)))}
@@ -3639,6 +3860,8 @@ if (typeof window !== 'undefined') {
   window.populateSectionTypeSelect = populateSectionTypeSelect;
   window.renderCategoryChecklist = renderCategoryChecklist;
   window.renderSectionManager = renderSectionManager;
+  window.renderAuditStatusFilterBar = renderAuditStatusFilterBar;
+  window.renderDesktopSectionsIndex = renderDesktopSectionsIndex;
   window.renderAuditCards = renderAuditCards;
   window.renderPrintSections = renderPrintSections;
   window.renderQuickTagsList = renderQuickTagsList;

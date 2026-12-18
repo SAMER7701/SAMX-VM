@@ -1,10 +1,10 @@
 /**
  * SAMX-VM Core Data & State Store
- * Version: 1.8.0
+ * Version: 1.8.1
  * Architecture: IndexedDB-First + Memory Cache + R2 Cloud Sync
  */
 
-export const APP_VERSION = '1.8.0';
+export const APP_VERSION = '1.8.1';
 
 import { ALSHIAK_LOGO_BASE64 } from './logo.js';
 export { ALSHIAK_LOGO_BASE64 };
@@ -269,6 +269,7 @@ export const modalState = {
   currentDrawerTab: 'branches',
   isInlineDrawerOpen: false,
   cardViewModes: {}, // secId -> 'sideBySide' | 'slider'
+  auditStatusFilter: 'all', // 'all' | 'resolved' | 'store_followup' | 'management_action'
   selectedManagerSection: 'الواجهة الرئيسية والمانيكانات (Window Display)',
   isManagingStandards: false
 };

@@ -1,11 +1,11 @@
 /**
  * SAMX-VM Enterprise Service Worker
- * Version: 1.8.0
- * Cache Version: samx-vm-v1.8.0
+ * Version: 1.8.1
+ * Cache Version: samx-vm-v1.8.1
  * Strategy: Cache First for core assets with Network Fallback, IndexedDB offline persistence
  */
 
-const CACHE_NAME = 'samx-vm-v1.8.0';
+const CACHE_NAME = 'samx-vm-v1.8.1';
 
 const CORE_ASSETS = [
   './',

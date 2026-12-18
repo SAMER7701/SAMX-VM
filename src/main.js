@@ -1,6 +1,6 @@
 /**
  * SAMX-VM Main Controller & Boot Layer
- * Version: 1.8.0
+ * Version: 1.8.1
  * Architecture: ES Modules Coordinator
  */
 
@@ -102,6 +102,8 @@ import {
   populateSectionTypeSelect,
   renderCategoryChecklist,
   renderSectionManager,
+  renderAuditStatusFilterBar,
+  renderDesktopSectionsIndex,
   renderAuditCards,
   renderPrintSections,
   renderQuickTagsList,
@@ -189,6 +191,117 @@ export function toggleUiTheme() {
   } catch (err) {
     console.error('toggleUiTheme error:', err);
     return 'dark';
+  }
+}
+
+// ==================== القائمة الجانبية، الفلترة السريعة، والالتقاط المباشر على البطاقات (v1.8.1) ====================
+const SIDEBAR_COLLAPSED_STORAGE_KEY = 'samx_sidebar_collapsed';
+
+function syncDesktopSidebarUI(isCollapsed) {
+  const sidebar = document.getElementById('desktop-sidebar');
+  if (sidebar) {
+    sidebar.classList.toggle('is-collapsed', isCollapsed);
+  }
+  const btn = document.getElementById('btn-sidebar-collapse');
+  if (btn) {
+    btn.setAttribute('aria-expanded', String(!isCollapsed));
+    btn.title = isCollapsed ? 'توسيع القائمة الجانبية' : 'طي القائمة الجانبية';
+  }
+}
+
+export function initDesktopSidebar() {
+  try {
+    const isCollapsed = localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true';
+    syncDesktopSidebarUI(isCollapsed);
+    return isCollapsed;
+  } catch (err) {
+    console.warn('initDesktopSidebar error:', err);
+    return false;
+  }
+}
+
+export function toggleDesktopSidebar() {
+  try {
+    const sidebar = document.getElementById('desktop-sidebar');
+    const nextCollapsed = sidebar ? !sidebar.classList.contains('is-collapsed') : false;
+    syncDesktopSidebarUI(nextCollapsed);
+    try {
+      localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(nextCollapsed));
+    } catch (_) {}
+    return nextCollapsed;
+  } catch (err) {
+    console.error('toggleDesktopSidebar error:', err);
+    return false;
+  }
+}
+
+export function setAuditStatusFilter(filterKey = 'all') {
+  const allowed = ['all', 'resolved', 'store_followup', 'management_action'];
+  modalState.auditStatusFilter = allowed.includes(filterKey) ? filterKey : 'all';
+  renderAuditCards();
+  if (window.lucide && typeof window.lucide.createIcons === 'function') {
+    try { window.lucide.createIcons(); } catch (_) {}
+  }
+}
+
+export function scrollToAuditSection(secId) {
+  if (!secId) return;
+  let card = document.getElementById(`audit-card-${secId}`);
+  if (!card && modalState.auditStatusFilter && modalState.auditStatusFilter !== 'all') {
+    modalState.auditStatusFilter = 'all';
+    renderAuditCards();
+    card = document.getElementById(`audit-card-${secId}`);
+  }
+  if (!card) return;
+  card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  card.classList.remove('samx-card-pulse');
+  void card.offsetWidth;
+  card.classList.add('samx-card-pulse');
+  setTimeout(() => {
+    try { card.classList.remove('samx-card-pulse'); } catch (_) {}
+  }, 1000);
+}
+
+export async function quickCaptureSectionImage(secId, slotType, event) {
+  const input = event?.target;
+  const file = input?.files?.[0];
+  if (!file) return;
+
+  const sections = currentAudit.sections || [];
+  const sec = sections.find(s => s.id === secId);
+  if (!sec) {
+    showToast('تعذر العثور على القسم المطلوب', 'error');
+    if (input) input.value = '';
+    return;
+  }
+
+  const isAfter = slotType === 'after';
+  showToast('جاري تحسين وضغط الصورة الذكي...', 'info');
+
+  try {
+    const result = await optimizeImage(file, 1400, 0.78);
+    if (isAfter) {
+      sec.afterImg = result.dataUrl;
+    } else {
+      sec.beforeImg = result.dataUrl;
+    }
+
+    saveAuditToStorage();
+    renderAuditCards();
+    syncQuickDisplays();
+
+    if (window.lucide && typeof window.lucide.createIcons === 'function') {
+      try { window.lucide.createIcons(); } catch (_) {}
+    }
+
+    const kbSize = Math.round((result.compressedSize || 0) / 1024);
+    const slotLabel = isAfter ? 'بعد التعديل' : 'قبل التعديل';
+    showToast(`تمت إضافة صورة ${slotLabel} بنجاح (${kbSize} كيلوبايت)`, 'success');
+  } catch (err) {
+    console.error('quickCaptureSectionImage error:', err);
+    showToast('تعذر معالجة الصورة المختارة، يرجى المحاولة مجدداً', 'error');
+  } finally {
+    if (input) input.value = '';
   }
 }
 
@@ -898,6 +1011,7 @@ export function closeUserSettingsModal() {
 // تشغيل التطبيق بحصانة تامة ودعم لكافة حالات الجاهزية
 export async function bootApp() {
   try { initUiTheme(); } catch(e) {}
+  try { initDesktopSidebar(); } catch(e) {}
   try { initSplashScreen(); } catch(e) {}
 
   // 0. تهيئة محرك التخزين الفائق IndexedDB وهجرة وتنظيف مساحة التخزين المحلي فوراً
@@ -1519,7 +1633,6 @@ const handleGlobalManagementClicks = (e) => {
 };
 
 document.addEventListener('click', handleGlobalManagementClicks, true);
-window.addEventListener('click', handleGlobalManagementClicks, true);
 
 // ==================== تفاعل استمارة القسم وإجراءاته ====================
 export function openEntryModal(isEdit = false) {
@@ -3404,18 +3517,23 @@ export function switchTab(tabId) {
     if (v === tabId) {
       if (viewEl) viewEl.classList.remove('hidden');
       if (tabNavEl) {
-        tabNavEl.className = "px-4 py-2.5 font-bold border-b-2 border-gold-500 text-gold-400 flex items-center gap-2 transition";
+        tabNavEl.classList.add('is-active');
+        tabNavEl.setAttribute('aria-current', 'page');
       }
       if (mobileNavEl) {
-        mobileNavEl.className = "flex flex-col items-center gap-1 py-1 px-1.5 flex-1 min-w-0 text-gold-400 font-bold text-[11px] transition";
+        mobileNavEl.className = "flex flex-col items-center justify-center gap-0.5 py-1 px-1 flex-1 min-w-0 min-h-[44px] text-gold-400 font-bold text-[10px] transition cursor-pointer";
+        mobileNavEl.setAttribute('aria-current', 'page');
       }
     } else {
       if (viewEl) viewEl.classList.add('hidden');
       if (tabNavEl) {
-        tabNavEl.className = "px-4 py-2.5 font-bold border-b-2 border-transparent text-slate-400 hover:text-slate-200 flex items-center gap-2 transition";
+        tabNavEl.classList.remove('is-active');
+        tabNavEl.removeAttribute('aria-current');
       }
       if (mobileNavEl) {
-        mobileNavEl.className = "flex flex-col items-center gap-1 py-1 px-1.5 flex-1 min-w-0 text-slate-400 font-medium text-[11px] hover:text-slate-200 transition";
+        const inactiveTone = v === 'team' ? 'text-amber-400 hover:text-amber-300' : 'text-slate-400 hover:text-slate-200';
+        mobileNavEl.className = `flex flex-col items-center justify-center gap-0.5 py-1 px-1 flex-1 min-w-0 min-h-[44px] ${inactiveTone} font-medium text-[10px] transition cursor-pointer`;
+        mobileNavEl.removeAttribute('aria-current');
       }
     }
   });
@@ -4509,15 +4627,43 @@ export async function shareWhatsAppSummary() {
 
 export function setupNetworkStatusListener() {
   const updateNetBadge = () => {
+    const online = navigator.onLine;
     const badge = document.getElementById('net-status-badge');
     const text = document.getElementById('net-status-text');
-    if (!badge || !text) return;
-    if (navigator.onLine) {
-      badge.className = "flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-950/80 border border-emerald-500/30 text-emerald-400";
-      text.innerText = "متصل • جاهز أوفلاين";
-    } else {
-      badge.className = "flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-950/80 border border-amber-500/30 text-amber-400";
-      text.innerText = "يعمل محلياً (Offline)";
+    if (badge && text) {
+      if (online) {
+        badge.className = "flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-950/80 border border-emerald-500/30 text-emerald-400";
+        text.innerText = "متصل • جاهز أوفلاين";
+      } else {
+        badge.className = "flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-950/80 border border-amber-500/30 text-amber-400";
+        text.innerText = "يعمل محلياً (Offline)";
+      }
+    }
+
+    const sidebarDot = document.getElementById('sidebar-conn-dot');
+    const sidebarText = document.getElementById('sidebar-conn-text');
+    const sidebarCapsule = document.getElementById('sidebar-status-capsule');
+    if (sidebarDot) {
+      sidebarDot.className = online
+        ? "w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-sm shadow-emerald-400/50 shrink-0"
+        : "w-2.5 h-2.5 rounded-full bg-amber-400 shadow-sm shadow-amber-400/50 shrink-0";
+    }
+    if (sidebarText) {
+      sidebarText.innerText = online ? "متصل • جاهز أوفلاين" : "يعمل محلياً (أوفلاين)";
+      sidebarText.className = online
+        ? "block text-[11px] font-bold text-emerald-400 truncate"
+        : "block text-[11px] font-bold text-amber-400 truncate";
+    }
+    if (sidebarCapsule) {
+      sidebarCapsule.title = online ? "متصل • جاهز أوفلاين" : "وضع العمل المحلي (أوفلاين)";
+    }
+
+    const mobileDot = document.getElementById('mobile-conn-dot');
+    if (mobileDot) {
+      mobileDot.className = online
+        ? "absolute -bottom-0.5 -left-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-slate-950"
+        : "absolute -bottom-0.5 -left-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 border-2 border-slate-950";
+      mobileDot.title = online ? "متصل" : "أوفلاين";
     }
   };
 
@@ -5050,6 +5196,11 @@ if (typeof window !== 'undefined') {
 
   window.initUiTheme = initUiTheme;
   window.toggleUiTheme = toggleUiTheme;
+  window.initDesktopSidebar = initDesktopSidebar;
+  window.toggleDesktopSidebar = toggleDesktopSidebar;
+  window.setAuditStatusFilter = setAuditStatusFilter;
+  window.scrollToAuditSection = scrollToAuditSection;
+  window.quickCaptureSectionImage = quickCaptureSectionImage;
   window.bootApp = bootApp;
 }
 
