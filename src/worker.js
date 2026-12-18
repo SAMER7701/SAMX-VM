@@ -395,7 +395,28 @@ export default {
 
     // 3. خدمة الملفات الثابتة (Static Assets - Frontend SPA)
     if (env.ASSETS) {
-      return await env.ASSETS.fetch(request);
+      const assetRes = await env.ASSETS.fetch(request);
+      const acceptHeader = (request.headers.get('Accept') || '').toLowerCase();
+      const isControlAsset =
+        pathname === '/' ||
+        pathname === '/index.html' ||
+        pathname === '/service-worker.js' ||
+        pathname === '/manifest.json' ||
+        acceptHeader.includes('text/html');
+
+      if (isControlAsset) {
+        const headers = new Headers(assetRes.headers);
+        headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+        headers.set('Pragma', 'no-cache');
+        headers.set('Expires', '0');
+        return new Response(assetRes.body, {
+          status: assetRes.status,
+          statusText: assetRes.statusText,
+          headers,
+        });
+      }
+
+      return assetRes;
     }
 
     return new Response('SAMX-VM Worker Active', { status: 200 });
@@ -540,7 +561,7 @@ async function handleApiRequest(pathname, method, request, env) {
     return jsonResponse({
       status: 'healthy',
       app: 'SAMX-VM',
-      version: '1.7.10',
+      version: '1.8.3',
       hasD1: Boolean(env.DB),
       hasR2: Boolean(env.STORAGE_BUCKET),
       timestamp: new Date().toISOString(),

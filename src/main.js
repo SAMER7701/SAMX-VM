@@ -1,6 +1,6 @@
 /**
  * SAMX-VM Main Controller & Boot Layer
- * Version: 1.8.2
+ * Version: 1.8.3
  * Architecture: ES Modules Coordinator
  */
 
@@ -5356,22 +5356,210 @@ export async function handleCloudSyncTours() {
   }
 }
 
-// ==================== إدارة التثبيت ونمط التشغيل المستقل (PWA Installation Controller) ====================
+// ==================== إدارة التثبيت والتحديث التلقائي الفوري للـ PWA (v1.8.3) ====================
 let deferredPWAInstallPrompt = null;
+let activePWARegistration = null;
+let isPWAReloading = false;
+let pendingReloadOnUpdate = false;
+let lastPWAUpdateCheckAt = 0;
+
+export function showPWAUpdateBanner(detailText = '') {
+  const banner = document.getElementById('pwa-update-banner');
+  const txt = document.getElementById('pwa-update-banner-text');
+  if (txt && detailText) txt.innerText = detailText;
+  if (banner) {
+    banner.classList.remove('hidden');
+    if (window.lucide && typeof window.lucide.createIcons === 'function') {
+      try { window.lucide.createIcons(); } catch (e) {}
+    }
+  }
+}
+
+export function dismissPWAUpdateBanner() {
+  const banner = document.getElementById('pwa-update-banner');
+  if (banner) banner.classList.add('hidden');
+}
+
+function triggerSafePWAReload(message = 'تم تثبيت تحديث جديد — جاري إعادة تحميل التطبيق...') {
+  if (isPWAReloading) return;
+  if (typeof isSectionModalDirty === 'function' && isSectionModalDirty()) {
+    pendingReloadOnUpdate = true;
+    showPWAUpdateBanner('تم تنزيل التحديث — احفظ تعديلاتك ثم اضغط «تحديث الآن»');
+    return;
+  }
+  isPWAReloading = true;
+  try {
+    if (typeof flushAuditSaveToIDB === 'function') {
+      flushAuditSaveToIDB();
+    }
+  } catch (e) {}
+  showToast(message, 'info');
+  setTimeout(() => {
+    window.location.reload();
+  }, 450);
+}
+
+export function applyPWAUpdate() {
+  dismissPWAUpdateBanner();
+  try {
+    if (typeof flushAuditSaveToIDB === 'function') {
+      flushAuditSaveToIDB();
+    }
+  } catch (e) {}
+
+  if (activePWARegistration && activePWARegistration.waiting) {
+    try {
+      activePWARegistration.waiting.postMessage({ type: 'SKIP_WAITING' });
+    } catch (e) {
+      window.location.reload();
+    }
+    // احتياط في حال لم ينطلق controllerchange خلال 1.5 ثانية
+    setTimeout(() => {
+      if (!isPWAReloading) {
+        isPWAReloading = true;
+        window.location.reload();
+      }
+    }, 1500);
+    return;
+  }
+
+  isPWAReloading = true;
+  window.location.reload();
+}
+
+export async function checkForPWAUpdates(manual = false) {
+  const now = Date.now();
+  if (!manual && now - lastPWAUpdateCheckAt < 60000) return false;
+  lastPWAUpdateCheckAt = now;
+
+  const btnText = document.getElementById('btn-check-pwa-update-text');
+  if (manual && btnText) btnText.innerText = 'جاري الفحص...';
+
+  let foundUpdate = false;
+  try {
+    // 1. فحص Service Worker مباشرة من الخادم دون كاش
+    if ('serviceWorker' in navigator) {
+      const reg = activePWARegistration || await navigator.serviceWorker.getRegistration();
+      if (reg) {
+        activePWARegistration = reg;
+        await reg.update();
+        if (reg.waiting || reg.installing) {
+          foundUpdate = true;
+          if (reg.waiting) {
+            if (typeof isSectionModalDirty === 'function' && isSectionModalDirty()) {
+              showPWAUpdateBanner('تحديث جديد جاهز — احفظ تعديلاتك ثم اضغط «تحديث الآن»');
+            } else {
+              reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+            }
+          }
+        }
+      }
+    }
+
+    // 2. مقارنة إصدار الخادم عبر /api/health (بلا كاش) عند توفر الاتصال
+    if (!foundUpdate && navigator.onLine) {
+      try {
+        const res = await fetch('/api/health', { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.version && String(data.version).trim() !== String(APP_VERSION).trim()) {
+            foundUpdate = true;
+            showPWAUpdateBanner(`يتوفر الإصدار الجديد v${data.version} — اضغط للتحديث الفوري`);
+          }
+        }
+      } catch (e) {}
+    }
+
+    if (manual) {
+      if (foundUpdate) {
+        showToast('يتوفر تحديث جديد للتطبيق وجارٍ تجهيزه الآن ✨', 'success');
+      } else {
+        showToast(`أنت تستخدم أحدث إصدار من النظام (v${APP_VERSION}) ✅`, 'success');
+      }
+    }
+  } catch (err) {
+    console.warn('checkForPWAUpdates warning:', err);
+    if (manual) {
+      showToast('تعذر الاتصال بالخادم لفحص التحديثات حالياً', 'warning');
+    }
+  } finally {
+    if (manual && btnText) btnText.innerText = 'التحقق من وجود تحديثات الآن';
+  }
+  return foundUpdate;
+}
 
 export function initPWAInstallation() {
   try {
-    // 1. تسجيل Service Worker لدعم التشغيل بدون إنترنت والتخزين المؤقت
+    // 1. تسجيل Service Worker مع updateViaCache: 'none' ومراقبة دورة حياة التحديث التلقائي الفوري
     if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./service-worker.js')
+      const hadControllerAtBoot = Boolean(navigator.serviceWorker.controller);
+
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadControllerAtBoot) return;
+        triggerSafePWAReload('تم تحديث النظام تلقائياً إلى أحدث إصدار ✨');
+      });
+
+      const registerSW = () => {
+        navigator.serviceWorker.register('./service-worker.js', { updateViaCache: 'none' })
           .then((reg) => {
+            activePWARegistration = reg;
             console.log('SAMX-VM: Service Worker registered successfully', reg.scope);
+
+            const handleInstalledWorker = (worker) => {
+              if (!worker) return;
+              if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+                if (typeof isSectionModalDirty === 'function' && isSectionModalDirty()) {
+                  pendingReloadOnUpdate = true;
+                  showPWAUpdateBanner('تم تنزيل تحديث جديد — احفظ تعديلاتك ثم اضغط «تحديث الآن»');
+                } else {
+                  try {
+                    worker.postMessage({ type: 'SKIP_WAITING' });
+                  } catch (e) {}
+                }
+              }
+            };
+
+            if (reg.waiting) {
+              handleInstalledWorker(reg.waiting);
+            }
+
+            reg.addEventListener('updatefound', () => {
+              const newWorker = reg.installing;
+              if (!newWorker) return;
+              newWorker.addEventListener('statechange', () => {
+                handleInstalledWorker(newWorker);
+              });
+            });
+
+            // فحص فوري عند التشغيل + عند العودة للتطبيق + عند عودة الإنترنت + كل 30 دقيقة
+            reg.update().catch(() => {});
+
+            document.addEventListener('visibilitychange', () => {
+              if (document.visibilityState === 'visible') {
+                checkForPWAUpdates(false);
+              }
+            });
+
+            window.addEventListener('online', () => {
+              checkForPWAUpdates(false);
+            });
+
+            setInterval(() => {
+              if (navigator.onLine) {
+                reg.update().catch(() => {});
+              }
+            }, 30 * 60 * 1000);
           })
           .catch((err) => {
             console.warn('SAMX-VM: Service Worker registration failed', err);
           });
-      });
+      };
+
+      if (document.readyState === 'complete') {
+        registerSW();
+      } else {
+        window.addEventListener('load', registerSW);
+      }
     }
 
     // 2. التحقق من نمط التشغيل المستقل (Standalone mode)
@@ -5634,6 +5822,10 @@ if (typeof window !== 'undefined') {
   window.applySmartAuditorResults = applySmartAuditorResults;
   window.triggerPWAInstall = triggerPWAInstall;
   window.initPWAInstallation = initPWAInstallation;
+  window.showPWAUpdateBanner = showPWAUpdateBanner;
+  window.dismissPWAUpdateBanner = dismissPWAUpdateBanner;
+  window.applyPWAUpdate = applyPWAUpdate;
+  window.checkForPWAUpdates = checkForPWAUpdates;
   window.initLoginKeyboardAdaptation = initLoginKeyboardAdaptation;
   window.initRememberMe = initRememberMe;
   window.getEffectiveVisitSummary = getEffectiveVisitSummary;

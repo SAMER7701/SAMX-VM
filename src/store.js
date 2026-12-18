@@ -1,10 +1,10 @@
 /**
  * SAMX-VM Core Data & State Store
- * Version: 1.8.2
+ * Version: 1.8.3
  * Architecture: IndexedDB-First + Memory Cache + User-Scoped Offline Cache + R2 Cloud Sync
  */
 
-export const APP_VERSION = '1.8.2';
+export const APP_VERSION = '1.8.3';
 
 import { ALSHIAK_LOGO_BASE64 } from './logo.js';
 export { ALSHIAK_LOGO_BASE64 };
